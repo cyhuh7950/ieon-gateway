@@ -28,14 +28,18 @@ CREATE TABLE IF NOT EXISTS messenger_rooms (room_key TEXT NOT NULL, user_id TEXT
 `;
 const LINK = { linkId: 'link_id', userId: 'user_id', assistant: 'assistant', name: 'name', callName: 'call_name', state: 'state', step: 'step', error: 'error', seq: 'seq',
   connectionId: 'connection_id', consentUrl: 'consent_url', a2aUrl: 'a2a_url', primaryContext: 'primary_context', path: 'path', capabilities: 'capabilities',
-  remoteSettings: 'remote_settings', settings: 'settings', verifyId: 'verify_id', verifyNonce: 'verify_nonce', verifyTask: 'verify_task', verifySince: 'verify_since',
+  remoteSettings: 'remote_settings', settings: 'settings', verifyId: 'verify_id', verifyNonce: 'verify_nonce', verifyTask: 'verify_task', verifySince: 'verify_since', verifyContext: 'verify_context',
   verifiedAt: 'verified_at', nextAt: 'next_at', tries: 'tries' };
-const ACCOUNT = { state: 'state', pairingId: 'pairing_id', approveUrl: 'approve_url', userCode: 'user_code', expiresAt: 'expires_at', organization: 'organization', account: 'account', error: 'error', nextAt: 'next_at', tries: 'tries' };
+const ACCOUNT = { state: 'state', pairingId: 'pairing_id', approveUrl: 'approve_url', userCode: 'user_code', expiresAt: 'expires_at', organization: 'organization', account: 'account', mode: 'mode', error: 'error', nextAt: 'next_at', tries: 'tries' };
 const JSON_COLS = new Set(['capabilities', 'remoteSettings', 'settings']);
 const TERMINAL = "('completed', 'failed', 'cancelled')";
 
 export function createAssistantStore(db, { tx }) {
   db.exec(SCHEMA);
+  // A2A 표준 연결(2026-12-22): 이미 있는 표에 열 더하기
+  for (const [table, col] of [['assistant_links', 'verify_context'], ['assistant_tasks', 'steps'], ['assistant_tasks', 'sent'], ['itmaru_accounts', 'mode']]) {
+    if (!db.prepare(`PRAGMA table_info(${table})`).all().some((c) => c.name === col)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${col} TEXT`);
+  }
   const now = () => new Date().toISOString();
   const view = (map, r) => r && Object.fromEntries(Object.entries(map).map(([k, c]) => [k, JSON_COLS.has(k) ? JSON.parse(r[c]) : r[c]]));
   const patch = (table, map, where, id, fields) => {
@@ -129,6 +133,7 @@ export function createAssistantStore(db, { tx }) {
       return r ? { conversationId, linkId: r.link_id, kind: r.kind, contextId: r.context_id, pendingTask: r.pending_task } : null;
     },
     setContext(conversationId, contextId) { if (contextId) db.prepare('UPDATE assistant_convs SET context_id = ? WHERE conversation_id = ? AND context_id IS NULL').run(contextId, conversationId); },
+    clearContext(conversationId) { db.prepare('UPDATE assistant_convs SET context_id = NULL, pending_task = NULL WHERE conversation_id = ?').run(conversationId); },
     setPendingTask(conversationId, taskId) { db.prepare('UPDATE assistant_convs SET pending_task = ? WHERE conversation_id = ?').run(taskId, conversationId); },
 
     // --- 방 ---
@@ -172,8 +177,11 @@ export function createAssistantStore(db, { tx }) {
     },
     task(requestId) {
       const r = db.prepare('SELECT * FROM assistant_tasks WHERE request_id = ?').get(requestId);
-      return r ? { requestId, linkId: r.link_id, conversationId: r.conversation_id, kind: r.kind, remoteId: r.remote_id, participants: JSON.parse(r.participants), approvals: JSON.parse(r.approvals) } : null;
+      return r ? { requestId, linkId: r.link_id, conversationId: r.conversation_id, kind: r.kind, remoteId: r.remote_id, participants: JSON.parse(r.participants), approvals: JSON.parse(r.approvals), steps: JSON.parse(r.steps ?? '[]'), sent: JSON.parse(r.sent ?? 'null') } : null;
     },
+    // 표준 연결의 협업 단계와, 보낸 글 그대로(응답을 잃었을 때 같은 번호로 되묻는 데 씀 — 끝나면 지움)
+    setSteps(requestId, steps) { db.prepare('UPDATE assistant_tasks SET steps = ? WHERE request_id = ?').run(JSON.stringify(steps), requestId); },
+    setSent(requestId, sent) { db.prepare('UPDATE assistant_tasks SET sent = ? WHERE request_id = ?').run(sent ? JSON.stringify(sent) : null, requestId); },
     setRemote(requestId, remoteId) { db.prepare('UPDATE assistant_tasks SET remote_id = ? WHERE request_id = ?').run(remoteId, requestId); },
     setApprovals(requestId, approvals) { db.prepare('UPDATE assistant_tasks SET approvals = ? WHERE request_id = ?').run(JSON.stringify(approvals), requestId); },
     request(requestId) { const r = db.prepare('SELECT status, stop_requested_at FROM requests WHERE request_id = ?').get(requestId); return r ? { status: r.status, stopRequested: Boolean(r.stop_requested_at) } : null; },

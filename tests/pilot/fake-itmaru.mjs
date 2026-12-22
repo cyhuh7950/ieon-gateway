@@ -5,7 +5,7 @@ import { randomUUID } from 'node:crypto';
 
 const NAMES = { dots: 'Dots', duet: 'Duet', pickle: '피클', muse: 'Muse', bird: '버드' };
 
-export async function startFakeItmaru({ autoApprove = true, unsupported = ['bird'], consent = [] } = {}) {
+export async function startFakeItmaru({ autoApprove = true, unsupported = ['bird'], consent = [], extensions = ['lookup', 'collaborations'] } = {}) {
   const f = {
     pairings: new Map(), credentials: new Set(), connections: new Map(), tokens: new Map(), tasks: new Map(), collabs: new Map(), byMessage: new Map(), sealed: new Set(),
     idem: new Map(), contexts: new Map(), decisions: [], calls: [], executed: [], // executed: 비서가 실제로 한 일(중복 확인용)
@@ -78,7 +78,7 @@ export async function startFakeItmaru({ autoApprove = true, unsupported = ['bird
       if (p.state === 'pending') return [202, { state: 'pending' }];
       if (p.state === 'denied') throw err(403, 'denied');
       p.credential ??= uid('itm'); f.credentials.add(p.credential);
-      return [200, { state: 'approved', credential: p.credential, organization: '시험 조직', account: 'tester' }];
+      return [200, { state: 'approved', credential: p.credential, extensions, organization: '시험 조직', account: 'tester' }];
     }
     if (!f.credentials.has(token)) throw err(401, 'unauthorized');
     const key = idem && `${method} ${path} ${idem}`;

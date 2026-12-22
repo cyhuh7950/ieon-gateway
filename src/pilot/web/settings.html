@@ -305,10 +305,12 @@ table.list tr.pick:hover { background:var(--surface-alt); }
   <section class="atab" data-atab="asst" id="asSection" hidden aria-label="{{assistants.ui.title}}">
     <h2>{{assistants.ui.title}} <span class="tip" tabindex="0" role="note" aria-label="{{assistants.ui.title_tip}}" data-tip="{{assistants.ui.title_tip}}">i</span></h2>
     <div id="asAccount" aria-live="polite"></div>
+    <form id="asKeyForm" class="row" hidden><label for="asKeyIn">{{assistants.ui.callkey}}</label><span class="tip" tabindex="0" role="note" aria-label="{{assistants.ui.callkey_tip}}" data-tip="{{assistants.ui.callkey_tip}}">i</span><input id="asKeyIn" type="password" maxlength="4000" autocomplete="off" spellcheck="false" required><button type="submit">{{assistants.ui.connect}}</button></form>
     <ul id="asRows" class="as-list"></ul>
     <details class="fold" id="asSrvFold" hidden><summary>{{assistants.ui.itmaru}}</summary>
       <div id="asWho" class="muted"></div>
       <form id="asSrv" class="row"><label for="asUrl">{{assistants.ui.url}}</label><input id="asUrl" type="url" maxlength="200" autocomplete="off"><button type="submit">{{assistants.ui.save}}</button></form>
+      <button type="button" id="asKeyShow">{{assistants.ui.callkey}}</button>
       <button type="button" id="asUnpair" class="danger">{{assistants.ui.unpair}}</button>
     </details>
   </section>
@@ -1911,7 +1913,7 @@ $('myMsgCode').onclick = async () => {
   setTimeout(() => loadMyMessenger().catch(() => {}), 15000);
 };
 // PA 개인비서: 고르고 [연결]만 누르면 나머지는 이어온이 한다. 진행 중이면 3초마다 새로 읽고, 입력 중에는 다시 그리지 않는다.
-const asOpen = new Set(); let asKey = '', asTimer = null, asData = null;
+const asOpen = new Set(); let asKeyOpen = false, asKey = '', asTimer = null, asData = null;
 const PLAT_NAME = { ...MSG_PLAT, kakao: t('settings.html_gk_key_cancel.7') };
 const errOf = (code) => (code ? tMaybe('errors.' + code) || code : '');
 const tMaybe = (k) => { const v = t(k); return v === k ? '' : v; };
@@ -1924,12 +1926,13 @@ async function asDo(path, init, okText) {
 }
 const asState = (a) => {
   const l = a.link;
-  if (!l) return a.status === 'unsupported' ? ['', t('assistants.ui.st_unsupported')] : ['', t('assistants.ui.st_none')];
+  if (!l) return a.status === 'unsupported' ? ['', t(asData.account.mode === 'a2a' ? 'assistants.ui.st_unregistered' : 'assistants.ui.st_unsupported')] : ['', t('assistants.ui.st_none')];
   if (l.state === 'ready') return ['st-ok', t('assistants.ui.st_ready')];
   if (l.state === 'failed') return ['st-err', t('assistants.ui.st_failed')];
   if (l.state === 'consent') return ['st-warn', t('assistants.ui.st_consent')];
   if (l.state === 'paused') return ['st-warn', t('assistants.ui.st_paused')];
   if (l.state === 'removing') return ['', t('assistants.ui.st_removing')];
+  if (l.step === 'account' && !$('asKeyForm').hidden) return ['st-warn', t('assistants.ui.st_callkey')];
   return ['', t(`assistants.ui_step.${['account', 'register', 'credential', 'verify'].includes(l.step) ? l.step : 'register'}`)];
 };
 function asRooms(a) {
@@ -1952,7 +1955,7 @@ function asAdvanced(a) {
   const sel = (opts, v) => { const s = el('select'); for (const [val, txt] of opts) { const o = el('option', txt); o.value = val; s.append(o); } s.value = v; return s; };
   const names = el('input'); names.type = 'text'; names.value = l.callNames.join(', '); names.maxLength = 120; row('names', t('assistants.ui.call_names'), t('assistants.ui.call_names_tip'), names);
   const ctx = row('ctx', t('assistants.ui.ctx'), t('assistants.ui.ctx_tip'), sel([['separate', t('assistants.ui.ctx_separate')], ['shared', t('assistants.ui.ctx_shared')]], l.groupContext));
-  const steps = el('input'); steps.type = 'number'; steps.min = 1; steps.max = 20; steps.value = l.maxSteps; row('steps', t('assistants.ui.steps'), t('assistants.ui.steps_tip'), steps);
+  const steps = el('input'); steps.type = 'number'; steps.min = 1; steps.max = 20; steps.value = l.maxSteps; if (asData.account.steps) row('steps', t('assistants.ui.steps'), t('assistants.ui.steps_tip'), steps);
   const remote = a.settings.map((s) => {
     const cur = l.remoteSettings?.[s['key']] ?? s.default; let i;
     if (s.type === 'select') i = sel((s.options || []).map((o) => [String(o.value), o.label]), String(cur));
@@ -1974,9 +1977,12 @@ function asAdvanced(a) {
 }
 function renderAssistants() {
   const acc = asData.account; const ab = $('asAccount'); ab.replaceChildren();
+  /* [허용] 창이 없는 잇마루거나 넣었던 열쇠가 끊겼으면 열쇠 칸을 바로 보인다 */
+  const needKey = acc.error === 'itmaru_not_supported' || (acc.state === 'revoked' && acc.mode === 'a2a'); $('asKeyForm').hidden = !needKey && !asKeyOpen;
   if (acc.state === 'pairing' && httpUrl(acc.approveUrl)) {
     const s = el('div', null, 'state warn as-pair'); s.append(el('span', t('assistants.ui.pair_wait', { code: acc.userCode || '' })), outLink(t('assistants.ui.pair_open'), acc.approveUrl)); ab.append(s);
-  } else if (acc.error) {
+  } else if (needKey) ab.append(el('div', acc.state === 'revoked' ? errOf(acc.error) : t('assistants.ui.callkey_need'), 'state warn as-pair'));
+  else if (acc.error) {
     const s = el('div', null, 'state err as-pair'); s.append(el('span', errOf(acc.error))); const b = el('button', t('assistants.ui.pair_again')); b.type = 'button'; b.onclick = () => pairOpen(() => asDo('/account', { method: 'POST', body: {} })); s.append(b); ab.append(s);
   }
   const rows = asData.assistants.map((a) => {
@@ -1999,9 +2005,10 @@ function renderAssistants() {
     return item;
   });
   $('asRows').replaceChildren(...rows);
-  $('asSrvFold').hidden = asData.itmaruUrl === undefined && acc.state === 'none';
+  $('asKeyShow').hidden = acc.mode === 'api' || !$('asKeyForm').hidden; $('asKeyShow').textContent = t(acc.mode === 'a2a' ? 'assistants.ui.callkey_change' : 'assistants.ui.callkey');
+  $('asSrvFold').hidden = false;
   $('asSrv').hidden = asData.itmaruUrl === undefined; if (document.activeElement !== $('asUrl')) $('asUrl').value = asData.itmaruUrl || '';
-  $('asUnpair').hidden = acc.state === 'none'; $('asWho').textContent = [acc.organization, acc.account].filter(Boolean).join(' · ');
+  $('asUnpair').hidden = acc.state === 'none'; $('asWho').textContent = [acc.mode === 'a2a' && acc.state === 'paired' && t('assistants.ui.mode_a2a'), acc.organization, acc.account].filter(Boolean).join(' · ');
 }
 // 처음 연결이면 잇마루 허용 창을 바로 연다(누른 순간 창을 열어 두어야 브라우저가 막지 않음). 막히면 화면의 [잇마루에서 허용]을 누른다.
 async function pairOpen(run) {
@@ -2024,6 +2031,12 @@ async function loadAssistants(force) {
   clearTimeout(asTimer);
   if (asData.account.state === 'pairing' || asData.assistants.some((x) => x.link && !['ready', 'failed'].includes(x.link.state))) asTimer = setTimeout(() => loadAssistants().catch(() => {}), 3000);
 }
+$('asKeyShow').onclick = () => { asKeyOpen = true; renderAssistants(); $('asKeyIn').focus(); };
+$('asKeyForm').onsubmit = async (e) => {
+  e.preventDefault(); const r = await asDo('/account/key', { method: 'PUT', body: { token: $('asKeyIn').value } });
+  if (r.status !== 200) return $('asKeyIn').focus();
+  $('asKeyIn').value = ''; asKeyOpen = false; renderAssistants(); setStatus('ok', t('assistants.ui.callkey_ok', { count: r.body.count }));
+};
 $('asSrv').onsubmit = (e) => { e.preventDefault(); asDo('/server', { method: 'PUT', body: { url: $('asUrl').value.trim() } }, t('assistants.ui.saved')); };
 $('asUnpair').onclick = () => { if (confirm(t('assistants.ui.unpair_ask'))) asDo('/account', { method: 'DELETE' }, t('assistants.ui.unpaired')); };
 setInterval(() => loadAssistants().catch(() => {}), 10000);

@@ -14,9 +14,9 @@ export async function until(fn, ms = 6000) {
 }
 const TIMING = { tickMs: 20, pairMs: 20, stepMs: 20, pollMs: 20, pollMaxMs: 60, retryMs: 20, retryMaxMs: 100, healthMs: 60_000, misses: 3 };
 
-export async function world(t, { fake: fakeOpts, timing } = {}) {
+export async function world(t, { fake: fakeOpts, timing, start = () => startFakeItmaru(fakeOpts) } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'ieon-pa-'));
-  const fake = await startFakeItmaru(fakeOpts);
+  const fake = await start();
   const config = { dbPath: join(dir, 'pilot.db'), itmaruUrl: fake.url, assistantTiming: { ...TIMING, ...timing }, schedulesOff: true,
     users: [{ tokenSha256: sha('web'), userId: 'u_sinsan', appId: 'app_web' }, { tokenSha256: sha('msg'), userId: 'u_sinsan', appId: 'app_messenger' }],
     devices: [{ tokenSha256: sha('dev'), hostId: 'h_sinsan' }],
