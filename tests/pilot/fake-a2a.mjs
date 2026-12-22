@@ -1,0 +1,97 @@
+// A2A 1.0 표준만 여는 시험용 서버. 잇마루의 실제 중계 코드(src/server/relay-http.ts·relay.ts)가 하는 대로 답한다. 실제 잇마루·실제 비서가 아니다.
+// - 카드 목록 /a2a/cards(없앨 수 있음), 카드, JSON-RPC. 이어온 전용 연결 API(/api/gateway/v1)는 없다.
+// - metadata는 비서에게 넘기지 않고, 되물음의 글(status.message)도 돌려주지 않는다. 닿았는지 모르면 TASK_STATE_UNSPECIFIED.
+// - 같은 messageId·같은 글은 한 번만 실행, 다른 글이면 거절.
+// IEON_A2A_SDK=<@a2a-js/sdk 폴더>를 주면 요청·응답을 공식 라이브러리(잇마루가 쓰는 것)로도 검사한다.
+import { createServer } from 'node:http';
+import { randomUUID } from 'node:crypto';
+import { pathToFileURL } from 'node:url';
+
+const load = async (dir, file) => import(pathToFileURL(`${dir}/dist/${file}`).href);
+const SDK = process.env.IEON_A2A_SDK ? { ...(await load(process.env.IEON_A2A_SDK, 'index.js')), ...(await load(process.env.IEON_A2A_SDK, 'server/index.js')), ...(await load(process.env.IEON_A2A_SDK, 'errors/index.js')) } : null;
+const CODE = { gone: -32001, notCancelable: -32002, unsupported: -32004, malformed: -32602 };
+
+export async function startFakeA2a({ agents = { dots: 'Dots', duet: '듀엣 비서', travel: '여행 도우미' }, cards = true, multiTurn = true } = {}) {
+  const f = {
+    tokens: new Set(['itm_test.caller-1']), agents: new Map(), tasks: new Map(), byMessage: new Map(), contexts: new Map(), calls: [], requests: [], executed: [],
+    cards, multiTurn, down: false, fault: null, cardUrl: null, // cardUrl: 카드가 가리키는 주소를 바꿔 본다
+  };
+  for (const [id, name] of Object.entries(agents)) f.agents.set(randomUUID(), { id, name });
+  const rpcError = (kind, message = kind) => Object.assign(new Error(message), { kind });
+  const view = (t) => ({ id: t.id, contextId: t.contextId, status: { state: `TASK_STATE_${t.state}`, timestamp: new Date().toISOString() }, metadata: { deliveryState: t.state === 'UNSPECIFIED' ? 'unknown' : 'delivered', cancelState: 'none' },
+    ...(t.answer ? { artifacts: [{ artifactId: 'a1', parts: [{ text: t.answer }] }] } : {}) });
+  function work(t, text) {
+    const agent = f.agents.get(t.skill); const log = f.contexts.get(t.contextId) ?? []; log.push(text); f.contexts.set(t.contextId, log);
+    f.executed.push({ assistant: agent.id, text, contextId: t.contextId });
+    const done = (answer) => { t.state = 'COMPLETED'; t.answer = answer; };
+    const ask = text.split('\n\n함께 부른')[0]; // 협업에서 붙은 다른 비서의 답은 낱말로 읽지 않는다
+    if (/표식/.test(text)) return done(/IEON-\w+/.exec(log.join('\n'))?.[0] ?? '몰라요');
+    if (/느리게/.test(ask)) t.state = 'WORKING';
+    else if (/되물음/.test(ask)) t.state = 'INPUT_REQUIRED';
+    else if (/로그인필요/.test(ask)) t.state = 'AUTH_REQUIRED';
+    else if (/모름/.test(ask)) t.state = 'UNSPECIFIED';
+    else if (/실패/.test(ask)) t.state = 'FAILED';
+    else done(`${agent.name}#${log.length}: ${text}`);
+  }
+  function run(skill, method, params) {
+    if (method === 'SendMessage') {
+      const m = params.message; const print = JSON.stringify([m.parts, m.taskId ?? null, m.contextId ?? null]);
+      const prior = f.byMessage.get(`${skill}|${m.messageId}`);
+      if (prior) { if (prior.print !== print) throw rpcError('malformed'); return view(prior.task); }
+      if (m.taskId) {
+        const t = f.tasks.get(m.taskId); if (!t || t.skill !== skill) throw rpcError('gone');
+        if (t.state !== 'INPUT_REQUIRED') throw rpcError('unsupported');
+        f.byMessage.set(`${skill}|${m.messageId}`, { print, task: t }); work(t, m.parts[0].text); return view(t);
+      }
+      if (m.contextId && !f.multiTurn) throw rpcError('unsupported');
+      if (m.contextId && !f.contexts.has(m.contextId)) throw rpcError('gone');
+      const t = { id: randomUUID(), skill, contextId: m.contextId ?? randomUUID(), state: 'WORKING' };
+      f.tasks.set(t.id, t); f.byMessage.set(`${skill}|${m.messageId}`, { print, task: t }); work(t, m.parts[0].text);
+      return view(t);
+    }
+    const t = f.tasks.get(params.id); if (!t || t.skill !== skill) throw rpcError('gone');
+    if (method === 'CancelTask') { if (!['WORKING', 'INPUT_REQUIRED'].includes(t.state)) throw rpcError('notCancelable'); t.state = 'CANCELED'; }
+    return view(t);
+  }
+  async function answer(skill, rpc) {
+    const wrap = (r) => (rpc.method === 'SendMessage' ? { task: r } : r);
+    if (!SDK) { try { return { jsonrpc: '2.0', id: rpc.id, result: wrap(run(skill, rpc.method, rpc.params)) }; } catch (e) { if (!e.kind) throw e; return { jsonrpc: '2.0', id: rpc.id, error: { code: CODE[e.kind], message: e.message } }; } }
+    const ERR = { gone: SDK.TaskNotFoundError, notCancelable: SDK.TaskNotCancelableError, unsupported: SDK.UnsupportedOperationError, malformed: SDK.RequestMalformedError };
+    let captured = null; // 라이브러리는 처리기가 던진 오류를 -32603으로 뭉뚱그린다 → 잇마루처럼 따로 잡아 표준 번호로 돌려준다
+    const go = async () => { try { return SDK.Task.fromJSON(run(skill, rpc.method, rpc.params)); } catch (e) { const x = e.kind ? new ERR[e.kind]() : e; captured = SDK.toJsonRpcError(x); throw x; } };
+    const h = new SDK.JsonRpcTransportHandler({ getAgentCard: async () => SDK.AgentCard.fromJSON(card(skill)), sendMessage: go, getTask: go, cancelTask: go });
+    const out = await h.handle(rpc, new SDK.ServerCallContext({ requestedVersion: '1.0' }));
+    if (out.error && captured) out.error = captured;
+    const task = out.result?.task ?? out.result; if (task?.status && !task.status.state) task.status.state = 'TASK_STATE_UNSPECIFIED'; // 잇마루의 includeUnspecifiedTaskState
+    return out;
+  }
+  const card = (skill) => ({ name: f.agents.get(skill).name, description: '', version: '1.0.0', capabilities: {}, supportedInterfaces: [{ url: f.cardUrl ?? `${f.url}/a2a/${skill}`, protocolBinding: 'JSONRPC', protocolVersion: '1.0' }], defaultInputModes: ['text/plain'], defaultOutputModes: ['text/plain'], skills: [] });
+  const server = createServer(async (req, res) => {
+    let raw = ''; for await (const c of req) raw += c;
+    const path = new URL(req.url, 'http://x').pathname; const body = raw ? JSON.parse(raw) : null; const name = body?.method ?? `${req.method} ${path}`;
+    const send = (status, json, headers = {}) => { res.writeHead(status, { 'content-type': 'application/json', ...headers }); res.end(JSON.stringify(json)); };
+    f.calls.push(name);
+    if (f.down) return req.socket.destroy();
+    if (path.startsWith('/api/')) return send(404, { error: 'not_found' });
+    if (!f.tokens.has(String(req.headers.authorization ?? '').replace(/^Bearer /, ''))) return send(401, { error: 'caller_required' });
+    const fault = f.fault?.(name, body);
+    if (fault === 'before') return req.socket.destroy();
+    if (fault === 429) return send(429, { jsonrpc: '2.0', id: body.id, error: { code: -32603, message: 'RATE_LIMIT_EXCEEDED' } }, { 'retry-after': '1' });
+    const ids = [...f.agents.keys()];
+    if (path === '/a2a/cards') return f.cards ? send(200, { cards: ids.map((id) => ({ id, name: f.agents.get(id).name, alias: null, url: `${f.url}/a2a/${id}/agent-card.json` })) }) : send(404, { error: 'not_found' });
+    if (path === '/.well-known/agent-card.json') return ids.length === 1 ? send(200, card(ids[0])) : send(ids.length ? 409 : 404, { error: 'card_selection_required' });
+    const m = path.match(/^\/a2a\/([0-9a-f-]{36})(\/agent-card\.json)?$/);
+    if (!m || !f.agents.has(m[1])) return send(404, { error: 'not_found' });
+    if (m[2]) return send(200, card(m[1]));
+    if (req.headers['a2a-version'] !== '1.0') return send(200, { jsonrpc: '2.0', id: body.id, error: { code: -32009, message: 'version' } });
+    f.requests.push(body);
+    const out = await answer(m[1], body);
+    if (f.fault?.(name, body) === 'after') return req.socket.destroy();
+    send(200, out);
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  f.url = `http://127.0.0.1:${server.address().port}`;
+  f.finish = (word, answerText) => { for (const t of f.tasks.values()) if (t.state === 'WORKING' && f.executed.some((e) => e.contextId === t.contextId && e.text.includes(word))) { t.state = 'COMPLETED'; t.answer = answerText; } };
+  f.close = () => { server.closeAllConnections(); return new Promise((r) => server.close(r)); };
+  return f;
+}

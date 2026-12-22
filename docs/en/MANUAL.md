@@ -308,14 +308,16 @@ Tabs members see in Settings: **PC settings, Work, Account (My password), Messen
 
 ### Chapter 18 Personal assistants
 
-**Who:** everyone · **Screen:** [My settings › Assistants](#my-settings--assistants) · **You need:** an account with the assistant you already use (Dots, Duet, Pickle, Muse, or Bird) and an Itmaru account
+**Who:** everyone · **Screen:** [My settings › Assistants](#my-settings--assistants) · **You need:** an account with the assistant you already use (Dots, Duet, Pickle, Muse, or Bird) an Itmaru account, that assistant registered in Itmaru, and an Itmaru key (an Itmaru admin makes it on the admin screen)
 
-> Itmaru does not have the feature for connecting assistants yet. Until it does, pressing **Connect** shows that reason. The steps below were checked against a test Itmaru.
+> The steps below were checked against a test Itmaru. They have not been checked with the real Itmaru or real assistants yet.
 
 **Connect an assistant**
 
 1. Open **Settings → Assistants** and press **Connect** next to the assistant you use.
-2. First time only: in the Itmaru window, check that the code matches the one on the screen and allow it. If an assistant shows "Consent needed", press **Give consent** once as well.
+2. First time only, follow what the screen shows.
+   - If an **Itmaru key** box appears: paste the key and press **Connect**. The assistants that key can use appear right away. (Itmaru works this way for now.)
+   - If an Itmaru window opens: check that the code matches the one on the screen and allow it. If an assistant shows "Consent needed", press **Give consent** once as well.
 3. Ieon registers it, tries one real exchange, and only then shows **Connected**. Press **Open chat** to start talking.
 
 **Use it in a 1:1 messenger chat**
@@ -332,7 +334,7 @@ Tabs members see in Settings: **PC settings, Work, Account (My password), Messen
 
 Approve with the card on the web or `/allow number` in the messenger (owner only). Other people in a group can see the answers.
 
-**Disconnect:** **Disconnect** in the assistant's row. It leaves every chat right away and its history in Ieon is deleted. The conversation in the assistant's app stays.
+**Disconnect:** **Disconnect** in the assistant's row. It leaves every chat right away and its history in Ieon is deleted. The conversation in the assistant's app stays. If you connected with a key, the key itself remains in Itmaru, so remove it on Itmaru's admin screen when you no longer need it.
 
 ---
 
@@ -612,10 +614,11 @@ For each screen: **how to open it · what it does · steps · main items**.
 
 | Item | Description |
 | --- | --- |
-| Assistant row | Name, status (Not connected, waiting for you to allow it, Consent needed, trying a real exchange, Connected, Paused, Couldn't connect, Not supported yet), and the button to press next (**Connect**, **Give consent**, **Try again**, **Open chat**, **Disconnect**) |
+| Assistant row | Name, status (Not connected, waiting for you to allow it, Consent needed, trying a real exchange, Connected, Paused, Couldn't connect, Needs an Itmaru key, Not registered in Itmaru, Not supported yet), and the button to press next (**Connect**, **Give consent**, **Try again**, **Open chat**, **Disconnect**) |
 | "Messenger chats" | Your chats where you have written to the bot. Tick one to use the assistant there |
-| "Advanced settings" | Call names, group conversation (separate from 1:1 — recommended / continue from 1:1), collaboration limit, permissions of each assistant (provided by Itmaru), and which features are checked, not checked yet, or not available |
-| "Itmaru link" | Address (admin; normally leave it), **Unlink from Itmaru** (disconnects every assistant) |
+| "Advanced settings" | Call names, group conversation (separate from 1:1 — recommended / continue from 1:1), collaboration limit and permissions of each assistant (shown only when Itmaru provides them), and which features are checked, not checked yet, or not available |
+| "Itmaru key" | Where you enter, once, the caller key made in Itmaru. It appears by itself only when Itmaru has no Allow window. The key is never shown again |
+| "Itmaru link" | Address (admin; normally leave it), **Itmaru key** / **Change key**, **Unlink from Itmaru** (disconnects every assistant) |
 
 #### My settings › Apps and devices
 
@@ -758,6 +761,6 @@ Not yet verified (reason):
 | --- | --- |
 | Registering an owner by sending the number to a real messenger bot | Needs a real messenger bot account |
 | OpenAI voice (speak once and live) | Needs a key and a microphone (wrong key rejection was verified) |
-| Personal assistants (Chapter 18) | Itmaru has no connecting feature yet, so not verified with real assistants or real messengers (checked against a test Itmaru) |
+| Personal assistants (Chapter 18) | Not verified with the real Itmaru, real assistants, or real messengers (checked against a test Itmaru) |
 | Phone app | Needs a real device (app 0.1.10 voice was confirmed by the user on 2026-11-23) |
 | Real Grok answers | No subscription (excluded by the user's decision) |
