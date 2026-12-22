@@ -144,5 +144,6 @@ test('카카오 봇 등록 규칙: 플랫폼 목록·토큰 변수 이름', () =
 test('보관한 답이 없는 /last는 브리지로 넘겨 서버 기록의 마지막 답을 받는다(카카오를 다시 켠 뒤)', async (t) => {
   const r = await setup(t, { onMessage: async (m, send) => { if (m.text === '/last') await send('서버에 있던 답'); } });
   await r.ask('/last', 1);
+  await until(() => r.posts.length);
   assert.equal(textsOf(r.posts[0]).join(''), '서버에 있던 답');
 });
