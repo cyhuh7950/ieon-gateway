@@ -429,6 +429,10 @@ Content-Type: application/json
 - 거절: 403 `new_sessions_disabled`(기능 꺼짐)·`app_not_allowed`·`profile_not_allowed`(full 권한은 관리자가 **설정 → 관리 → 대화 등록 → 새 세션**의 full 스위치를 켰을 때만 요청으로 받음), 400 `bad_name`·`bad_engine`·`unknown_profile`·`confirm_mismatch`, 409 `name_taken`·`session_limit`·`engine_limit`(본문에 `limit`)·`not_active`·`not_archived`·`conversation_busy`.
 - 새 세션 질문 거절: 409 `session_archived`(먼저 꺼내기), 409 `active_limit`(동시 처리 한도, 잠시 후 다시). 결과 `unknown`의 `session_forked`는 사람이 같은 Claude 세션을 터미널에서 열고 있었다는 뜻이다.
 
+**개인비서(웹 화면 전용)**
+
+`/v1/assistants…`는 주인의 웹 화면에서만 쓴다(API 키·앱·메신저는 403 `admin_only`). 연결된 비서와의 대화는 다른 대화와 같은 `/v1/conversations`·`/requests`로 하며 `engine`은 `itmaru_a2a`다. 비서끼리 함께 시키려면 질문 본문에 `with: ["<다른 비서의 conversationId>"]`를 넣는다.
+
 ## 9. 내 프로그램을 만들 때 체크리스트
 
 - [ ] 웹에서 전용 API 키를 발급하고 쓸 세션을 체크했다.

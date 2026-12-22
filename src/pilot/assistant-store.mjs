@@ -1,0 +1,223 @@
+// 개인비서 연결의 저장(설계 docs/design/PERSONAL_ASSISTANTS.md). 열쇠 원문은 여기 두지 않는다(assistant-secrets.mjs).
+import { createHash, randomUUID } from 'node:crypto';
+
+export const ASSISTANT_ENGINE = 'itmaru_a2a';
+export const HOST_PREFIX = 'h_itm_';
+export const isAssistantHost = (h) => String(h ?? '').startsWith(HOST_PREFIX);
+export const DEFAULT_LINK_SETTINGS = Object.freeze({ groupContext: 'separate', maxSteps: 6 });
+// 조회로만 정리하는 결과 불명(잇마루에 물으면 답을 알 수 있는 것)
+export const RECONCILABLE = Object.freeze(['server_restarted', 'itmaru_unreachable']);
+
+const SCHEMA = `
+CREATE TABLE IF NOT EXISTS itmaru_accounts (user_id TEXT PRIMARY KEY, state TEXT NOT NULL, pairing_id TEXT, approve_url TEXT, user_code TEXT,
+  expires_at TEXT, organization TEXT, account TEXT, error TEXT, next_at INTEGER NOT NULL DEFAULT 0, tries INTEGER NOT NULL DEFAULT 0, updated_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS assistant_links (link_id TEXT PRIMARY KEY, user_id TEXT NOT NULL, assistant TEXT NOT NULL, name TEXT NOT NULL, call_name TEXT NOT NULL,
+  state TEXT NOT NULL, step TEXT NOT NULL, error TEXT, seq INTEGER NOT NULL DEFAULT 1, connection_id TEXT, consent_url TEXT, a2a_url TEXT, primary_context TEXT, path TEXT,
+  capabilities TEXT NOT NULL DEFAULT '{}', remote_settings TEXT NOT NULL DEFAULT '{}', settings TEXT NOT NULL DEFAULT '{}',
+  verify_id TEXT, verify_nonce TEXT, verify_task TEXT, verify_since INTEGER, verified_at TEXT,
+  next_at INTEGER NOT NULL DEFAULT 0, tries INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, UNIQUE (user_id, assistant));
+CREATE TABLE IF NOT EXISTS assistant_convs (conversation_id TEXT PRIMARY KEY, link_id TEXT NOT NULL, kind TEXT NOT NULL, context_id TEXT, pending_task TEXT);
+CREATE TABLE IF NOT EXISTS assistant_rooms (room_key TEXT NOT NULL, link_id TEXT NOT NULL, conversation_id TEXT NOT NULL, kind TEXT NOT NULL, title TEXT,
+  grant_id TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (room_key, link_id));
+CREATE TABLE IF NOT EXISTS assistant_tasks (request_id TEXT PRIMARY KEY, link_id TEXT NOT NULL, conversation_id TEXT NOT NULL, kind TEXT NOT NULL, remote_id TEXT,
+  participants TEXT NOT NULL DEFAULT '[]', approvals TEXT NOT NULL DEFAULT '{}');
+CREATE TABLE IF NOT EXISTS assistant_deliveries (request_id TEXT PRIMARY KEY, room_key TEXT NOT NULL, conversation_id TEXT NOT NULL, state TEXT NOT NULL,
+  tries INTEGER NOT NULL DEFAULT 0, touched_at INTEGER NOT NULL, created_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS messenger_rooms (room_key TEXT NOT NULL, user_id TEXT NOT NULL, platform TEXT NOT NULL, bot_id TEXT NOT NULL, kind TEXT NOT NULL,
+  title TEXT, by_owner INTEGER NOT NULL, last_at TEXT NOT NULL, PRIMARY KEY (room_key, user_id));
+`;
+const LINK = { linkId: 'link_id', userId: 'user_id', assistant: 'assistant', name: 'name', callName: 'call_name', state: 'state', step: 'step', error: 'error', seq: 'seq',
+  connectionId: 'connection_id', consentUrl: 'consent_url', a2aUrl: 'a2a_url', primaryContext: 'primary_context', path: 'path', capabilities: 'capabilities',
+  remoteSettings: 'remote_settings', settings: 'settings', verifyId: 'verify_id', verifyNonce: 'verify_nonce', verifyTask: 'verify_task', verifySince: 'verify_since',
+  verifiedAt: 'verified_at', nextAt: 'next_at', tries: 'tries' };
+const ACCOUNT = { state: 'state', pairingId: 'pairing_id', approveUrl: 'approve_url', userCode: 'user_code', expiresAt: 'expires_at', organization: 'organization', account: 'account', error: 'error', nextAt: 'next_at', tries: 'tries' };
+const JSON_COLS = new Set(['capabilities', 'remoteSettings', 'settings']);
+const TERMINAL = "('completed', 'failed', 'cancelled')";
+
+export function createAssistantStore(db, { tx }) {
+  db.exec(SCHEMA);
+  const now = () => new Date().toISOString();
+  const view = (map, r) => r && Object.fromEntries(Object.entries(map).map(([k, c]) => [k, JSON_COLS.has(k) ? JSON.parse(r[c]) : r[c]]));
+  const patch = (table, map, where, id, fields) => {
+    const cols = Object.entries(fields).filter(([k]) => map[k]);
+    db.prepare(`UPDATE ${table} SET ${[...cols.map(([k]) => map[k]), 'updated_at'].map((c) => `${c} = ?`).join(', ')} WHERE ${where} = ?`)
+      .run(...cols.map(([k, v]) => (JSON_COLS.has(k) ? JSON.stringify(v ?? {}) : v ?? null)), now(), id);
+  };
+  const link = (id) => {
+    const l = view(LINK, db.prepare('SELECT * FROM assistant_links WHERE link_id = ?').get(id));
+    return l ? { ...l, settings: { ...DEFAULT_LINK_SETTINGS, ...l.settings }, hostId: HOST_PREFIX + l.linkId } : null;
+  };
+  const roomView = (r) => (r ? { roomKey: r.room_key, linkId: r.link_id, conversationId: r.conversation_id, kind: r.kind, title: r.title, grantId: r.grant_id } : null);
+  const putBinding = (l, id, label) => db.prepare(`INSERT OR IGNORE INTO bindings (conversation_id, owner_user_id, app_ids, host_id, engine, session_ref, label, source) VALUES (?, ?, '["app_web"]', ?, ?, ?, ?, 'assistant')`)
+    .run(id, l.userId, HOST_PREFIX + l.linkId, ASSISTANT_ENGINE, id, label);
+  // conversation_id 열이 있는 표에서 이 대화를 모두 지운다(표가 늘어도 빠지지 않게 DB에서 찾는다). bindings는 맨 끝.
+  const dropConversation = (id) => {
+    db.prepare('DELETE FROM locks WHERE holder_request_id IN (SELECT request_id FROM requests WHERE conversation_id = ?)').run(id);
+    const tables = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all().map((r) => r.name)
+      .filter((t) => t !== 'bindings' && db.prepare(`PRAGMA table_info(${t})`).all().some((c) => c.name === 'conversation_id'));
+    for (const t of [...tables.filter((x) => x !== 'requests'), 'requests', 'bindings']) db.prepare(`DELETE FROM ${t} WHERE conversation_id = ?`).run(id);
+  };
+  const primaryConv = (linkId) => `a_${linkId}`;
+  const groupConv = (l, roomKey) => `a_${l.linkId}_g${createHash('sha256').update(roomKey).digest('hex').slice(0, 8)}`;
+  const ofLink = 'conversation_id IN (SELECT conversation_id FROM assistant_convs WHERE link_id = ?)';
+
+  const S = {
+    // --- 잇마루 계정(짝맺기) ---
+    account(userId) { const r = db.prepare('SELECT * FROM itmaru_accounts WHERE user_id = ?').get(userId); return r ? { userId, ...view(ACCOUNT, r) } : null; },
+    accounts() { return db.prepare('SELECT user_id FROM itmaru_accounts').all().map((r) => S.account(r.user_id)); },
+    saveAccount(userId, fields) {
+      db.prepare("INSERT OR IGNORE INTO itmaru_accounts (user_id, state, updated_at) VALUES (?, 'pairing', ?)").run(userId, now());
+      patch('itmaru_accounts', ACCOUNT, 'user_id', userId, fields);
+      return S.account(userId);
+    },
+    dropAccount(userId) { db.prepare('DELETE FROM itmaru_accounts WHERE user_id = ?').run(userId); },
+
+    // --- 연결 ---
+    link,
+    links(userId = null) { return db.prepare('SELECT link_id FROM assistant_links WHERE (? IS NULL OR user_id = ?) ORDER BY rowid').all(userId, userId).map((r) => link(r.link_id)); },
+    linkOf(conversationId) { const r = db.prepare('SELECT link_id FROM assistant_convs WHERE conversation_id = ?').get(conversationId); return r ? link(r.link_id) : null; },
+    addLink({ userId, assistant, name, callName }) {
+      const linkId = randomUUID().replaceAll('-', '').slice(0, 16);
+      db.prepare("INSERT INTO assistant_links (link_id, user_id, assistant, name, call_name, state, step, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 'connecting', 'account', ?, ?)")
+        .run(linkId, userId, assistant, name, callName, now(), now());
+      return link(linkId);
+    },
+    saveLink(linkId, fields) { patch('assistant_links', LINK, 'link_id', linkId, fields); return link(linkId); },
+    // 연결 확인이 끝난 뒤에만 대화가 생긴다
+    openPrimary(l) {
+      const id = primaryConv(l.linkId);
+      tx(() => {
+        putBinding(l, id, l.name);
+        db.prepare("INSERT INTO assistant_convs (conversation_id, link_id, kind, context_id) VALUES (?, ?, 'primary', ?) ON CONFLICT (conversation_id) DO UPDATE SET context_id = COALESCE(context_id, excluded.context_id)").run(id, l.linkId, l.primaryContext ?? null);
+      });
+      return id;
+    },
+    primaryConv,
+    // 잇마루에서 연결이 사라짐: 옛 연결의 대화 번호를 새 연결에 쓰지 않고, 옛 연결의 결과 불명을 새 연결에 묻지 않는다
+    forgetRemote(linkId) {
+      tx(() => {
+        db.prepare('UPDATE assistant_convs SET context_id = NULL, pending_task = NULL WHERE link_id = ?').run(linkId);
+        db.prepare(`UPDATE requests SET error_code = 'assistant_outcome_unknown' WHERE status = 'unknown' AND error_code IN (${RECONCILABLE.map(() => '?').join(', ')}) AND ${ofLink}`).run(...RECONCILABLE, linkId);
+      });
+    },
+    // 봇을 지우면 그 봇의 방에 준 권한도 지운다(같은 ID로 다시 만들어도 되살아나지 않게)
+    dropBotRooms(platform, botId) {
+      const prefix = `${platform}:${botId}:`;
+      db.prepare("UPDATE assistant_deliveries SET state = 'dropped' WHERE state = 'pending' AND substr(room_key, 1, ?) = ?").run(prefix.length, prefix);
+      for (const t of ['assistant_rooms', 'messenger_rooms']) db.prepare(`DELETE FROM ${t} WHERE substr(room_key, 1, ?) = ?`).run(prefix.length, prefix);
+    },
+    // 해제 1단계: 이어온 안에서 바로 막는다(방·앱에서 사라짐). 기록은 잇마루에서 지워진 뒤 지운다.
+    blockLink(linkId) {
+      tx(() => {
+        db.prepare('DELETE FROM assistant_rooms WHERE link_id = ?').run(linkId);
+        db.prepare("UPDATE bindings SET app_ids = '[]' WHERE host_id = ?").run(HOST_PREFIX + linkId);
+        db.prepare(`UPDATE assistant_deliveries SET state = 'dropped' WHERE state = 'pending' AND ${ofLink}`).run(linkId);
+        db.prepare(`UPDATE requests SET status = 'cancelled', error_code = 'assistant_removed' WHERE status = 'queued' AND ${ofLink}`).run(linkId);
+        db.prepare("DELETE FROM locks WHERE holder_request_id IN (SELECT request_id FROM requests WHERE error_code = 'assistant_removed')").run();
+      });
+    },
+    purgeLink(linkId) {
+      tx(() => {
+        for (const r of db.prepare('SELECT conversation_id FROM assistant_convs WHERE link_id = ?').all(linkId)) dropConversation(r.conversation_id);
+        for (const t of ['assistant_rooms', 'assistant_tasks', 'assistant_links']) db.prepare(`DELETE FROM ${t} WHERE link_id = ?`).run(linkId);
+      });
+    },
+
+    // --- 대화 맥락 ---
+    conv(conversationId) {
+      const r = db.prepare('SELECT * FROM assistant_convs WHERE conversation_id = ?').get(conversationId);
+      return r ? { conversationId, linkId: r.link_id, kind: r.kind, contextId: r.context_id, pendingTask: r.pending_task } : null;
+    },
+    setContext(conversationId, contextId) { if (contextId) db.prepare('UPDATE assistant_convs SET context_id = ? WHERE conversation_id = ? AND context_id IS NULL').run(contextId, conversationId); },
+    setPendingTask(conversationId, taskId) { db.prepare('UPDATE assistant_convs SET pending_task = ? WHERE conversation_id = ?').run(taskId, conversationId); },
+
+    // --- 방 ---
+    sawRoom({ roomKey, userId, platform, botId, kind, title, byOwner }) {
+      db.prepare(`INSERT INTO messenger_rooms (room_key, user_id, platform, bot_id, kind, title, by_owner, last_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT (room_key, user_id) DO UPDATE SET kind = excluded.kind, title = COALESCE(excluded.title, title), by_owner = MAX(by_owner, excluded.by_owner), last_at = excluded.last_at`)
+        .run(roomKey, userId, platform, botId, kind, title ?? null, byOwner ? 1 : 0, now());
+    },
+    knownRooms(userId) {
+      return db.prepare('SELECT * FROM messenger_rooms WHERE user_id = ? ORDER BY last_at DESC LIMIT 100').all(userId)
+        .map((r) => ({ roomKey: r.room_key, platform: r.platform, botId: r.bot_id, kind: r.kind, title: r.title, byOwner: r.by_owner === 1, lastAt: r.last_at }));
+    },
+    roomsOf(linkId) { return db.prepare('SELECT * FROM assistant_rooms WHERE link_id = ? ORDER BY created_at').all(linkId).map(roomView); },
+    roomGrant(roomKey, conversationId) { return roomView(db.prepare('SELECT * FROM assistant_rooms WHERE room_key = ? AND conversation_id = ?').get(roomKey, conversationId)); },
+    roomKeys(conversationId) { return db.prepare('SELECT room_key FROM assistant_rooms WHERE conversation_id = ?').all(conversationId).map((r) => r.room_key); },
+    addRoom(l, room) {
+      const separate = room.kind === 'group' && l.settings.groupContext !== 'shared';
+      const id = separate ? groupConv(l, room.roomKey) : primaryConv(l.linkId);
+      return tx(() => {
+        if (separate) {
+          putBinding(l, id, `${l.name} · ${room.title ?? room.platform}`);
+          db.prepare("INSERT OR IGNORE INTO assistant_convs (conversation_id, link_id, kind) VALUES (?, ?, 'group')").run(id, l.linkId);
+        }
+        db.prepare(`INSERT INTO assistant_rooms (room_key, link_id, conversation_id, kind, title, grant_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)
+          ON CONFLICT (room_key, link_id) DO UPDATE SET conversation_id = excluded.conversation_id`).run(room.roomKey, l.linkId, id, room.kind, room.title ?? null, randomUUID().slice(0, 8), now());
+        return S.roomsOf(l.linkId).find((r) => r.roomKey === room.roomKey);
+      });
+    },
+    removeRoom(linkId, roomKey) {
+      return tx(() => {
+        db.prepare(`UPDATE assistant_deliveries SET state = 'dropped' WHERE state = 'pending' AND room_key = ? AND ${ofLink}`).run(roomKey, linkId);
+        return db.prepare('DELETE FROM assistant_rooms WHERE link_id = ? AND room_key = ?').run(linkId, roomKey).changes === 1;
+      });
+    },
+
+    // --- 질문 ↔ 잇마루 업무 ---
+    addTask({ requestId, linkId, conversationId, participants = [] }) {
+      db.prepare('INSERT OR IGNORE INTO assistant_tasks (request_id, link_id, conversation_id, kind, participants) VALUES (?, ?, ?, ?, ?)')
+        .run(requestId, linkId, conversationId, participants.length ? 'collaboration' : 'task', JSON.stringify(participants));
+      return S.task(requestId);
+    },
+    task(requestId) {
+      const r = db.prepare('SELECT * FROM assistant_tasks WHERE request_id = ?').get(requestId);
+      return r ? { requestId, linkId: r.link_id, conversationId: r.conversation_id, kind: r.kind, remoteId: r.remote_id, participants: JSON.parse(r.participants), approvals: JSON.parse(r.approvals) } : null;
+    },
+    setRemote(requestId, remoteId) { db.prepare('UPDATE assistant_tasks SET remote_id = ? WHERE request_id = ?').run(remoteId, requestId); },
+    setApprovals(requestId, approvals) { db.prepare('UPDATE assistant_tasks SET approvals = ? WHERE request_id = ?').run(JSON.stringify(approvals), requestId); },
+    request(requestId) { const r = db.prepare('SELECT status, stop_requested_at FROM requests WHERE request_id = ?').get(requestId); return r ? { status: r.status, stopRequested: Boolean(r.stop_requested_at) } : null; },
+    // 잇마루에 물어 정리할 결과 불명 질문
+    toReconcile(linkId) {
+      return db.prepare(`SELECT r.request_id FROM requests r JOIN bindings b ON b.conversation_id = r.conversation_id WHERE b.host_id = ? AND r.status = 'unknown' AND r.error_code IN (${RECONCILABLE.map(() => '?').join(', ')})`)
+        .all(HOST_PREFIX + linkId, ...RECONCILABLE).map((r) => r.request_id);
+    },
+    // 결과 불명 → 처리 중(조회로 그 업무가 있는 것을 확인했을 때만)
+    reopen(requestId) {
+      return db.prepare(`UPDATE requests SET status = 'running', error_code = NULL WHERE request_id = ? AND status = 'unknown' AND error_code IN (${RECONCILABLE.map(() => '?').join(', ')})`).run(requestId, ...RECONCILABLE).changes === 1;
+    },
+
+    // --- SNS 전달 장부: pending → sending → delivered | failed | unknown(보내던 중 끊김) | dropped(방에서 뺌·해제) ---
+    addDelivery(requestId, conversationId, roomKey) {
+      db.prepare("INSERT OR IGNORE INTO assistant_deliveries (request_id, room_key, conversation_id, state, touched_at, created_at) VALUES (?, ?, ?, 'pending', ?, ?)").run(requestId, roomKey, conversationId, Date.now(), now());
+    },
+    touchDelivery(requestId, roomKey) { db.prepare("UPDATE assistant_deliveries SET touched_at = ? WHERE request_id = ? AND room_key = ? AND state = 'pending'").run(Date.now(), requestId, roomKey); },
+    delivery(requestId) {
+      const r = db.prepare('SELECT * FROM assistant_deliveries WHERE request_id = ?').get(requestId);
+      return r ? { requestId, roomKey: r.room_key, conversationId: r.conversation_id, state: r.state, tries: r.tries } : null;
+    },
+    // 기다리는 메신저가 없는(leaseMs 동안 묻지 않은) 끝난 질문. 보내던 중 2분 넘게 소식이 없으면 두 번 보내지 않고 확인 불가로.
+    dueDeliveries(prefix, leaseMs) {
+      db.prepare("UPDATE assistant_deliveries SET state = 'unknown' WHERE state = 'sending' AND touched_at < ?").run(Date.now() - 120_000);
+      return db.prepare(`SELECT d.request_id, d.room_key, d.conversation_id, r.status, r.answer, r.error_code FROM assistant_deliveries d JOIN requests r ON r.request_id = d.request_id
+        JOIN assistant_convs c ON c.conversation_id = d.conversation_id JOIN assistant_rooms g ON g.room_key = d.room_key AND g.link_id = c.link_id
+        WHERE d.state = 'pending' AND substr(d.room_key, 1, ?) = ? AND d.touched_at <= ? AND r.status IN ${TERMINAL} ORDER BY d.created_at LIMIT 20`)
+        .all(prefix.length, prefix, Date.now() - leaseMs)
+        .map((r) => ({ requestId: r.request_id, roomKey: r.room_key, conversationId: r.conversation_id, status: r.status, answer: r.answer, errorCode: r.error_code }));
+    },
+    lastDelivery: (roomKey) => db.prepare('SELECT request_id AS requestId, conversation_id AS conversationId FROM assistant_deliveries WHERE room_key = ? ORDER BY rowid DESC LIMIT 1').get(roomKey) ?? null,
+    markDelivery(requestId, prefix, state) {
+      const d = S.delivery(requestId);
+      if (!d || !d.roomKey.startsWith(prefix)) return { http: 404, code: 'not_found' };
+      const set = (to, from, tries = d.tries) => db.prepare('UPDATE assistant_deliveries SET state = ?, tries = ?, touched_at = ? WHERE request_id = ? AND state = ?').run(to, tries, Date.now(), requestId, from).changes === 1;
+      let ok;
+      if (state === 'sending') ok = set('sending', 'pending', d.tries + 1);
+      else if (state === 'delivered') ok = set('delivered', 'sending');
+      else if (state === 'unknown') ok = set('unknown', 'sending'); // 일부만 간 글 — 통째로 다시 보내지 않는다
+      else if (state === 'failed') ok = set(d.tries >= 3 ? 'failed' : 'pending', 'sending');
+      else return { http: 400, code: 'bad_state' };
+      return ok ? { http: 200, state: S.delivery(requestId).state } : { http: 409, code: 'not_deliverable', state: d.state };
+    },
+  };
+  return S;
+}

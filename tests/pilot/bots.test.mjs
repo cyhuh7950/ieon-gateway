@@ -18,7 +18,7 @@ test('토큰 변수 이름: default는 기존 이름, 그 밖은 <메신저>_BOT
   assert.deepEqual(tokenEnvNames('telegram', 'ieun01'), { token: 'TELEGRAM_BOT_IEUN01_TOKEN' });
   assert.deepEqual(tokenEnvNames('discord', 'code-review'), { token: 'DISCORD_BOT_CODE_REVIEW_TOKEN' });
   assert.deepEqual(tokenEnvNames('slack', 'ieun01'), { appToken: 'SLACK_BOT_IEUN01_APP_TOKEN', botToken: 'SLACK_BOT_IEUN01_BOT_TOKEN' });
-  assert.equal(botAppId('telegram', 'default'), 'app_messenger');
+  assert.equal(botAppId('telegram', 'default'), 'app_bot_telegram_default');
   assert.equal(botAppId('telegram', 'ieun01'), 'app_bot_telegram_ieun01');
 });
 

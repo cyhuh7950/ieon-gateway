@@ -564,5 +564,11 @@
   "oai_voice.ended.lost": "연결이 끊겼어요",
   "oai_voice.ended.error": "실시간 대화를 시작하지 못했어요",
   "oai_voice.recording": "녹음 중 — 다 말하면 🎤를 다시 누르세요",
-  "oai_voice.transcribing": "글자로 바꾸는 중…"
+  "oai_voice.transcribing": "글자로 바꾸는 중…",
+  "engine.assistant": "개인비서",
+  "engine.assistant_av": "비",
+  "how.assistant": "잇마루를 거쳐 그 비서에게 그대로 전달",
+  "card_view.asst_t": "비서와 연결돼 있지 않아요",
+  "card_view.asst_b": "설정 → 비서에서 상태를 확인하고 다시 연결하세요.",
+  "card_view.asst_open": "비서 설정 열기"
 }

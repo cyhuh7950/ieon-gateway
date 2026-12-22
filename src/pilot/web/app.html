@@ -45,7 +45,7 @@ a { color:var(--accent); }
 .row { width:100%; text-align:left; border:0; background:none; border-radius:12px; padding:10px; display:grid; grid-template-columns:36px 1fr; gap:10px; align-items:center; }
 .row:hover { background:var(--surface-alt); }
 .row[aria-current="true"] { background:var(--accent-soft); }
-.av { width:36px; height:36px; border-radius:10px; display:grid; place-items:center; font-weight:700; color:#fff; font-size:12px; }
+.av { width:36px; height:36px; border-radius:10px; display:grid; place-items:center; font-weight:700; color:#fff; background:#4b5563; font-size:12px; }
 .av.codex_thread { background:#3b4a63; } .av.claude_channel, .av.claude_cli { background:#9a5634; }
 .row .t { font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .row .s { font-size:12px; color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
@@ -395,6 +395,7 @@ details.adv[open] summary { margin-bottom:10px; }
       <button type="button" id="notifyBtn" aria-pressed="false" hidden title="{{web.html_notify_btn.1}}"><span aria-hidden="true">🔕</span>{{web.html_add_btn.1}}</button>
       <button type="button" id="tasksBtn" title="{{web.html_tasks_btn.1}}"><span aria-hidden="true">☰</span>{{web.html_tasks.1}}<span class="badge" id="tasksBadge" hidden></span></button>
       <button type="button" id="msgBtn"><span aria-hidden="true">✈</span>{{web.html_list.1}}</button>
+      <a href="/settings#asst"><span aria-hidden="true">☺</span>{{web.engine.assistant}}</a>
       <a href="/settings" id="settingsLink"><span aria-hidden="true">⚙</span>{{web.html_notify_btn.2}}</a>
       <button type="button" id="logoutBtn" hidden><span aria-hidden="true">⎋</span>{{web.html_pending_out.1}}</button>
     </div>
@@ -489,10 +490,10 @@ details.adv[open] summary { margin-bottom:10px; }
 <script src="/voice-core.js"></script>
 <script>
 const KIND_TXT = { api: t('web.kind_txt.1'), subscription: t('web.kind_txt.2'), compat: t('web.kind_txt.3') }; // SV3, A2-c
-const ENGINE = { codex_thread: 'Codex', claude_channel: t('web.engine.1'), claude_cli: 'Claude', agy_cli: 'Antigravity', grok_cli: 'Grok' };
-const AV = { codex_thread: 'Cx', claude_channel: 'Cl', claude_cli: 'Cl', agy_cli: 'Ag', grok_cli: 'Gk' };
+const ENGINE = { codex_thread: 'Codex', claude_channel: t('web.engine.1'), claude_cli: 'Claude', agy_cli: 'Antigravity', grok_cli: 'Grok', itmaru_a2a: t('web.engine.assistant') };
+const AV = { codex_thread: 'Cx', claude_channel: 'Cl', claude_cli: 'Cl', agy_cli: 'Ag', grok_cli: 'Gk', itmaru_a2a: t('web.engine.assistant_av') };
 const HOW = { codex_thread: t('web.how.1'), claude_channel: t('web.how.2'), claude_cli: t('web.how.3'),
-  agy_cli: t('web.how.4'), grok_cli: t('web.how.5') };
+  agy_cli: t('web.how.4'), grok_cli: t('web.how.5'), itmaru_a2a: t('web.how.assistant') };
 const MODE = { alternate: t('web.html_st_save.1'), shared_server: t('web.html_p_data.3'), warm: t('web.mode_warm') };
 const NS_STATE = { pending: t('web.ns_state.1'), active: t('web.ns_state.2'), sleeping: t('web.ns_state.3'), archived: t('web.ns_state.4') };
 // I18N-a: 오류 문구는 사전 한 곳(locales/<언어>/errors.json — 웹·앱·메신저가 같이 씀). 여기에는 심각도만 둔다.
@@ -956,7 +957,7 @@ document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('conn
 $('connManual').onsubmit = (e) => { e.preventDefault(); connect({ threadId: $('connId').value.trim(), label: $('connName').value.trim() || t('web.set_mode.2') }); };
 
 // --- U2 카드: 서버가 대화별로 모아 준 처리할 일 + 이번에 보내다 막힌 질문(다시 보내기) ---
-const BLOCKING = new Set(['hub_mode', 'device_offline', 'engine_off', 'held', 'archived']);
+const BLOCKING = new Set(['hub_mode', 'device_offline', 'assistant_offline', 'engine_off', 'held', 'archived']);
 let cards = [], cardsKey = '', retry = null; // retry: { conversationId, question, code }
 const done = []; // 누른 결과 기록 { conversationId, title, text, at } — 이 화면을 연 동안 그 대화의 카드 자리에 남는다
 const hhmm = () => new Date().toLocaleTimeString(t('common.intl_locale'), { hour: '2-digit', minute: '2-digit' });
@@ -1021,6 +1022,7 @@ function cardView(k, c) {
   // 디자인 통일(2026-11-20): 꺼짐 카드에는 다음 할 일과 [다시 확인]을 같이 둔다
   const recheck = () => btn(t('web.card_view.38'), async () => { await refresh(); const still = cards.some((x) => x.kind === k.kind); toast(still ? 'warn' : 'ok', still ? t('web.card_view.39') : t('web.card_view.40')); });
   if (k.kind === 'device_offline') return makeCard('err', t('web.card_view.41'), t('web.card_view.42'), [recheck()]);
+  if (k.kind === 'assistant_offline') { const a = el('a', t('web.card_view.asst_open')); a.href = '/settings#asst'; return makeCard('err', t('web.card_view.asst_t'), t('web.card_view.asst_b'), [a, recheck()]); } // PA
   if (k.kind === 'engine_off') return k.engine === 'claude_channel'
     ? makeCard('err', t('web.card_view.43'), t('web.card_view.44'), [recheck()])
     : makeCard('err', t('web.card_view.45'), t('web.card_view.46'), [recheck()]);
@@ -1402,7 +1404,7 @@ $('backBtn').onclick = () => { $('app').classList.remove('in-chat'); setPanel(fa
 function renderPanel(c) {
   // W2: 작업 모드(Codex 기존 대화만)
   $('pWork').hidden = false; // E3: Antigravity도
-  $('wmOn').checked = c.workMode === true; $('wmOn').disabled = c.busy || Boolean(pending);
+  $('wmOn').checked = c.workMode === true; $('wmOn').disabled = c.engine === 'itmaru_a2a' || c.busy || Boolean(pending);
   if (!$('pWork').hidden) loadHandoff(c.conversationId).catch(() => {}); // RC5
   if (document.activeElement?.closest?.('#pStaff') == null) { $('stName').value = c.staff?.name ?? ''; $('stIcon').value = c.staff?.icon ?? ''; fillRoles(c.staff?.roleId ?? ''); }
   $('msgDel').disabled = c.busy || Boolean(pending); // AP-5a

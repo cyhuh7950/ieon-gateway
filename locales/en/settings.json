@@ -780,7 +780,6 @@
   "load_skill.2": "Skill URL copied",
   "load_skill.3": "Couldn't copy — press View and select it yourself",
   "load_admin.1": "No roles",
-  "edit_bot.1": "The default bot sees the sessions set as app_messenger in server.json. You can add more here.",
   "edit_bot.2": " (new session)",
   "edit_bot.3": "Saved — applied to the messenger within 1 minute",
   "edit_bot.4": "Delete the {bot_id} bot? This bot's chat room connections are deleted too.",
@@ -908,5 +907,9 @@
   "voice.used": "Used today: {min} min",
   "voice.saved": "OpenAI voice settings changed — they apply right away",
   "voice.key_saved": "Checked and saved the OpenAI API key",
-  "voice.key_deleted": "Deleted the OpenAI API key"
+  "voice.key_deleted": "Deleted the OpenAI API key",
+  "bot_scope.label": "What this bot can see",
+  "bot_scope.tip": "Only chosen chats: this bot sees just the chats you tick below. All chats open to messengers: it sees every chat you allowed for messengers in Chat registration, plus the ones you tick below. Chats you tick here never appear in other bots.",
+  "bot_scope.shared": "All chats open to messengers",
+  "bot_scope.selected": "Only chosen chats"
 }

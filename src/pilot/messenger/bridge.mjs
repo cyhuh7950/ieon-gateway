@@ -52,7 +52,7 @@ export function splitText(text, max) {
 export function createBridge(opts) {
   // M3: 한 메시지를 처리하는 동안(그 안의 비동기 호출까지) 서버 요청에 보낸 사람(x-ieon-sender)을 붙인다 — 서버가 연결된 가입자의 대화만 보여 줌
   const rawApi = opts.api;
-  opts = { ...opts, api: (req) => { const s = senderCtx.getStore(); return rawApi(s ? { ...req, headers: { ...(req.headers ?? {}), 'x-ieon-sender': s } } : req); } };
+  opts = { ...opts, api: (req) => { const s = senderCtx.getStore(); return rawApi(s ? { ...req, headers: { ...(req.headers ?? {}), 'x-ieon-sender': s.sender, 'x-ieon-room': encodeURIComponent(s.room) } } : req); } }; // PA: 어느 방에서 온 요청인지도(개인비서는 더한 방에서만 보임)
   // 봇 언어(I18N-b에서 봇마다 고름). 없으면 서버 기본 언어
   const t = botT(opts.lang);
   // 서버가 글과 키를 같이 보낸 이름표는 봇 언어로 다시 바꾼다(키가 없으면 글 그대로)
@@ -107,20 +107,69 @@ export function createBridge(opts) {
   const safeSend = async (m, send, text) => { try { await send(text); return true; } catch (e) { log({ platform: m.platform, event: 'send_failed', error: String(e.message).slice(0, 40) }); return false; } };
   // 답 전달: 잠깐 실패(retryable)는 두 번 더 해 보고, 끝내 실패하면 기록하고 /last로 다시 받게 한다. 엔진은 다시 돌리지 않는다.
   async function deliver(m, send, conv, requestId, answer) {
-    const parts = splitText(answer ?? t('messenger.no_answer_kept'), MAX_CHUNK[m.platform] ?? 1900);
-    for (const part of parts) {
+    const r = await sendParts(m.platform, send, answer ?? t('messenger.no_answer_kept'));
+    lastAnswer.set(roomKey(m), { ...lastAnswer.get(roomKey(m)), requestId, label: conv.label, delivered: r.ok });
+    if (r.ok) return true;
+    log({ platform: m.platform, event: 'deliver_failed', requestId, error: r.error.slice(0, 40) });
+    await safeSend(m, send, t('messenger.deliver_failed', { label: conv.label, error: r.error.slice(0, 30) }));
+    return false;
+  }
+  async function sendParts(platform, send, text) {
+    let sent = 0;
+    for (const part of splitText(text, MAX_CHUNK[platform] ?? 1900)) {
       for (let attempt = 0; ; attempt++) {
-        try { await send(part); break; } catch (e) {
+        try { await send(part); sent += 1; break; } catch (e) {
           if (e.retryable && attempt < 2) { await new Promise((ok) => setTimeout(ok, retryMs * (attempt + 1))); continue; }
-          lastAnswer.set(roomKey(m), { requestId, label: conv.label, delivered: false });
-          log({ platform: m.platform, event: 'deliver_failed', requestId, error: String(e.message).slice(0, 40) });
-          await safeSend(m, send, t('messenger.deliver_failed', { label: conv.label, error: String(e.message).slice(0, 30) }));
-          return false;
+          return { ok: false, sent, error: String(e.message) };
         }
       }
     }
-    lastAnswer.set(roomKey(m), { requestId, label: conv.label, delivered: true });
-    return true;
+    return { ok: true, sent };
+  }
+
+  // --- PA 개인비서(설계 PERSONAL_ASSISTANTS 5절) ---
+  // 답 한 번 전달: 장부를 "보내는 중"으로 바꾼 쪽만 보낸다(기다리던 메신저와 늦은 답 보내기가 겹쳐도 한 번).
+  const mark = (requestId, state) => opts.api({ method: 'POST', path: `/v1/assistant-deliveries/${requestId}`, body: { state } }).catch(() => ({ status: 0 }));
+  async function deliverOnce(requestId, fn) {
+    if ((await mark(requestId, 'sending')).status !== 200) return false;
+    const r = await fn();
+    await mark(requestId, r.ok ? 'delivered' : r.sent ? 'unknown' : 'failed');
+    return r.ok;
+  }
+  // 글 앞에서 부른 비서들: "도츠, …" · "도츠 듀엣, …" · "도츠랑 듀엣 …"
+  function calledAssistants(text, list) {
+    const found = []; let rest = String(text ?? '').trim();
+    const joins = new RegExp(`^(?:${t('messenger.assistant.joins').split('|').map((x) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})\\s+`, 'i');
+    for (;;) {
+      const next = found.length ? rest.replace(/^[,:&]\s*/, '').replace(joins, '') : rest;
+      const hit = list.filter((c) => !found.includes(c)).map((c) => ({ c, r: stripCallName(next, c.assistant.callNames, `${t('messenger.call_suffixes')}|${t('messenger.assistant.joins')}`) })).find((x) => x.r.called);
+      if (!hit) return { found, text: rest };
+      found.push(hit.c); rest = hit.r.text;
+    }
+  }
+  // 이 방을 웹의 방 목록에 알린다(방 이름·종류만, 글 내용 없음). 같은 방은 10분에 한 번.
+  const roomSeen = new Map();
+  async function reportRoom(m) {
+    const k = `${channelKey(m)}|${isOwner(m)}`;
+    if (Date.now() - (roomSeen.get(k) ?? 0) < (opts.seenMs ?? 10 * 60_000)) return;
+    roomSeen.set(k, Date.now()); if (roomSeen.size > 1000) roomSeen.delete(roomSeen.keys().next().value);
+    await opts.api({ method: 'POST', path: '/v1/assistant-rooms/seen', body: { kind: m.isGroup ? 'group' : 'dm', title: m.title ?? (m.isGroup ? null : m.userName ?? m.name ?? null), owner: isOwner(m) } }).catch(() => null);
+  }
+  // 1:1 방에 비서를 더하면 그 방의 대화가 바로 비서가 되고, 빼면 전에 연결했던 대화로 돌아간다.
+  async function followGrant(m, list, send) {
+    const k = roomKey(m); const r = routes[k]; const mine = list.filter((c) => c.assistant?.kind === 'dm');
+    const known = r.grants ?? [];
+    const fresh = mine.filter((c) => !known.includes(c.assistant.grantId)).at(-1);
+    if (fresh) {
+      if (!known.length && rooms[k]) r.prev = rooms[k];
+      rooms[k] = fresh.conversationId;
+    } else if (known.length && !list.some((c) => c.conversationId === rooms[k])) {
+      const back = mine[0]?.conversationId ?? r.prev;
+      if (back) rooms[k] = back; else delete rooms[k];
+    }
+    const now = mine.map((c) => c.assistant.grantId);
+    if (JSON.stringify(now) !== JSON.stringify(known)) { if (now.length) r.grants = now; else { delete r.grants; delete r.prev; } saveRooms(); }
+    if (fresh) await safeSend(m, send, t('messenger.assistant.joined', { name: fresh.assistant.name }));
   }
 
   async function sessions() {
@@ -134,7 +183,7 @@ export function createBridge(opts) {
   const byName = (all, name) => all.find((c) => c.newSession?.name === name);
   const nsFail = (r) => errText(t, r.body?.error, { ns: true, fallback: 'messenger.fail.ns' });
   const describe = (c, i) => {
-    const engine = c.engine === 'claude_channel' ? 'Claude' : c.engine === 'claude_cli' ? 'Claude(CLI)' : c.engine === 'agy_cli' ? 'Antigravity' : c.engine === 'grok_cli' ? 'Grok' : `Codex(${t(c.connectMode === 'shared_server' ? 'messenger.engine.mode.shared_server' : c.connectMode === 'warm' ? 'messenger.engine.mode.warm' : 'messenger.engine.mode.alternate')})` /* 2026-11-25: 빠른 응답(기본)도 이름대로 */;
+    const engine = c.engine === 'itmaru_a2a' ? t('messenger.engine.assistant') : c.engine === 'claude_channel' ? 'Claude' : c.engine === 'claude_cli' ? 'Claude(CLI)' : c.engine === 'agy_cli' ? 'Antigravity' : c.engine === 'grok_cli' ? 'Grok' : `Codex(${t(c.connectMode === 'shared_server' ? 'messenger.engine.mode.shared_server' : c.connectMode === 'warm' ? 'messenger.engine.mode.warm' : 'messenger.engine.mode.alternate')})` /* 2026-11-25: 빠른 응답(기본)도 이름대로 */;
     const ns = c.newSession ? t('messenger.describe.new_session', { state: STATE(c.newSession.state) }) : '';
     const state = t(!c.deviceOnline ? 'messenger.state.offline' : c.heldBy ? 'messenger.state.held' : c.engineReady === false ? 'messenger.state.engine_off' : c.busy ? 'messenger.state.busy' : 'messenger.state.ready');
     // 어느 PC·작업 모드인지도 보이게(허브는 PC 이름을 알려 줌)
@@ -144,26 +193,29 @@ export function createBridge(opts) {
     return `${i + 1}. ${c.label} — ${engine} · ${state}${where}${ns}${c.account?.label ? t('messenger.describe.account', { label: accLabel(c.account) }) : ''}${ws ? t('messenger.describe.workspace', { ws }) : ''}`;
   };
 
-  async function ask(m, conv, question, send) {
+  async function ask(m, conv, question, send, together = []) {
     const r = await opts.api({
       method: 'POST', path: `/v1/conversations/${conv.conversationId}/requests`,
-      headers: { 'idempotency-key': idemKey(m) }, body: { question },
+      headers: { 'idempotency-key': idemKey(m) }, body: { question, ...(together.length ? { with: together.map((c) => c.conversationId) } : {}) },
     });
+    const asst = conv.engine === 'itmaru_a2a'; const requestId = r.body?.requestId;
+    // 비서의 끝난 답은 장부를 거쳐 한 번만
+    const finish = (text) => (asst ? deliverOnce(requestId, async () => { const ok = await safeSend(m, send, text); return { ok, sent: 0 }; }) : safeSend(m, send, text));
     if (r.status !== 202) return safeSend(m, send, `[${conv.label}] ${ERR(r.body?.error)}`);
-    lastAnswer.set(roomKey(m), { requestId: r.body.requestId, label: conv.label, delivered: null, askedBy: String(m.userId) });
+    lastAnswer.set(roomKey(m), { requestId: r.body.requestId, label: conv.label, delivered: null, askedBy: String(m.userId), conversationId: conv.conversationId, assistant: asst });
     // RC3: 작업 열기 링크(서버가 공개 웹 주소를 알 때만 — 열면 로그인·권한을 먼저 확인)
-    await safeSend(m, send, t('messenger.ask.received', { label: conv.label }) + (conv.workMode ? t('messenger.ask.work_mode') : '') + (r.body.taskUrl ? t('messenger.ask.task_url', { url: r.body.taskUrl }) : ''));
+    await safeSend(m, send, t('messenger.ask.received', { label: [conv, ...together].map((c) => c.label).join(' + ') }) + (conv.workMode ? t('messenger.ask.work_mode') : '') + (r.body.taskUrl ? t('messenger.ask.task_url', { url: r.body.taskUrl }) : ''));
     const started = Date.now();
     const announced = new Set();
     const told = new Set(); // 실행 결과를 알린 승인(RC1)
     // 작업 모드는 승인을 기다리는 동안(최대 15분) 더 오래 기다린다
-    const limit = conv.workMode ? Math.max(waitMs, 20 * 60_000) : waitMs;
+    const limit = asst ? opts.assistantWaitMs ?? 2 * 3600_000 : conv.workMode ? Math.max(waitMs, 20 * 60_000) : waitMs;
     while (Date.now() - started < limit) {
-      await new Promise((ok) => setTimeout(ok, pollMs));
+      await new Promise((ok) => setTimeout(ok, asst && Date.now() - started > waitMs ? Math.max(pollMs, opts.slowPollMs ?? 10_000) : pollMs)); // 오래 걸리는 비서 일은 천천히 묻는다
       const s = (await opts.api({ method: 'GET', path: `/v1/requests/${r.body.requestId}` })).body;
       // W2: 처리 중 승인 요청이 오면 이 대화방에 알리고 /허용 n · /거부 n 으로 받는다(이번 한 번만, 주인만)
       // RC1: 허용한 뒤의 실제 실행 결과(완료·실패·결과 불명)도 같은 대화방에 한 번 알린다. 차례가 끝난 직후에도 한 번 더 본다.
-      if (conv.workMode && (['running', 'dispatching'].includes(s.status) || announced.size > told.size)) {
+      if ((conv.workMode || asst) && (['running', 'dispatching'].includes(s.status) || announced.size > told.size)) {
         const cards = (await opts.api({ method: 'GET', path: `/v1/conversations/${conv.conversationId}/cards` }).catch(() => null))?.body?.cards ?? [];
         for (const k of cards.filter((x) => x.kind === 'approval' && !announced.has(x.approvalId))) {
           announced.add(k.approvalId);
@@ -183,19 +235,27 @@ export function createBridge(opts) {
           await safeSend(m, send, t('messenger.approval.result', { label: conv.label, n: k.n, word: t(`messenger.exec.${k.state}`), exit: k.state === 'failed' && Number.isInteger(k.exitCode) ? t('messenger.exec.exit_code', { code: k.exitCode }) : '' }));
         }
       }
+      if (s.status === 'completed' && asst) {
+        const ok = await deliverOnce(requestId, () => sendParts(m.platform, send, s.answer ?? t('messenger.no_answer_kept')));
+        lastAnswer.set(roomKey(m), { ...lastAnswer.get(roomKey(m)), requestId, label: conv.label, delivered: ok });
+        return ok;
+      }
       if (s.status === 'completed') return deliver(m, send, conv, r.body.requestId, s.answer);
       // A1: 한도는 어느 계정인지와 고를 수 있는 길을 함께(실행 안 됨이 확실 — 잠그지 않음, 자동으로 다시 보내지 않음).
       if (s.status === 'failed' && s.errorCode === 'usage_limit') {
         return safeSend(m, send, t('messenger.ask.usage_limit', { label: conv.label, err: ERR('usage_limit'), account: conv.account?.label ? accLabel(conv.account) : t('messenger.unknown') }));
       }
-      if (s.status === 'failed') return safeSend(m, send, t('messenger.ask.failed', { label: conv.label, err: ERR(s.errorCode, 'messenger.fail.run') }));
+      if (s.status === 'failed') return finish(t('messenger.ask.failed', { label: conv.label, err: ERR(s.errorCode, 'messenger.fail.run') }));
+      if (s.status === 'unknown' && asst) return safeSend(m, send, t(s.errorCode === 'itmaru_unreachable' || s.errorCode === 'server_restarted' ? 'messenger.assistant.checking' : 'messenger.assistant.unknown', { label: conv.label }));
       if (s.status === 'unknown') {
         return safeSend(m, send, t('messenger.ask.unknown', { label: conv.label, joined: s.errorCode === 'turn_joined_by_other_input' ? t('messenger.ask.unknown_joined') : '' }));
       }
       if (s.status === 'approval_required') return safeSend(m, send, t('messenger.ask.approval_required', { label: conv.label }));
       // RC2: 사람이 이 질문만 멈춤(엔진 차례가 끝난 것까지 확인됨)
-      if (s.status === 'cancelled') return safeSend(m, send, t('messenger.ask.cancelled', { label: conv.label }));
+      if (s.status === 'cancelled') return finish(t('messenger.ask.cancelled', { label: conv.label }));
+      if (asst && !s.status) return; // 그사이 방에서 뺐거나 연결을 해제함 — 답을 보내지 않는다
     }
+    if (asst && (opts.canPush?.() ?? false)) return safeSend(m, send, t('messenger.assistant.later', { label: conv.label }));
     return safeSend(m, send, t('messenger.ask.timeout', { label: conv.label }));
   }
 
@@ -208,7 +268,7 @@ export function createBridge(opts) {
   const info = () => opts.botInfo?.() ?? {};
 
   // m: { platform, botId?, userId, chatId, threadKey?, text, isGroup?, called?, forOther? }, send(text) → Promise
-  function handle(m, send) { return m?.userId !== undefined && m?.userId !== null ? senderCtx.run(String(m.userId), () => handleIn(m, send)) : handleIn(m, send); }
+  function handle(m, send) { return m?.userId !== undefined && m?.userId !== null ? senderCtx.run({ sender: String(m.userId), room: channelKey(m) }, () => handleIn(m, send)) : handleIn(m, send); }
   async function handleIn(m, send) {
     if (m.forOther) return; // /명령@다른 봇
     if (seenBefore(m)) return log({ platform: m.platform, event: 'duplicate' }); // 같은 원본 메시지가 다시 옴
@@ -226,7 +286,10 @@ export function createBridge(opts) {
     // 같은 메신저의 다른 우리 봇 부르는 이름으로 시작하면 그 봇 것이다(이 봇 이름이 아닐 때).
     if (m.isGroup && !m.called && !call.called && stripCallName(m.text, bot.otherCallNames ?? [], t('messenger.call_suffixes')).called) return;
     // 그룹·채널에서는 부른 봇만 답한다. 부르지 않았어도 그 방에 연결된 우리 봇이 이 봇뿐(또는 아무도 없음)이면 받는다.
-    if (m.isGroup && !m.called && !call.called && otherBotConnected(m)) return;
+    // PA: 이 방에 더한 비서의 이름으로 불렀으면 이 봇이 받는다(허용된 사람일 때만 목록을 읽음).
+    let loaded = null; const load = async () => (loaded ??= await sessions());
+    if (m.isGroup && !m.called && !call.called && otherBotConnected(m)
+      && !(allowed(m) && calledAssistants(text, (await load()).filter((c) => c.assistant)).found.length)) return;
     if (/^\/whoami\b/.test(text)) {
       return send(t('messenger.whoami', { platform: m.platform, botId: m.botId ?? opts.botId ?? DEFAULT_BOT, name: bot.name ? t('messenger.whoami.name', { name: bot.name }) : '',
         role: bot.role ? t('messenger.whoami.role', { role: bot.role.name }) : '', callNames: bot.callNames?.length ? t('messenger.whoami.call_names', { names: bot.callNames.join(', ') }) : '',
@@ -234,14 +297,17 @@ export function createBridge(opts) {
     }
     if (!allowed(m)) return; // 허용되지 않은 발신자에게는 아무것도 하지 않는다.
     lastSend.set(roomKey(m), send);
-    { const k = roomKey(m); const addr = { chatId: String(m.chatId), ...(m.threadKey ? { threadKey: String(m.threadKey) } : {}) };
+    { const k = roomKey(m); const addr = { chatId: String(m.chatId), ...(m.threadKey ? { threadKey: String(m.threadKey) } : {}), ...(routes[k]?.grants ? { grants: routes[k].grants } : {}), ...(routes[k]?.prev ? { prev: routes[k].prev } : {}) };
       if (JSON.stringify(routes[k]) !== JSON.stringify(addr)) { routes[k] = addr; saveRooms(); } }
-    const all = await sessions();
+    await reportRoom(m);
+    const all = await load();
     // 보관된 새 세션은 목록·번호에서 빼고 /archived로 따로 본다.
     const list = all.filter((c) => c.newSession?.state !== 'archived');
+    const here = list.filter((c) => c.assistant); // 이 방에 더한 비서
+    if (!m.isGroup) await followGrant(m, list, send);
     let current = list.find((c) => c.conversationId === roomConv(m));
     // 역할의 기본 세션: 연결이 없는 대화방이면 /use 없이 그 세션에 연결한다(이 봇이 볼 수 있는 세션일 때만).
-    if (!current && bot.role?.defaultSession && !/^\/(help|start|sessions|use|new)\b/.test(text)) {
+    if (!current && !here.length && bot.role?.defaultSession && !/^\/(help|start|sessions|use|new)\b/.test(text)) {
       const d = list.find((c) => c.conversationId === bot.role.defaultSession);
       if (d) {
         rooms[roomKey(m)] = d.conversationId;
@@ -300,8 +366,11 @@ export function createBridge(opts) {
     if (dec) {
       if (!isOwner(m)) return send(t('messenger.decide.owner_only'));
       // RC1: 이 대화방에 연결된 대화의 승인 번호로 찾는다(서버가 매긴 번호 — 메신저를 다시 켜도 같다)
-      const convId = roomConv(m);
-      const found = convId ? ((await opts.api({ method: 'GET', path: `/v1/conversations/${convId}/approvals` })).body?.approvals ?? []).find((x) => x.n === Number(dec[2])) : null;
+      // PA: 비서가 여럿인 방에서는 답을 기다리는 것 → 마지막에 물어본 대화 → 연결된 대화 순서
+      const ids = [...new Set([lastAnswer.get(roomKey(m))?.conversationId, roomConv(m), ...here.map((c) => c.conversationId)])].filter((id) => id && list.some((c) => c.conversationId === id));
+      const hits = [];
+      for (const id of ids.length ? ids : [roomConv(m)].filter(Boolean)) hits.push(...((await opts.api({ method: 'GET', path: `/v1/conversations/${id}/approvals` })).body?.approvals ?? []).filter((x) => x.n === Number(dec[2])));
+      const found = hits.find((x) => x.status === 'pending') ?? hits[0] ?? null;
       const item = found ? { n: found.n, approvalId: found.approvalId } : (roomApprovals.get(roomKey(m)) ?? []).find((x) => x.n === Number(dec[2])) ?? null;
       if (!item) return send(t('messenger.decide.not_found', { n: dec[2] }));
       const decision = Object.keys(ALIAS).find((k) => ALIAS[k].some((w) => w.toLowerCase() === dec[1].toLowerCase())) ?? 'drop';
@@ -323,9 +392,17 @@ export function createBridge(opts) {
     }
     // 마지막 답 다시 받기 — 요청을 다시 읽어 전달만(엔진을 다시 돌리지 않음)
     if (/^\/last\b/.test(text)) {
-      const la = lastAnswer.get(roomKey(m));
+      let la = lastAnswer.get(roomKey(m));
+      // PA: 메신저를 다시 켠 뒤에도 비서의 마지막 답은 서버 장부에서 찾는다
+      if (!la && here.length) { const r = await opts.api({ method: 'GET', path: '/v1/assistant-deliveries/last' }); if (r.status === 200) la = { requestId: r.body.requestId, label: r.body.name ?? '', assistant: true }; }
       if (!la) return send(t('messenger.last.none'));
       const s = (await opts.api({ method: 'GET', path: `/v1/requests/${la.requestId}` })).body ?? {};
+      if (s.status === 'completed' && la.assistant) {
+        const got = (await mark(la.requestId, 'sending')).status === 200; // 아직 안 보낸 답이면 장부도 끝낸다(늦은 답이 또 오지 않게)
+        const ok = await deliver(m, send, { label: la.label }, la.requestId, s.answer);
+        if (got) await mark(la.requestId, ok ? 'delivered' : 'failed');
+        return ok;
+      }
       if (s.status === 'completed') return deliver(m, send, { label: la.label }, la.requestId, s.answer);
       const word = t.has(`messenger.req.status.${s.status}`) ? t(`messenger.req.status.${s.status}`) : null;
       return send(t('messenger.last.pending', { label: la.label, word: word ?? s.status ?? t('messenger.unknown') }));
@@ -338,6 +415,19 @@ export function createBridge(opts) {
       rooms[roomKey(m)] = c.conversationId;
       saveRooms();
       return send(t('messenger.use.done', { label: c.label }));
+    }
+    // PA: 비서 부르기. 1:1은 비서 앱처럼 글을 그대로 보내고(이름을 떼지 않음), 다른 비서나 여럿을 부를 때만 이름을 본다.
+    if (here.length && !text.startsWith('/')) {
+      const c = calledAssistants(text, here);
+      if (c.found.length && (m.isGroup || c.found.length > 1 || c.found[0] !== current)) {
+        if (!c.text) return send(t('messenger.assistant.called', { name: c.found[0].assistant.name }));
+        return ask(m, c.found[0], c.text, send, c.found.slice(1));
+      }
+      if (m.isGroup && !current) {
+        if (!m.called && !call.called) return; // 부르지 않은 단체방 글에는 답하지 않는다
+        if (here.length === 1) return ask(m, here[0], text, send);
+        return send(t('messenger.assistant.which', { names: here.map((x) => x.assistant.callNames[0]).join(', ') }));
+      }
     }
     if (!current) return send(t('messenger.no_session'));
     if (/^\/status\b/.test(text)) {
@@ -402,7 +492,25 @@ export function createBridge(opts) {
     return sent;
   }
 
-  return { handle, roomKey, deliverNotices, deliverScheduled, allowed };
+  // PA: 기다리던 메신저가 없는 동안(다시 켬·오래 걸림·잇마루 끊김) 끝난 비서의 답을 그 방에 보낸다. 받은 글에만 답할 수 있는 메신저(카카오)는 /last로.
+  async function deliverAssistants() {
+    if (!opts.push || !(opts.canPush?.() ?? true)) return 0;
+    const r = await opts.api({ method: 'GET', path: `/v1/assistant-deliveries?lease=${opts.leaseMs ?? 60_000}` }).catch(() => null);
+    if (r?.status !== 200) return 0;
+    let n = 0;
+    for (const d of r.body.deliveries) {
+      const k = routes[d.roomKey] ? d.roomKey : Object.keys(routes).find((x) => x.startsWith(`${d.roomKey}:`));
+      const send = k && senderFor(k);
+      if (!send) continue;
+      const label = d.name ?? '';
+      const text = d.status === 'completed' ? t('messenger.assistant.late', { label, answer: d.answer ?? t('messenger.no_answer_kept') })
+        : d.status === 'cancelled' ? t('messenger.ask.cancelled', { label }) : t('messenger.ask.failed', { label, err: ERR(d.errorCode, 'messenger.fail.run') });
+      if (await deliverOnce(d.requestId, () => sendParts(k.split(':')[0], send, text))) n += 1;
+    }
+    return n;
+  }
+
+  return { handle, roomKey, deliverNotices, deliverScheduled, deliverAssistants, allowed };
 }
 
 // 이어온 서버 API 호출기. 토큰은 파일에서 읽고 출력하지 않는다.

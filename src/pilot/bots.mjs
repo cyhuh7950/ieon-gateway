@@ -31,8 +31,13 @@ export function tokenEnvNames(platform, id) {
     line: { accessToken: `LINE_BOT_${ID}_ACCESS_TOKEN`, channelSecret: `LINE_BOT_${ID}_CHANNEL_SECRET` } }[platform];
 }
 
-// 서버 앱 ID. default 봇은 기존 app_messenger를 그대로 쓴다. 봇 ID는 메신저마다 따로라 메신저 이름을 넣는다.
-export const botAppId = (platform, id) => (id === DEFAULT_BOT ? 'app_messenger' : `app_bot_${platform}_${id}`);
+// 서버 앱 ID. 봇 ID는 메신저마다 따로라 메신저 이름을 넣는다. default 봇도 메신저마다 자기 ID를 쓴다
+// (PA-1: 전에는 모든 메신저의 default 봇이 app_messenger 하나를 함께 써서, 한 봇에 고른 대화가 다른 봇에도 보였다).
+export const botAppId = (platform, id) => `app_bot_${platform}_${id}`;
+export const MESSENGER_APP = 'app_messenger';
+// 보이는 범위: selected = 이 봇에 고른 대화만, shared = 메신저에 열어 둔 대화(app_messenger) 모두 + 고른 대화. 추가 봇은 늘 selected.
+export const BOT_SCOPES = Object.freeze(['shared', 'selected']);
+export const botApps = (bot) => (bot.scope === 'shared' ? { appId: MESSENGER_APP, extraAppIds: [botAppId(bot.platform, bot.botId)] } : { appId: botAppId(bot.platform, bot.botId) });
 
 // 켜진 봇마다 .env에서 토큰을 찾는다. 없으면 token_missing, 같은 토큰 값이 둘 이상의 봇에 있으면 모두 duplicate_token.
 // 돌려주는 status·missing에는 토큰 값이 없다. tokens는 연결을 띄우는 쪽에서만 쓴다.

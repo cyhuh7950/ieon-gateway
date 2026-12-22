@@ -122,7 +122,7 @@ export function runTelegram({ token, onMessage, log, signal, retryMs = 5000 }) {
           const threadKey = msg.is_topic_message ? msg.message_thread_id : undefined;
           const send = (text) => api('sendMessage', { chat_id: msg.chat.id, text, ...(threadKey ? { message_thread_id: threadKey } : {}) }).then((b) => messengerOk('telegram', b), (e) => { throw Object.assign(e, { retryable: true }); });
           const a = telegramAddress(msg, me?.ok ? me.result.username : null);
-          onMessage({ platform: 'telegram', userId: msg.from.id, chatId: msg.chat.id, threadKey, msgId: telegramMsgId(msg), ...a }, send).catch((e) => log({ platform: 'telegram', event: 'handle_error', error: String(e.message).slice(0, 80) }));
+          onMessage({ platform: 'telegram', userName: [msg.from.first_name, msg.from.last_name].filter(Boolean).join(' ') || null, title: msg.chat.title ?? null, userId: msg.from.id, chatId: msg.chat.id, threadKey, msgId: telegramMsgId(msg), ...a }, send).catch((e) => log({ platform: 'telegram', event: 'handle_error', error: String(e.message).slice(0, 80) }));
         }
       } catch (e) {
         log({ platform: 'telegram', event: 'network_error', error: String(e.cause?.code ?? e.message).slice(0, 60) });
@@ -148,6 +148,7 @@ export function runDiscord({ token, onMessage, log, signal }) {
     let beat;
     let botUserId = null;
     const roles = { mine: new Set(), bots: new Set() };
+    const channels = new Map(); // PA: 채널 번호 → 이름(웹의 방 목록용)
     ws.onmessage = (e) => {
       const p = JSON.parse(e.data);
       if (p.s != null) seq = p.s;
@@ -171,11 +172,12 @@ export function runDiscord({ token, onMessage, log, signal }) {
           if (r.tags.bot_id === botUserId) roles.mine.add(r.id);
         }
       }
+      if (p.op === 0 && p.t === 'GUILD_CREATE') for (const c of p.d.channels ?? []) channels.set(c.id, `${p.d.name ?? p.d.properties?.name ?? ''} #${c.name}`.trim());
       if (p.op === 0 && p.t === 'MESSAGE_CREATE') {
         const d = p.d;
         if (d.author?.bot || !d.content) return;
         const send = (text) => rest(`/channels/${d.channel_id}/messages`, { content: text });
-        onMessage({ platform: 'discord', userId: d.author.id, chatId: d.channel_id, msgId: discordMsgId(d), ...discordAddress(d, botUserId, roles) }, send)
+        onMessage({ platform: 'discord', userName: d.author.global_name ?? d.author.username ?? null, title: channels.get(d.channel_id) ?? null, userId: d.author.id, chatId: d.channel_id, msgId: discordMsgId(d), ...discordAddress(d, botUserId, roles) }, send)
           .catch((err) => log({ platform: 'discord', event: 'handle_error', error: String(err.message).slice(0, 80) }));
       }
       if (p.op === 7 || p.op === 9) ws.close();

@@ -95,5 +95,6 @@
   "voice_live.tool_ask": "사람의 질문·부탁을 작업 세션에 그대로 보낸다. 작업·코드·프로젝트에 관한 것은 모두 이걸로.",
   "voice_live.tool_ask_q": "사람이 한 말 그대로(뜻을 바꾸지 않음)",
   "voice_live.tool_status": "지금 보낸 질문의 상태를 본다.",
-  "voice_live.tool_stop": "지금 처리 중인 질문을 멈춘다(사람이 멈추라고 할 때만)."
+  "voice_live.tool_stop": "지금 처리 중인 질문을 멈춘다(사람이 멈추라고 할 때만).",
+  "account.assistant": "개인비서(잇마루)"
 }

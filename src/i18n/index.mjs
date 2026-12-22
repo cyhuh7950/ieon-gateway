@@ -132,7 +132,7 @@ export function fillPage(html, lang, namespaces) {
 }
 
 // 화면 파일마다 넣는 사전 묶음(서버와 시험이 같이 씀)
-export const PAGE_NAMESPACES = { 'app.html': ['common', 'errors', 'web', 'server'], 'settings.html': ['common', 'errors', 'web', 'settings', 'server'] }; // server: 서버가 키로 보내는 이름표·안내
+export const PAGE_NAMESPACES = { 'app.html': ['common', 'errors', 'web', 'server'], 'settings.html': ['common', 'errors', 'web', 'settings', 'server', 'assistants'] }; // server: 서버가 키로 보내는 이름표·안내
 
 // 페이지 원문에 언어(<html lang>)·고정 글({{키}})·사전을 넣는다.
 export function injectPage(html, lang, namespaces) {

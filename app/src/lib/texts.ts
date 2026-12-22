@@ -3,7 +3,7 @@ import { t } from "./i18n";
 export { errText } from "./i18n";
 
 export const ENGINE: Record<string, string> = {
-  codex_thread: "Codex", claude_channel: "Claude Code", agy_cli: "Antigravity", grok_cli: "Grok",
+  codex_thread: "Codex", claude_channel: "Claude Code", agy_cli: "Antigravity", grok_cli: "Grok", itmaru_a2a: t('app.texts.assistant'),
 };
 
 // 대화를 막는 상태 카드(보내기 전 알려 줌)
@@ -13,6 +13,7 @@ export const CARD_TEXT: Record<string, string> = {
   hub_mode: t('app.texts.2'),
   device_offline: t('app.texts.3'),
   engine_off: t('app.texts.4'),
+  assistant_offline: t('app.texts.assistant_offline'),
   archived: t('app.texts.5'),
   live_off: t('app.texts.6'),
   hub_codex_login: t('app.texts.7'),

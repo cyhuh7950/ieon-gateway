@@ -1,0 +1,55 @@
+// 개인비서 시험의 공통 준비: 시험용 잇마루 + 실제 이어온 서버(임시 DB) + 실제 메신저 브리지.
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createHash, randomUUID } from 'node:crypto';
+import { createApp } from '../../src/pilot/server.mjs';
+import { createBridge } from '../../src/pilot/messenger/bridge.mjs';
+import { startFakeItmaru } from './fake-itmaru.mjs';
+
+const sha = (s) => createHash('sha256').update(s).digest('hex');
+export async function until(fn, ms = 6000) {
+  const end = Date.now() + ms;
+  for (;;) { const v = await fn(); if (v) return v; if (Date.now() > end) throw new Error('timeout: ' + fn.toString().slice(0, 160)); await new Promise((r) => setTimeout(r, 15)); }
+}
+const TIMING = { tickMs: 20, pairMs: 20, stepMs: 20, pollMs: 20, pollMaxMs: 60, retryMs: 20, retryMaxMs: 100, healthMs: 60_000, misses: 3 };
+
+export async function world(t, { fake: fakeOpts, timing } = {}) {
+  const dir = mkdtempSync(join(tmpdir(), 'ieon-pa-'));
+  const fake = await startFakeItmaru(fakeOpts);
+  const config = { dbPath: join(dir, 'pilot.db'), itmaruUrl: fake.url, assistantTiming: { ...TIMING, ...timing }, schedulesOff: true,
+    users: [{ tokenSha256: sha('web'), userId: 'u_sinsan', appId: 'app_web' }, { tokenSha256: sha('msg'), userId: 'u_sinsan', appId: 'app_messenger' }],
+    devices: [{ tokenSha256: sha('dev'), hostId: 'h_sinsan' }],
+    bindings: [{ conversationId: 'c_codex', ownerUserId: 'u_sinsan', appIds: ['app_web', 'app_messenger'], hostId: 'h_sinsan', engine: 'codex_thread', sessionRef: 'ref-codex' }] };
+  let app; let base;
+  const boot = async () => { app = createApp(config); base = `http://127.0.0.1:${await app.listen(0)}`; };
+  await boot();
+  t.after(async () => { await app.close(); await fake.close(); rmSync(dir, { recursive: true, force: true }); });
+  const call = async (token, method, path, body, headers = {}) => {
+    const r = await fetch(base + path, { method, headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json', ...headers }, body: body === undefined ? undefined : JSON.stringify(body) });
+    return { status: r.status, body: r.status === 204 ? null : await r.json() };
+  };
+  const w = {
+    dir, fake, call, web: (...a) => call('web', ...a),
+    get app() { return app; }, get base() { return base; },
+    restart: async () => { await app.close(); await boot(); },
+    assistant: async (id) => (await w.web('GET', '/v1/assistants')).body.assistants.find((a) => a.assistant === id),
+    ready: (id) => until(async () => { const a = await w.assistant(id); return a.link?.state === 'ready' && a.link.conversationId; }),
+    connect: async (id) => { const r = await w.web('POST', '/v1/assistants', { assistant: id }); if (r.status !== 201) throw new Error(JSON.stringify(r)); return w.ready(id); },
+    send: async (conv, question) => { const r = await w.web('POST', `/v1/conversations/${conv}/requests`, { question }, { 'idempotency-key': `k-${randomUUID()}` }); if (r.status !== 202) throw new Error(JSON.stringify(r)); return r.body.requestId; },
+    status: (requestId, want) => until(async () => { const r = (await w.web('GET', `/v1/requests/${requestId}`)).body; return r.status === want && r; }),
+    ask: async (conv, question) => { const id = await w.send(conv, question); return until(async () => { const r = (await w.web('GET', `/v1/requests/${id}`)).body; return ['completed', 'failed', 'cancelled', 'unknown'].includes(r.status) && r; }); },
+    // 메신저 봇 하나: 실제 브리지를 실제 서버 API에 붙인다. 보낸 글은 out[방]에 쌓인다.
+    bot(platform = 'telegram', { owners = ['1'], allowed = owners, botId = 'default', canPush = true, waitMs = 5000, roomStore = { rooms: {}, routes: {}, save() {} }, info = {} } = {}) {
+      const out = []; let n = 0; const fails = [];
+      const push = async (chat, text) => { if (fails.length) { const e = fails.shift(); if (e) throw e; } out.push({ chat: String(chat), text }); };
+      const bridge = createBridge({ api: ({ method, path, body, headers = {} }) => call('msg', method, path, body, { 'x-ieon-bot': `${platform}:${botId}`, ...headers }), botId, roomStore, pollMs: 15, slowPollMs: 15, waitMs, deliverRetryMs: 5, seenMs: 0, leaseMs: 100,
+        lang: 'ko', botInfo: () => ({ name: '봇', callNames: [], otherCallNames: [], otherBotUserIds: [], ...info }), isAllowed: (m) => allowed.includes(String(m.userId)), isOwner: (m) => owners.includes(String(m.userId)),
+        push: (addr, text) => push(addr.chatId, text), canPush: () => canPush });
+      const say = async (chatId, text, o = {}) => { const from = out.length; await bridge.handle({ platform, userId: '1', chatId, text, msgId: `m${++n}-${platform}`, ...o }, (x) => push(chatId, x)); return out.slice(from).filter((x) => x.chat === String(chatId)).map((x) => x.text); };
+      return { bridge, out, fails, say, roomStore };
+    },
+    room: async (id, roomKey, on = true) => { const l = (await w.assistant(id)).link; return w.web('PUT', `/v1/assistants/${l.linkId}/rooms`, { roomKey, on }); },
+  };
+  return w;
+}
