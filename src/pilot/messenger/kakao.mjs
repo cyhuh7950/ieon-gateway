@@ -65,10 +65,11 @@ export function runKakao(opts) {
       if (String(t).endsWith(waitNotice(T))) return;
       if (spent) stash(user, String(t)); else buf.push(String(t));
     };
-    if (item.text.trim() === '/last') {
-      buf.push(take(user) || (busy.get(user) ? T('messenger.kakao.busy') : T('messenger.kakao.no_last')));
-      return flush(false);
-    }
+    const isLast = item.text.trim() === '/last';
+    if (isLast) {
+      const kept = take(user);
+      if (kept || busy.get(user)) { buf.push(kept || T('messenger.kakao.busy')); return flush(false); }
+    } // 보관한 답이 없으면(다시 켬·10분 지남) 브리지가 서버 기록에서 찾는다
     timer = setTimeout(() => flush(true), limit);
     busy.set(user, (busy.get(user) ?? 0) + 1);
     try {
@@ -77,6 +78,7 @@ export function runKakao(opts) {
       log({ platform: 'kakao', event: 'handle_error', error: String(e.message).slice(0, 80) });
       buf.push(T('messenger.handle_error'));
     } finally {
+      if (isLast && !buf.length && !spent) buf.push(T('messenger.kakao.no_last'));
       busy.set(user, busy.get(user) - 1);
       if (!busy.get(user)) busy.delete(user);
     }

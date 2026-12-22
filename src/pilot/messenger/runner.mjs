@@ -196,5 +196,11 @@ export function createBotRunner(opts) {
     for (const e of running.values()) n += await e.bridge.deliverScheduled?.().catch(() => 0) ?? 0;
     return n;
   }
-  return { sync, deliverNotices, deliverScheduled, running, stopAll: () => [...running.keys()].forEach(stop), roomStore };
+  // PA: 기다리는 동안 메신저가 꺼졌던 비서의 답(20초마다)
+  async function deliverAssistants() {
+    let n = 0;
+    for (const e of running.values()) n += await e.bridge.deliverAssistants().catch(() => 0);
+    return n;
+  }
+  return { sync, deliverNotices, deliverScheduled, deliverAssistants, running, stopAll: () => [...running.keys()].forEach(stop), roomStore };
 }

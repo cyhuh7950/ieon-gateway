@@ -1,0 +1,526 @@
+// 개인비서 연결 서비스(설계 docs/design/PERSONAL_ASSISTANTS.md). 서버 안에서 돈다.
+// - 잇마루와 짝맺기 → 연결 만들기 → 열쇠 받기 → 실제 A2A로 확인 → 쓸 수 있음. 단계는 DB에 남아 다시 켜도 이어 간다.
+// - 질문은 한 번만 보낸다(messageId = 요청 ID). 답을 잃으면 다시 보내지 않고 잇마루에 묻는다.
+// - 로그에는 단계·오류 코드만 남긴다(질문·답·열쇠·주소 없음).
+import { randomUUID, randomBytes } from 'node:crypto';
+import { t } from '../i18n/index.mjs';
+import { normalizeCallName, validCallName } from './bots.mjs';
+import { createItmaruClient, ItmaruError, validBaseUrl } from './itmaru-client.mjs';
+import { ASSISTANT_ENGINE, HOST_PREFIX, isAssistantHost } from './assistant-store.mjs';
+
+export const ASSISTANTS = Object.freeze(['dots', 'duet', 'pickle', 'muse', 'bird']);
+export const DEFAULT_ITMARU_URL = 'https://itmaru.sinsan.kr';
+export const isAssistant = (c) => c?.engine === ASSISTANT_ENGINE;
+const TIMING = { tickMs: 2000, pairMs: 3000, stepMs: 3000, pollMs: 2000, pollMaxMs: 15_000, retryMs: 5000, retryMaxMs: 300_000, healthMs: 300_000, verifyMs: 300_000, catalogMs: 60_000, misses: 5 };
+const TRANSIENT = new Set(['itmaru_unreachable', 'itmaru_busy', 'itmaru_bad_response']);
+// 결정·멈추기를 아직 전하지 못한 것(닿지 않음·바쁨·열쇠 문제) → 다음 차례에 다시 전한다
+const notYet = (e) => !e.definite || TRANSIENT.has(e.code) || e.code === 'itmaru_unauthorized';
+class Superseded extends Error {} // 그사이 해제됨·서버 끔 → 조용히 그만둠
+
+export function createAssistants({ store, secrets, url: defaultUrl = DEFAULT_ITMARU_URL, client = createItmaruClient(), notify = () => {}, log = () => {}, approvalTtl = () => 15 * 60_000, timing = {} }) {
+  const A = store.assistants;
+  const T = { ...TIMING, ...timing };
+  const active = new Set(); // 진행 중인 일 — 같은 일을 두 번 돌리지 않는다
+  const wakers = new Map();
+  const nextReconcile = new Map();
+  const catalogs = new Map(); // userId → { at, list }
+  let closed = false;
+
+  const baseUrl = () => validBaseUrl(store.getSetting('itmaru.url')?.value) ?? validBaseUrl(defaultUrl) ?? DEFAULT_ITMARU_URL;
+  const acctKey = (u) => `acct:${u}`; const pairKey = (u) => `pair:${u}`; const linkKey = (l) => `link:${l}`;
+  const cred = (userId) => secrets.get(acctKey(userId)); // { base, token }
+  const paired = (userId) => A.account(userId)?.state === 'paired' && Boolean(cred(userId));
+  const available = (l) => Boolean(l) && l.state === 'ready' && paired(l.userId) && Boolean(secrets.get(linkKey(l.linkId)));
+  const alive = () => { if (closed) throw new Superseded(); };
+  const backoff = (tries) => Math.min(T.retryMs * 2 ** Math.min(tries, 10), T.retryMaxMs);
+  const callNames = (l) => l.callName.split(',').filter(Boolean);
+  const names = (id) => ({ name: t(`assistants.name.${id}`), callName: t(`assistants.alias.${id}`).split(',').map(normalizeCallName).filter(validCallName).join(',') });
+
+  async function once(key, fn) {
+    if (closed || active.has(key)) return;
+    active.add(key);
+    try { await fn(); } catch (e) { if (!closed && !(e instanceof Superseded)) log({ event: 'assistant_error', error: String(e?.message ?? e).slice(0, 80) }); } finally { active.delete(key); }
+  }
+  const sleep = (key, ms) => new Promise((r) => {
+    if (closed) return r();
+    const done = () => { clearTimeout(timer); if (wakers.get(key) === done) wakers.delete(key); r(); };
+    const timer = setTimeout(done, ms); timer.unref?.();
+    wakers.set(key, done);
+  });
+  const poke = (requestId) => wakers.get(requestId)?.();
+  const pokeAll = () => { for (const w of [...wakers.values()]) w(); };
+  // 그사이 해제가 시작됐으면 이전 진행이 상태를 되돌리지 못하게 한다
+  const save = (l, fields) => {
+    alive();
+    const cur = A.link(l.linkId);
+    if (!cur || (cur.state === 'removing') !== (l.state === 'removing')) throw new Superseded();
+    return A.saveLink(l.linkId, fields);
+  };
+
+  // --- 잇마루 짝맺기 ---
+  const revoked = (userId) => { A.saveAccount(userId, { state: 'revoked', error: 'itmaru_unauthorized' }); secrets.drop(acctKey(userId)); log({ event: 'itmaru_account', state: 'revoked' }); };
+  const starting = new Map(); // 비서 둘을 연달아 연결해도 허용 창은 하나
+  function startAccount(userId) {
+    if (!starting.has(userId)) starting.set(userId, openPairing(userId).finally(() => starting.delete(userId)));
+    return starting.get(userId);
+  }
+  async function openPairing(userId) {
+    if (paired(userId)) return A.account(userId);
+    const cur = A.account(userId);
+    if (cur?.state === 'pairing' && cur.pairingId && Date.parse(cur.expiresAt) > Date.now()) return cur; // 이미 열어 둔 허용 창
+    try {
+      const base = baseUrl();
+      const p = await client.startPairing(base, t('assistants.pair_name'));
+      alive();
+      secrets.set(pairKey(userId), { base, secret: p.deviceSecret });
+      return A.saveAccount(userId, { state: 'pairing', pairingId: p.pairingId, approveUrl: p.approveUrl, userCode: p.userCode, expiresAt: p.expiresAt, error: null, nextAt: 0, tries: 0 });
+    } catch (e) {
+      if (!(e instanceof ItmaruError)) throw e;
+      return A.saveAccount(userId, { state: 'failed', error: e.code, approveUrl: null, userCode: null, pairingId: null });
+    }
+  }
+  async function pollAccount(acc) {
+    const p = secrets.get(pairKey(acc.userId));
+    const fail = (error) => { secrets.drop(pairKey(acc.userId)); A.saveAccount(acc.userId, { state: 'failed', error, approveUrl: null, userCode: null, pairingId: null }); };
+    if (!p || !(Date.parse(acc.expiresAt) > Date.now())) return fail('itmaru_pair_expired');
+    try {
+      const r = await client.pollPairing(p.base, acc.pairingId, p.secret);
+      alive();
+      if (A.account(acc.userId)?.pairingId !== acc.pairingId) return;
+      if (!r) return A.saveAccount(acc.userId, { nextAt: Date.now() + T.pairMs, tries: 0 });
+      secrets.set(acctKey(acc.userId), { base: p.base, token: r.credential });
+      secrets.drop(pairKey(acc.userId));
+      A.saveAccount(acc.userId, { state: 'paired', organization: r.organization, account: r.account, error: null, approveUrl: null, userCode: null, pairingId: null });
+      log({ event: 'itmaru_account', state: 'paired' });
+      // 짝이 끊겼다 다시 맺어지면 이전 연결 열쇠는 무효다 → 새로 받고 다시 확인한다
+      for (const l of A.links(acc.userId)) if (l.state === 'ready') A.saveLink(l.linkId, { state: 'connecting', step: 'register', seq: l.seq + 1, nextAt: 0, tries: 0 }); else A.saveLink(l.linkId, { nextAt: 0 });
+      await loadCatalog(acc.userId);
+    } catch (e) {
+      if (!(e instanceof ItmaruError)) throw e;
+      if (e.definite && !TRANSIENT.has(e.code)) return fail(e.code);
+      A.saveAccount(acc.userId, { nextAt: Date.now() + backoff(acc.tries), tries: acc.tries + 1 });
+    }
+  }
+  async function loadCatalog(userId) {
+    const c = cred(userId);
+    if (!c) return null;
+    try {
+      const list = await client.catalog(c.base, c.token);
+      catalogs.set(userId, { at: Date.now(), list, error: null });
+      return list;
+    } catch (e) {
+      if (!(e instanceof ItmaruError)) throw e;
+      if (e.code === 'itmaru_unauthorized') revoked(userId);
+      catalogs.set(userId, { at: Date.now(), list: catalogs.get(userId)?.list ?? null, error: e.code });
+      return null;
+    }
+  }
+  const catalog = (userId) => {
+    const c = catalogs.get(userId);
+    if (paired(userId) && (!c || Date.now() - c.at > T.catalogMs)) once(`catalog:${userId}`, () => loadCatalog(userId));
+    return c?.list ?? null;
+  };
+
+  // --- 연결 진행 ---
+  const failLink = (l, error) => { log({ event: 'assistant_link', assistant: l.assistant, state: 'failed', error }); return save(l, { state: 'failed', error, nextAt: 0, tries: 0 }); };
+  // 잇마루의 연결 상태를 이어온 단계로 옮긴다
+  function applyConnection(l, c) {
+    const f = { connectionId: c.connectionId, consentUrl: null, error: null, tries: 0, remoteSettings: c.settings, ...(Object.keys(c.capabilities).length ? { capabilities: c.capabilities } : {}) };
+    if (c.state === 'provisioning') return save(l, { ...f, state: 'connecting', step: 'register', nextAt: Date.now() + T.stepMs });
+    if (c.state === 'needs_consent') return save(l, { ...f, state: 'consent', step: 'register', consentUrl: c.consentUrl, nextAt: Date.now() + T.stepMs });
+    if (c.state === 'failed') return failLink(save(l, f), 'assistant_setup_failed');
+    if (c.state === 'suspended') return failLink(save(l, f), 'assistant_suspended');
+    if (c.state === 'removed') { save(l, { connectionId: null, seq: l.seq + 1 }); A.forgetRemote(l.linkId); return failLink(l, 'assistant_gone'); }
+    return save(l, { ...f, a2aUrl: c.a2aUrl, primaryContext: c.primaryContextId, state: 'checking', step: 'credential', nextAt: 0 });
+  }
+  async function step(l) {
+    const c = cred(l.userId);
+    if (l.step === 'account') {
+      if (!paired(l.userId)) return save(l, { nextAt: Date.now() + T.stepMs });
+      const list = catalogs.get(l.userId)?.list ?? await loadCatalog(l.userId);
+      alive();
+      if (!list) throw new ItmaruError(catalogs.get(l.userId)?.error ?? 'itmaru_unreachable', { definite: !TRANSIENT.has(catalogs.get(l.userId)?.error ?? 'itmaru_unreachable') });
+      const item = list.find((x) => x.assistant === l.assistant);
+      if (!item || item.status === 'unsupported') return failLink(l, 'assistant_unsupported');
+      return save(l, { step: 'register', path: item.path, capabilities: item.capabilities, remoteSettings: Object.fromEntries(item.settings.map((d) => [d['key'], d.default])), nextAt: 0 });
+    }
+    if (!c) return save(l, { step: 'account', nextAt: 0 });
+    if (l.step === 'register') {
+      return applyConnection(l, l.connectionId ? await client.connection(c.base, c.token, l.connectionId)
+        : await client.connect(c.base, c.token, { assistant: l.assistant, externalRef: l.linkId, settings: l.remoteSettings, idem: `${l.linkId}_r${l.seq}` }));
+    }
+    if (l.step === 'credential') {
+      const token = await client.credential(c.base, c.token, l.connectionId, `${l.linkId}_c${l.seq}`);
+      save(l, {}); // 그사이 해제됐으면 열쇠를 남기지 않는다
+      secrets.set(linkKey(l.linkId), token);
+      return save(l, { step: 'verify', verifyId: null, verifyTask: null, nextAt: 0 });
+    }
+    return verify(l, c);
+  }
+  // 등록됐다는 말만 믿지 않고 실제 A2A로 표식을 보내 답을 받는다
+  async function verify(l, c) {
+    const token = secrets.get(linkKey(l.linkId));
+    if (!token) return save(l, { step: 'credential', seq: l.seq + 1, nextAt: 0 });
+    if (!l.verifyId) l = save(l, { verifyId: `chk_${randomUUID()}`, verifyNonce: `IEON-${randomBytes(6).toString('hex')}`, verifyTask: null, verifySince: Date.now() });
+    if (Date.now() - l.verifySince > T.verifyMs) return failLink(l, 'assistant_check_timeout');
+    let v;
+    if (l.verifyTask) v = await client.getTask(l, token, l.verifyTask);
+    else {
+      try {
+        v = await client.sendMessage(l, token, { messageId: l.verifyId, text: t('assistants.check_text', { code: l.verifyNonce }), metadata: { 'itmaru.purpose': 'connection_check' } });
+      } catch (e) {
+        if (!(e instanceof ItmaruError) || e.definite) throw e;
+        const f = await client.lookup(c.base, c.token, l.connectionId, l.verifyId);
+        return save(l, f.found ? { verifyTask: f.remoteId, nextAt: 0 } : { verifyId: null, nextAt: Date.now() + T.stepMs });
+      }
+      if (v.remoteId) l = save(l, { verifyTask: v.remoteId });
+    }
+    if (v.state === 'completed') {
+      if (!v.text.includes(l.verifyNonce)) return failLink(l, 'assistant_check_mismatch');
+      l = save(l, { state: 'ready', step: 'ready', error: null, tries: 0, verifiedAt: new Date().toISOString(), nextAt: Date.now() + T.healthMs });
+      A.openPrimary(l);
+      log({ event: 'assistant_link', assistant: l.assistant, state: 'ready' });
+      return l;
+    }
+    if (v.state === 'auth_required') return save(l, { step: 'register', nextAt: Date.now() + T.stepMs });
+    if (['failed', 'rejected', 'canceled', 'unknown', 'input_required'].includes(v.state)) return failLink(l, 'assistant_check_failed');
+    return save(l, { nextAt: Date.now() + T.stepMs });
+  }
+  async function health(l) {
+    const c = cred(l.userId);
+    if (!c) return save(l, { nextAt: Date.now() + T.healthMs });
+    const r = await client.connection(c.base, c.token, l.connectionId);
+    if (r.state !== 'ready') return applyConnection(l, r);
+    return save(l, { a2aUrl: r.a2aUrl, capabilities: r.capabilities, remoteSettings: r.settings, error: null, tries: 0, nextAt: Date.now() + T.healthMs });
+  }
+  // 해제 2단계: 잇마루에서 지우고(닿을 때까지) 이어온 기록·열쇠를 지운다. 짝이 이미 끊겼으면 잇마루의 열쇠도 이미 무효다.
+  async function removeRemote(l) {
+    const c = cred(l.userId);
+    if (c) {
+      const cid = l.connectionId ?? (await client.findConnection(c.base, c.token, l.linkId))?.connectionId;
+      if (cid) await client.remove(c.base, c.token, cid);
+      alive();
+    }
+    secrets.drop(linkKey(l.linkId));
+    A.purgeLink(l.linkId);
+    log({ event: 'assistant_link', assistant: l.assistant, state: 'removed' });
+  }
+  async function advance(id) {
+    const l = A.link(id);
+    if (!l) return;
+    try {
+      if (l.state === 'removing') await removeRemote(l);
+      else if (l.state === 'ready') await health(l);
+      else await step(l);
+    } catch (e) {
+      if (closed || e instanceof Superseded) return;
+      const cur = A.link(id);
+      if (!(e instanceof ItmaruError)) { if (cur) A.saveLink(id, { nextAt: Date.now() + backoff(cur.tries), tries: cur.tries + 1 }); throw e; } // 이어온 안의 오류도 쉬었다가
+      if (!cur) return;
+      if (e.code === 'itmaru_unauthorized') {
+        // 확인 단계의 401은 연결 열쇠, 그 밖은 짝맺기 열쇠의 문제다. 짝이 끊기면 다시 맺을 때까지 기다린다.
+        if (cur.step === 'verify' && cur.state === 'checking' && cur.tries < 3) return void save(cur, { step: 'credential', seq: cur.seq + 1, verifyId: null, verifyTask: null, tries: cur.tries + 1, nextAt: Date.now() + T.stepMs });
+        revoked(cur.userId);
+        return void save(cur, { nextAt: cur.state === 'removing' ? 0 : Date.now() + T.stepMs });
+      }
+      if (cur.state === 'removing' || TRANSIENT.has(e.code)) return void save(cur, { error: e.code, tries: cur.tries + 1, nextAt: Date.now() + (e.retryAfter ? e.retryAfter * 1000 : backoff(cur.tries)) });
+      if (e.code === 'assistant_gone') { save(cur, { connectionId: null, seq: cur.seq + 1 }); A.forgetRemote(id); }
+      failLink(cur, e.code);
+    }
+  }
+
+  // --- 질문 실행 ---
+  const report = (l, requestId, outcome) => {
+    alive();
+    const r = store.report(l.hostId, requestId, outcome);
+    if (r) { notify(store.requestConversation(requestId), { type: 'request', requestId, status: r.status }); log({ event: 'assistant_request', status: r.status, ...(r.errorCode ? { code: r.errorCode } : {}) }); }
+  };
+  const failed = (l, id, errorCode) => report(l, id, { status: 'failed', errorCode });
+  const unknown = (l, id, errorCode) => report(l, id, { status: 'unknown', errorCode });
+  const linkByConnection = (userId, cid) => A.links(userId).find((x) => x.connectionId === cid)?.name ?? '?';
+  const answerOf = (l, v) => {
+    const steps = v.steps.filter((s) => s.from && s.to).map((s) => t('assistants.collab_step', { from: linkByConnection(l.userId, s.from), to: linkByConnection(l.userId, s.to), state: t.has(`assistants.step.${s.state}`) ? t(`assistants.step.${s.state}`) : s.state }));
+    return (v.text || t('assistants.empty_answer')) + (steps.length ? '\n\n' + t('assistants.collab_steps', { steps: steps.join(', ') }) : '');
+  };
+  const get = (l, task, c) => (task.kind === 'collaboration' ? client.getCollab(c.base, c.token, task.remoteId) : client.getTask(l, secrets.get(linkKey(l.linkId)), task.remoteId));
+
+  async function runJob(l, job) {
+    const { requestId } = job;
+    const conversationId = store.requestConversation(requestId);
+    const conv = A.conv(conversationId);
+    let task = A.task(requestId) ?? A.addTask({ requestId, linkId: l.linkId, conversationId });
+    const c = cred(l.userId); const token = secrets.get(linkKey(l.linkId));
+    if (!c || !token) return failed(l, requestId, 'assistant_not_ready');
+    let v;
+    try {
+      if (task.kind === 'collaboration') {
+        const others = task.participants.map((id) => A.link(id)).filter(available).map((x) => x.connectionId);
+        if (others.length !== task.participants.length) return failed(l, requestId, 'assistant_not_ready');
+        v = await client.collaborate(c.base, c.token, { messageId: requestId, initiatorConnectionId: l.connectionId, participantConnectionIds: others, message: job.question, ...(conv.contextId ? { contextId: conv.contextId } : {}), maxSteps: l.settings.maxSteps });
+      } else v = await client.sendMessage(l, token, { messageId: requestId, text: job.question, contextId: conv.contextId, taskId: conv.pendingTask });
+    } catch (e) {
+      if (!(e instanceof ItmaruError)) throw e;
+      alive();
+      if (!e.definite) return recover(requestId);
+      if (e.code === 'assistant_task_gone') A.setPendingTask(conversationId, null);
+      if (e.code === 'itmaru_unauthorized') badCredential(l, task);
+      return failed(l, requestId, e.code);
+    }
+    alive();
+    if (v.remoteId) { A.setRemote(requestId, v.remoteId); task = A.task(requestId); }
+    if (!task) return; // 그사이 해제됨
+    if (store.markRunning(l.hostId, requestId)) notify(conversationId, { type: 'request', requestId, status: 'running' });
+    return follow(requestId, v);
+  }
+  // 열쇠가 거절됨: 협업은 짝맺기 열쇠, 업무는 연결 열쇠
+  const badCredential = (l, task) => {
+    if (task?.kind === 'collaboration') return revoked(l.userId);
+    const cur = A.link(l.linkId);
+    if (cur?.state === 'ready') A.saveLink(l.linkId, { state: 'checking', step: 'credential', seq: cur.seq + 1, nextAt: 0, tries: 0 });
+  };
+
+  // 보낸 응답을 잃었거나 다시 켰을 때: 다시 보내지 않고 그 번호의 업무가 있는지 묻는다
+  async function recover(requestId) {
+    let task = A.task(requestId);
+    const l = task && A.link(task.linkId); const c = l && cred(l.userId);
+    if (!l || l.state === 'removing') return;
+    if (!c) { if (A.request(requestId)?.status !== 'unknown') unknown(l, requestId, 'itmaru_unreachable'); return; } // 다시 짝맺으면 조회로 정리
+    let v;
+    try {
+      if (!task.remoteId) {
+        const f = await client.lookup(c.base, c.token, l.connectionId, requestId);
+        alive();
+        if (!f.found) { A.reopen(requestId); return failed(l, requestId, 'itmaru_not_sent'); }
+        A.setRemote(requestId, f.remoteId); task = A.task(requestId);
+      }
+      v = await get(l, task, c);
+      alive();
+    } catch (e) {
+      if (!(e instanceof ItmaruError)) throw e;
+      alive();
+      if (e.code === 'itmaru_unauthorized') { if (task.remoteId) badCredential(l, task); else revoked(l.userId); }
+      nextReconcile.set(requestId, { at: Date.now() + backoff(nextReconcile.get(requestId)?.n ?? 0), n: (nextReconcile.get(requestId)?.n ?? 0) + 1 });
+      const st = A.request(requestId);
+      if (st?.status !== 'unknown') unknown(l, requestId, e.code === 'assistant_task_gone' ? e.code : 'itmaru_unreachable');
+      else if (e.code === 'assistant_task_gone' && A.reopen(requestId)) unknown(l, requestId, e.code); // 업무가 사라져 더 물을 곳이 없음
+      return;
+    }
+    nextReconcile.delete(requestId);
+    const st = A.request(requestId);
+    if (st?.status === 'unknown' && !A.reopen(requestId)) return; // 그사이 사람이 정리함
+    store.markRunning(l.hostId, requestId);
+    notify(task.conversationId, { type: 'request', requestId, status: 'running' });
+    return follow(requestId, v);
+  }
+
+  async function follow(requestId, first) {
+    let v = first; let wait = T.pollMs; let misses = 0; let cancelled = false;
+    for (;;) {
+      alive();
+      const task = A.task(requestId); const l = task && A.link(task.linkId); const st = A.request(requestId);
+      if (!l || l.state === 'removing' || !['dispatching', 'running'].includes(st?.status)) return;
+      const c = cred(l.userId);
+      if (v) {
+        if (settle(l, task, v, st)) return;
+        await approvals(l, task, v, c);
+        alive();
+      }
+      if (st.stopRequested && !cancelled && task.remoteId && c) {
+        cancelled = true;
+        try {
+          v = task.kind === 'collaboration' ? await client.cancelCollab(c.base, c.token, task.remoteId) : await client.cancelTask(l, secrets.get(linkKey(l.linkId)), task.remoteId);
+          continue;
+        } catch (e) { if (!(e instanceof ItmaruError)) throw e; if (notYet(e)) cancelled = false; } // 멈출 수 없다고 하면 끝까지 지켜본다
+      }
+      const waiting = Object.values(A.task(requestId)?.approvals ?? {}).some((a) => !a.sent);
+      await sleep(requestId, waiting ? T.pollMs : wait);
+      wait = Math.min(wait * 1.5, T.pollMaxMs);
+      alive();
+      const c2 = cred(l.userId);
+      if (!c2) return unknown(l, requestId, 'itmaru_unreachable');
+      try { v = await get(l, task, c2); misses = 0; } catch (e) {
+        if (!(e instanceof ItmaruError)) throw e;
+        alive(); v = null;
+        if (e.code === 'itmaru_unauthorized') { badCredential(l, task); return unknown(l, requestId, 'itmaru_unreachable'); }
+        if (e.definite && e.code !== 'itmaru_busy') return unknown(l, requestId, e.code);
+        if (e.retryAfter) wait = Math.max(wait, e.retryAfter * 1000);
+        misses += 1;
+        if (misses >= T.misses) return unknown(l, requestId, 'itmaru_unreachable'); // 닿으면 조회로 정리(toReconcile)
+      }
+    }
+  }
+  // 끝난 상태면 결과를 남기고 true
+  function settle(l, task, v, st) {
+    const { requestId, conversationId } = task;
+    A.setContext(conversationId, v.contextId);
+    for (const r of v.approvalResults) { const a = task.approvals[r.approvalId]; if (a) store.reportApprovalResult(l.hostId, a.id, { outcome: r.outcome }); }
+    const question = v.state === 'input_required' && !v.approval;
+    if (v.state === 'completed' || question) {
+      A.setPendingTask(conversationId, question && task.kind === 'task' ? v.remoteId : null); // 되물음이면 다음 글을 같은 업무로
+      report(l, requestId, { status: 'completed', answer: answerOf(l, v) });
+    } else if (v.state === 'failed') failed(l, requestId, 'assistant_failed');
+    else if (v.state === 'rejected') failed(l, requestId, 'assistant_rejected');
+    else if (v.state === 'canceled') { if (st.stopRequested) report(l, requestId, { status: 'cancelled' }); else failed(l, requestId, 'assistant_canceled'); } else if (v.state === 'unknown') unknown(l, requestId, 'assistant_outcome_unknown');
+    else if (v.state === 'auth_required' && !v.approval) { failed(l, requestId, 'assistant_consent_needed'); A.saveLink(l.linkId, { nextAt: 0 }); } else return false;
+    if (v.state !== 'input_required') A.setPendingTask(conversationId, null);
+    return true;
+  }
+  // 비서가 물은 승인을 이어온 승인 카드로, 사람의 결정을 잇마루로
+  async function approvals(l, task, v, c) {
+    const map = task.approvals;
+    const a = v.approval;
+    if (a && !map[a.approvalId]) {
+      const r = store.addApproval(l.hostId, { requestId: task.requestId, kind: 'other', summary: [a.summary, a.target].filter(Boolean).join(' · '), cwd: null, itemId: a.approvalId });
+      if (r.http === 201) { map[a.approvalId] = { id: r.approvalId, sent: false }; A.setApprovals(task.requestId, map); notify(task.conversationId, { type: 'approval', approvalId: r.approvalId, status: 'pending' }); }
+    }
+    for (const [remote, x] of Object.entries(map)) {
+      if (x.sent || !c) continue;
+      const cur = store.approvalStatus(x.id, { ttlMs: approvalTtl() });
+      if (!cur || cur.status === 'pending') continue;
+      try { await client.decide(c.base, c.token, { connectionId: l.connectionId, kind: task.kind, remoteId: task.remoteId, approvalId: remote, decision: cur.status === 'allowed' ? 'allow' : 'deny' }); } catch (e) {
+        if (!(e instanceof ItmaruError)) throw e;
+        if (notYet(e)) continue; // 같은 결정을 다음 차례에 다시 알린다(두 번 닿아도 같은 결과)
+      }
+      alive();
+      if (cur.status === 'allowed') store.markApprovalPicked(x.id);
+      x.sent = true; A.setApprovals(task.requestId, map);
+    }
+  }
+
+  function tick() {
+    if (closed) return;
+    const now = Date.now();
+    for (const a of A.accounts()) if (a.state === 'pairing' && a.nextAt <= now) once(`acct:${a.userId}`, () => pollAccount(a));
+    for (const l of A.links()) {
+      if (l.state !== 'failed' && l.nextAt <= now) once(`link:${l.linkId}`, () => advance(l.linkId));
+      if (l.state === 'removing' || !cred(l.userId)) continue;
+      if (available(l)) for (let job = store.claim(l.hostId); job; job = store.claim(l.hostId)) { const j = job; once(`req:${j.requestId}`, () => runJob(l, j)); }
+      if (secrets.get(linkKey(l.linkId))) for (const id of A.toReconcile(l.linkId)) if ((nextReconcile.get(id)?.at ?? 0) <= now) once(`req:${id}`, () => recover(id));
+    }
+    // 짝을 끊을 때 잇마루에 닿지 않았던 열쇠: 닿을 때까지 무효로 만들기를 다시 한다
+    for (const o of orphans.list()) if (o.at <= now) once(`orphan:${o.id}`, () => dropOrphan(o));
+  }
+  const orphans = {
+    list: () => secrets.get('orphans') ?? [],
+    save: (list) => (list.length ? secrets.set('orphans', list) : secrets.drop('orphans')),
+  };
+  async function dropOrphan(o) {
+    let done = true;
+    try { await client.unpair(o.base, o.token); } catch (e) { if (!(e instanceof ItmaruError)) throw e; done = e.definite && e.code !== 'itmaru_busy'; }
+    alive();
+    orphans.save(done ? orphans.list().filter((x) => x.id !== o.id) : orphans.list().map((x) => (x.id === o.id ? { ...x, n: x.n + 1, at: Date.now() + backoff(x.n) } : x)));
+  }
+  const timer = setInterval(tick, T.tickMs); timer.unref?.();
+  const own = (userId, linkId) => { const l = A.link(linkId); return l && l.userId === userId ? l : null; };
+
+  return {
+    tick, poke, pokeAll, available: (hostId) => available(A.link(String(hostId).slice(HOST_PREFIX.length))), isAssistantHost, startAccount, baseUrl,
+    // 이 대화를 이 메신저 방에서 볼 때 붙는 정보(부르는 이름·방 종류)
+    roomView(principal, conversationId) {
+      const g = principal.room ? A.roomGrant(principal.room, conversationId) : null; const l = g && A.link(g.linkId);
+      return l ? { name: l.name, callNames: callNames(l), kind: g.kind, grantId: g.grantId } : null;
+    },
+    // 접수된 질문에 비서 정보를 붙이고 바로 보낸다
+    accepted(requestId, conversationId, { participants = [], room = null } = {}) {
+      const l = A.linkOf(conversationId);
+      A.addTask({ requestId, linkId: l.linkId, conversationId, participants });
+      if (room) A.addDelivery(requestId, conversationId, room);
+      setImmediate(tick);
+    },
+    // 함께 부른 비서들(대화 ID) → 연결 ID. 하나라도 이 자리에서 쓸 수 없으면 null
+    participants(principal, conversationId, list) {
+      const visible = store.conversations(principal);
+      const ids = [...new Set((Array.isArray(list) ? list : []).map(String))].filter((id) => id !== conversationId);
+      const links = ids.map((id) => (visible.some((c) => c.conversationId === id && isAssistant(c)) ? A.linkOf(id) : null));
+      return links.every(available) && links.length <= 4 ? [...new Set(links.map((l) => l.linkId))] : null;
+    },
+    async connect(userId, assistant) {
+      if (!ASSISTANTS.includes(assistant) && !catalog(userId)?.some((x) => x.assistant === assistant)) return { http: 404, code: 'not_found' };
+      const item = catalog(userId)?.find((x) => x.assistant === assistant);
+      if (item?.status === 'unsupported') return { http: 422, code: 'assistant_unsupported' };
+      if (A.links(userId).some((l) => l.assistant === assistant)) return { http: 409, code: 'assistant_exists' };
+      const n = ASSISTANTS.includes(assistant) ? names(assistant) : { name: item.name ?? assistant, callName: [normalizeCallName(item.name ?? assistant)].filter(validCallName).join(',') };
+      const l = A.addLink({ userId, assistant, ...n });
+      if (!paired(userId)) await startAccount(userId);
+      setImmediate(tick);
+      return { http: 201, link: l };
+    },
+    async retry(userId, linkId) {
+      const l = own(userId, linkId);
+      if (!l) return { http: 404, code: 'not_found' };
+      if (l.state !== 'failed') return { http: 409, code: 'assistant_not_failed' };
+      if (!paired(userId)) await startAccount(userId);
+      const c = cred(userId);
+      if (c && l.connectionId && l.error === 'assistant_setup_failed') { try { await client.retry(c.base, c.token, l.connectionId); } catch (e) { if (!(e instanceof ItmaruError)) throw e; if (e.code !== 'assistant_closed') return { http: 502, code: e.code }; } }
+      A.saveLink(linkId, { state: 'connecting', step: c && l.capabilities && l.step !== 'account' ? 'register' : 'account', error: null, verifyId: null, verifyTask: null, nextAt: 0, tries: 0 });
+      catalogs.delete(userId);
+      setImmediate(tick);
+      return { http: 200 };
+    },
+    async saveSettings(userId, linkId, b) {
+      const l = own(userId, linkId);
+      if (!l || l.state === 'removing') return { http: 404, code: 'not_found' };
+      const next = { ...l.settings };
+      if (b.groupContext !== undefined) { if (!['separate', 'shared'].includes(b.groupContext)) return { http: 400, code: 'bad_settings' }; next.groupContext = b.groupContext; }
+      if (b.maxSteps !== undefined) { if (!Number.isInteger(b.maxSteps) || b.maxSteps < 1 || b.maxSteps > 20) return { http: 400, code: 'bad_settings' }; next.maxSteps = b.maxSteps; }
+      let callName = l.callName;
+      if (b.callNames !== undefined) {
+        const list = [...new Set((Array.isArray(b.callNames) ? b.callNames : []).map(normalizeCallName))];
+        if (!list.length || list.length > 5 || !list.every(validCallName)) return { http: 400, code: 'bad_call_name' };
+        if (A.links(userId).some((x) => x.linkId !== linkId && callNames(x).some((n) => list.includes(n)))) return { http: 409, code: 'call_name_taken' };
+        callName = list.join(',');
+      }
+      if (b.remoteSettings !== undefined) {
+        const c = cred(userId);
+        if (!c || !l.connectionId) return { http: 409, code: 'assistant_not_ready' };
+        const defs = catalog(userId)?.find((x) => x.assistant === l.assistant)?.settings ?? [];
+        const ok = b.remoteSettings && typeof b.remoteSettings === 'object' && Object.entries(b.remoteSettings).every(([k, v]) => { const d = defs.find((x) => x['key'] === k); return d && (d.type === 'boolean' ? typeof v === 'boolean' : typeof v === 'string' && v.length <= 500 && (d.type !== 'select' || d.options.some((o) => o.value === v))); });
+        if (!ok) return { http: 400, code: 'bad_settings' };
+        try { const r = await client.saveSettings(c.base, c.token, l.connectionId, { ...l.remoteSettings, ...b.remoteSettings }); A.saveLink(linkId, { remoteSettings: r.settings }); } catch (e) { if (!(e instanceof ItmaruError)) throw e; return { http: 502, code: e.code }; }
+      }
+      A.saveLink(linkId, { settings: next, callName });
+      if (next.groupContext !== l.settings.groupContext) for (const r of A.roomsOf(linkId)) if (r.kind === 'group') A.addRoom(A.link(linkId), { ...r, platform: r.roomKey.split(':')[0] }); // 이미 더한 단체방에도 바로
+      return { http: 200 };
+    },
+    disconnect(userId, linkId) {
+      const l = own(userId, linkId);
+      if (!l) return { http: 404, code: 'not_found' };
+      if (l.state !== 'removing') { A.blockLink(linkId); A.saveLink(linkId, { state: 'removing', step: 'removing', error: null, nextAt: 0, tries: 0 }); }
+      setImmediate(tick);
+      return { http: 202 };
+    },
+    // 잇마루와 연결 끊기(모든 비서 해제). 여기서는 바로 지우고, 잇마루의 열쇠는 닿을 때까지 무효로 만든다.
+    unpair(userId) {
+      const c = cred(userId);
+      if (c) orphans.save([...orphans.list(), { id: randomUUID().slice(0, 8), ...c, n: 0, at: 0 }]);
+      for (const l of A.links(userId)) { A.blockLink(l.linkId); secrets.drop(linkKey(l.linkId)); A.purgeLink(l.linkId); }
+      secrets.drop(acctKey(userId), pairKey(userId)); A.dropAccount(userId); catalogs.delete(userId);
+      setImmediate(tick);
+    },
+    setRoom(userId, linkId, roomKey, on) {
+      const l = own(userId, linkId);
+      if (!l || l.state === 'removing') return { http: 404, code: 'not_found' };
+      if (!on) return A.removeRoom(linkId, roomKey) ? { http: 200 } : { http: 404, code: 'not_found' };
+      if (l.state !== 'ready') return { http: 409, code: 'assistant_not_ready' };
+      const room = A.knownRooms(userId).find((r) => r.roomKey === roomKey && r.byOwner);
+      if (!room) return { http: 404, code: 'unknown_room' };
+      return { http: 200, room: A.addRoom(l, room) };
+    },
+    view(userId) {
+      const list = catalog(userId); const acc = A.account(userId); const links = A.links(userId);
+      const ids = [...new Set([...ASSISTANTS, ...(list ?? []).map((x) => x.assistant), ...links.map((l) => l.assistant)])];
+      return {
+        account: { state: paired(userId) ? 'paired' : acc ? (acc.state === 'paired' ? 'revoked' : acc.state) : 'none', approveUrl: acc?.approveUrl ?? null, userCode: acc?.userCode ?? null, organization: acc?.organization ?? null, account: acc?.account ?? null, error: acc?.error ?? catalogs.get(userId)?.error ?? null },
+        assistants: ids.map((id) => {
+          const item = list?.find((x) => x.assistant === id); const l = links.find((x) => x.assistant === id);
+          return { assistant: id, name: l?.name ?? (ASSISTANTS.includes(id) ? t(`assistants.name.${id}`) : item?.name ?? id), status: item?.status ?? (list ? 'unsupported' : 'unknown'), reason: item?.reason ?? null,
+            path: item?.path ?? l?.path ?? null, capabilities: { ...item?.capabilities, ...l?.capabilities }, settings: item?.settings ?? [],
+            link: l ? { linkId: l.linkId, state: l.state === 'ready' && !available(l) ? 'paused' : l.state, step: l.step, error: l.error, consentUrl: l.consentUrl, verifiedAt: l.verifiedAt, callNames: callNames(l),
+              ...l.settings, originalConversation: Boolean(l.primaryContext), remoteSettings: l.remoteSettings, conversationId: l.state === 'ready' ? A.primaryConv(l.linkId) : null, rooms: A.roomsOf(l.linkId).map(({ roomKey, kind, title }) => ({ roomKey, kind, title })) } : null };
+        }),
+        rooms: A.knownRooms(userId).filter((r) => r.byOwner),
+      };
+    },
+    close() { closed = true; clearInterval(timer); pokeAll(); },
+  };
+}

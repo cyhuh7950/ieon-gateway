@@ -28,6 +28,7 @@
 - 가입자 따라 하기(다른 사람 허브에 가입해 쓰기): docs/MEMBER_GUIDE.md
 - 허브 운영 설명서(여러 사람에게 열기·한도·백업): docs/OPERATIONS.md
 - 개발 프로그램 연동(HTTP API): docs/API_GUIDE.md
+- 개인비서 연결 설계: docs/design/PERSONAL_ASSISTANTS.md, 잇마루에 넘기는 API 계약: docs/handoff/ITMARU_API_CONTRACT.md
 
 ## 목표와 현재 단계 (2026-10-30)
 

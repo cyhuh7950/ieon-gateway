@@ -564,5 +564,11 @@
   "oai_voice.ended.lost": "The connection dropped",
   "oai_voice.ended.error": "Couldn't start the live conversation",
   "oai_voice.recording": "Recording — tap 🎤 again when you're done",
-  "oai_voice.transcribing": "Turning it into text…"
+  "oai_voice.transcribing": "Turning it into text…",
+  "engine.assistant": "Personal assistant",
+  "engine.assistant_av": "As",
+  "how.assistant": "Passed to the assistant through Itmaru as is",
+  "card_view.asst_t": "The assistant isn't connected",
+  "card_view.asst_b": "Check its status in Settings → Assistants and reconnect.",
+  "card_view.asst_open": "Open assistant settings"
 }

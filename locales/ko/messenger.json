@@ -153,5 +153,14 @@
   "relay.pc_down": "이어온 PC가 연결되어 있지 않습니다. PC를 켠 뒤 다시 보내 주세요.",
   "relay.full": "지금 대기 중인 요청이 너무 많습니다. 잠시 뒤 다시 보내 주세요.",
   "relay.no_callback": "이 블록에 AI 챗봇 콜백이 켜져 있지 않아 답을 보낼 수 없습니다. 오픈빌더 설정을 확인하세요.",
-  "relay.bad": "요청을 처리할 수 없습니다."
+  "relay.bad": "요청을 처리할 수 없습니다.",
+  "engine.assistant": "개인비서",
+  "assistant.joins": "와|과|랑|이랑|하고",
+  "assistant.joined": "이제 이 대화는 {name|과와} 바로 이야기해요. 비서 앱에서 쓰던 것처럼 말하세요. 다른 대화로 바꾸려면 /sessions",
+  "assistant.called": "네, {name|이에요}. 할 일을 함께 적어 주세요.",
+  "assistant.which": "어느 비서에게 할까요? 이름으로 불러 주세요: {names}",
+  "assistant.checking": "[{label}] 잇마루와 연결이 끊겨 결과를 아직 몰라요. 다시 닿으면 결과를 알려 드려요(다시 보내지 마세요).",
+  "assistant.unknown": "[{label}] 비서가 일을 했는지 확인할 수 없어요. 비서 앱에서 확인하세요. 자동으로 다시 보내지 않아요.",
+  "assistant.later": "[{label}] 아직 하는 중이에요. 끝나면 여기로 알려 드려요.",
+  "assistant.late": "[{label}] {answer}"
 }

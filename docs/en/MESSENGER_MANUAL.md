@@ -255,7 +255,7 @@ Each bot (app) has its own token. Do not use the same token in two bots or two p
 
 - Check that each bot's status in the bot list is "Connected".
 - Send that bot `/whoami` (Slack `!whoami`) → it is normal if the **bot ID** and **chat room** key (`<messenger>:<bot ID>:<chat room>`) differ per bot.
-- `/sessions` differs per bot: an existing session is visible only if that bot (`app_bot_<messenger>_<bot ID>`) is in the `appIds` of the server registration. The default bot is `app_messenger` as before.
+- `/sessions` differs per bot: an existing session is visible only if that bot (`app_bot_<messenger>_<bot ID>`) is in the `appIds` of the server registration. For the default bot, choose **What this bot can see** in **Settings → Messenger → Bots → Edit**: "All chats open to messengers" or "Only chosen chats". Chats you choose appear only in that bot. Default bots that already had chosen chats moved to "Only chosen chats"; if a chat you used is missing, choose it there or switch back to "All chats open to messengers".
 
 **⑥ When there are several bots in the same room (M2)**
 
@@ -286,6 +286,17 @@ Members approved after turning on **Multi-user** on the hub share the current bo
 - After 5 wrong numbers, that messenger account is blocked for 15 minutes. Numbers are not recorded. Deleting or disconnecting a member also removes the link.
 - In group rooms one room is tied to one conversation, so 1:1 chats are recommended for members (the server blocks other people's conversations).
 - If you get "You've used up today's question limit", the daily question limit set by the hub admin has been used up. You can use it again at midnight Korea time (not resent automatically).
+
+### 6.7 Adding a personal assistant to a chat
+
+Connect the assistant by following [User Manual, Chapter 18](MANUAL.md#chapter-18-personal-assistants). Then send the bot one message; that chat appears in **Settings → Assistants → Messenger chats**.
+
+| Messenger | 1:1 | Group | Answers that take long |
+| --- | --- | --- | --- |
+| Telegram | ○ | ○ (if the bot can't read ordinary group messages, write `@bot Dots …`) | Arrive by themselves |
+| Discord, Slack | ○ | ○ | Arrive by themselves |
+| LINE | ○ | — | Arrive by themselves |
+| KakaoTalk | ○ | — (channel chatbots are 1:1 only) | Get them with `/last` |
 
 ### 6.4 Creating new sessions from a messenger
 

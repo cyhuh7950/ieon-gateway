@@ -1,0 +1,66 @@
+// 개인비서 HTTP 경로. 웹(주인)은 /v1/assistants*, 메신저 봇은 /v1/assistant-rooms/seen · /v1/assistant-deliveries*.
+import { validBaseUrl } from './itmaru-client.mjs';
+
+const ROOM = /^[a-z]+:[\w-]+:[\w.@=+/-]{1,120}$/;
+// 메신저 요청이 어느 방에서 왔는지(x-ieon-room). 그 요청의 봇 것이 아니면 받지 않는다.
+export function roomOf(req, bot) {
+  const raw = req.headers['x-ieon-room'];
+  if (!raw || !bot) return null;
+  let v; try { v = decodeURIComponent(String(raw)); } catch { return null; }
+  return ROOM.test(v) && v.startsWith(`${bot.platform}:${bot.botId}:`) ? v : null;
+}
+
+export function createAssistantRoutes({ assistants, store, json, readJson }) {
+  const A = store.assistants;
+  const reply = (res, r, body) => json(res, r.http, r.http < 300 ? body ?? { ok: true } : { error: r.code });
+
+  return async function handle(req, res, path, { principal, isAdmin, appDevice, fromMessenger }) {
+    if (path === '/v1/assistant-rooms/seen' && req.method === 'POST') {
+      if (!fromMessenger || !principal.bot || !principal.room) { json(res, 403, { error: 'messenger_only' }); return true; }
+      const b = await readJson(req);
+      A.sawRoom({ roomKey: principal.room, userId: principal.userId, platform: principal.bot.platform, botId: principal.bot.botId, kind: b.kind === 'group' ? 'group' : 'dm',
+        title: typeof b.title === 'string' && b.title.trim() ? b.title.replace(/\s+/g, ' ').trim().slice(0, 60) : null, byOwner: principal.viaMessenger === true || b.owner === true }); // 주인인지는 승인(/허용)과 같은 기준으로 메신저가 판단
+      json(res, 204); return true;
+    }
+    if (path === '/v1/assistant-deliveries' || path.startsWith('/v1/assistant-deliveries/')) {
+      if (!fromMessenger || !principal.bot) { json(res, 403, { error: 'messenger_only' }); return true; }
+      const prefix = `${principal.bot.platform}:${principal.bot.botId}:`;
+      const m = path.match(/^\/v1\/assistant-deliveries\/([\w-]+)$/);
+      if (req.method === 'GET' && !m) {
+        const lease = Number(new URL(req.url, 'http://x').searchParams.get('lease'));
+        const list = A.dueDeliveries(prefix, Number.isFinite(lease) && lease >= 0 ? lease : 60_000).map((d) => ({ ...d, name: A.linkOf(d.conversationId)?.name ?? null }));
+        json(res, 200, { deliveries: list }); return true;
+      }
+      if (req.method === 'GET' && m[1] === 'last') { const d = principal.room && A.lastDelivery(principal.room); json(res, d ? 200 : 404, d ? { requestId: d.requestId, name: A.linkOf(d.conversationId)?.name ?? null } : { error: 'not_found' }); return true; }
+      if (req.method === 'POST' && m) { const r = A.markDelivery(m[1], prefix, String((await readJson(req)).state ?? '')); json(res, r.http, r.http === 200 ? { state: r.state } : { error: r.code, ...(r.state ? { state: r.state } : {}) }); return true; }
+      json(res, 404, { error: 'not_found' }); return true;
+    }
+    if (path !== '/v1/assistants' && !path.startsWith('/v1/assistants/')) return false;
+    // 연결·해제·방 더하기는 주인의 웹 화면에서만(메신저·앱·외부 프로그램 키로는 못 바꿈)
+    if (principal.appId !== 'app_web' || principal.bot || principal.viaMessenger || appDevice) { json(res, 403, { error: 'admin_only' }); return true; }
+    const u = principal.userId;
+    if (path === '/v1/assistants') {
+      if (req.method === 'GET') { json(res, 200, { ...assistants.view(u), ...(isAdmin ? { itmaruUrl: assistants.baseUrl() } : {}) }); return true; }
+      if (req.method === 'POST') { const r = await assistants.connect(u, String((await readJson(req)).assistant ?? '')); reply(res, r, r.link && { linkId: r.link.linkId }); return true; }
+    }
+    if (path === '/v1/assistants/account') {
+      if (req.method === 'POST') { const a = await assistants.startAccount(u); assistants.tick(); json(res, 200, { state: a.state, approveUrl: a.approveUrl, userCode: a.userCode, error: a.error }); return true; }
+      if (req.method === 'DELETE') { assistants.unpair(u); json(res, 204); return true; }
+    }
+    if (path === '/v1/assistants/server' && req.method === 'PUT') {
+      if (!isAdmin) { json(res, 403, { error: 'admin_only' }); return true; }
+      const v = String((await readJson(req)).url ?? '').trim();
+      if (v && !validBaseUrl(v)) { json(res, 400, { error: 'bad_url' }); return true; }
+      if (v) store.setSetting('itmaru.url', validBaseUrl(v)); else store.deleteSetting('itmaru.url');
+      json(res, 200, { itmaruUrl: assistants.baseUrl() }); return true;
+    }
+    const m = path.match(/^\/v1\/assistants\/([0-9a-f]{16})(?:\/(retry|rooms))?$/);
+    if (m) {
+      if (req.method === 'POST' && m[2] === 'retry') { reply(res, await assistants.retry(u, m[1])); return true; }
+      if (req.method === 'PUT' && m[2] === 'rooms') { const b = await readJson(req); reply(res, assistants.setRoom(u, m[1], String(b.roomKey ?? ''), b.on === true)); return true; }
+      if (req.method === 'PUT' && !m[2]) { reply(res, await assistants.saveSettings(u, m[1], await readJson(req))); return true; }
+      if (req.method === 'DELETE' && !m[2]) { reply(res, assistants.disconnect(u, m[1])); return true; }
+    }
+    json(res, 404, { error: 'not_found' }); return true;
+  };
+}

@@ -5,7 +5,7 @@ import type { ServerEvent } from "../lib/sse";
 import { CARD_TEXT } from "../lib/texts";
 
 export type OnEvent = (f: (e: ServerEvent) => void) => () => void;
-export const BLOCKING = new Set(["hub_mode", "device_offline", "engine_off", "held", "archived"]);
+export const BLOCKING = new Set(["hub_mode", "device_offline", "assistant_offline", "engine_off", "held", "archived"]);
 export const APPROVAL_KIND: Record<string, string> = { command: t('app.common.13'), file: t('app.common.14'), permissions: t('app.common.15') }; // 서버 approvals.kind
 export const codeOf = (e: unknown) => (e instanceof ApiError ? (e.status === 429 ? "rate_limited" : e.status === 401 ? "unauthorized" : e.code) : "network");
 

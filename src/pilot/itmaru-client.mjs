@@ -1,0 +1,164 @@
+// 잇마루 호출(계약 docs/handoff/ITMARU_API_CONTRACT.md). 받은 값은 모양을 검사한 것만 쓴다. 질문·답·열쇠는 기록하지 않는다.
+// definite: 잇마루가 "실행하지 않음"을 분명히 한 거절. false면 닿았는지 모르므로 다시 보내지 않고 조회한다.
+export class ItmaruError extends Error {
+  constructor(code, { definite = false, retryAfter = null } = {}) { super(code); this.code = code; this.definite = definite; this.retryAfter = retryAfter; }
+}
+const MAX_BODY = 1024 * 1024;
+const LOOPBACK = new Set(['127.0.0.1', 'localhost', '[::1]']);
+const CAP = new Set(['verified', 'unverified', 'unsupported']);
+const CONNECTION_STATES = ['provisioning', 'needs_consent', 'ready', 'failed', 'suspended', 'removed'];
+const id = (v) => (typeof v === 'string' && /^[\w.:-]{1,200}$/.test(v) ? v : null);
+const text = (v, n) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, n) : null);
+const enc = encodeURIComponent;
+
+// 바탕 주소: https만(이 PC 안 주소는 http도). 경로·계정·물음표는 받지 않는다.
+export function validBaseUrl(raw) {
+  let u; try { u = new URL(String(raw ?? '').trim()); } catch { return null; }
+  if (u.username || u.password || u.search || u.hash || u.pathname !== '/') return null;
+  return u.protocol === 'https:' || (u.protocol === 'http:' && LOOPBACK.has(u.hostname)) ? u.origin : null;
+}
+const sameOrigin = (raw, base) => { try { return new URL(raw).origin === base ? String(raw) : null; } catch { return null; } };
+const webUrl = (raw) => { try { const u = new URL(raw); return u.protocol === 'https:' || (u.protocol === 'http:' && LOOPBACK.has(u.hostname)) ? u.href : null; } catch { return null; } };
+
+const caps = (c) => Object.fromEntries(Object.entries(c && typeof c === 'object' ? c : {}).filter(([k, v]) => /^\w{1,40}$/.test(k) && CAP.has(v)).slice(0, 30));
+const settingDef = ({ key, label, type, options, default: value }) => ({ key, label: text(label, 60) ?? key, type, default: value ?? null,
+  ...(type === 'select' ? { options: (Array.isArray(options) ? options : []).slice(0, 20).map((o) => ({ value: String(o.value), label: text(o.label, 60) ?? String(o.value) })) } : {}) });
+const settingDefs = (list) => (Array.isArray(list) ? list : []).filter((d) => d && /^\w{1,40}$/.test(d['key'] ?? '') && ['select', 'boolean', 'text'].includes(d.type)).slice(0, 20).map(settingDef);
+
+function connection(base, c) {
+  const connectionId = id(c?.connectionId);
+  if (!connectionId || !CONNECTION_STATES.includes(c.state)) throw new ItmaruError('itmaru_bad_response');
+  const a2aUrl = c.a2aUrl ? sameOrigin(c.a2aUrl, base) : null;
+  if (c.state === 'ready' && !a2aUrl) throw new ItmaruError('itmaru_bad_response', { definite: true }); // 열쇠를 다른 곳으로 보내지 않는다
+  return { connectionId, state: c.state, consentUrl: c.consentUrl ? webUrl(c.consentUrl) : null, a2aUrl, primaryContextId: id(c.primaryContextId),
+    capabilities: caps(c.capabilities), settings: c.settings && typeof c.settings === 'object' ? c.settings : {} };
+}
+
+// --- A2A 응답을 이어온이 쓰는 모양으로: { remoteId, contextId, state, text, approval, approvalResults, steps } ---
+function partText(p) {
+  if (typeof p?.text === 'string') return p.text;
+  if (p?.url && webUrl(p.url)) return [text(p.filename, 80), webUrl(p.url)].filter(Boolean).join(': ');
+  if (p?.data !== undefined) return JSON.stringify(p.data);
+  return p?.filename ? `[${text(p.filename, 80)}]` : '';
+}
+const partsText = (parts) => (Array.isArray(parts) ? parts : []).map(partText).filter(Boolean).join('\n');
+const approvalOf = (a) => (id(a?.approvalId) ? { approvalId: a.approvalId, kind: ['command', 'file', 'permissions'].includes(a.kind) ? a.kind : 'permissions', summary: text(a.summary, 500) ?? '', target: text(a.target, 300) } : null);
+const results = (list) => (Array.isArray(list) ? list : []).filter((r) => id(r?.approvalId) && ['completed', 'failed'].includes(r.outcome)).slice(0, 50);
+function fromTask(task) {
+  if (!id(task?.id)) throw new ItmaruError('itmaru_bad_response');
+  const m = task.metadata ?? {};
+  const state = String(task.status?.state ?? '').replace(/^TASK_STATE_/, '').toLowerCase();
+  const out = (Array.isArray(task.artifacts) ? task.artifacts : []).map((a) => partsText(a?.parts)).filter(Boolean);
+  if (state !== 'completed' || !out.length) out.push(partsText(task.status?.message?.parts));
+  return { remoteId: task.id, contextId: id(task.contextId), state: m['itmaru.outcome'] === 'unknown' ? 'unknown' : state, text: out.filter(Boolean).join('\n\n'),
+    approval: approvalOf(m['itmaru.approval']), approvalResults: results(m['itmaru.approvalResults']), steps: [] };
+}
+function fromCollab(c) {
+  if (!id(c?.collaborationId)) throw new ItmaruError('itmaru_bad_response');
+  return { remoteId: c.collaborationId, contextId: id(c.contextId), state: String(c.state ?? ''), text: typeof c.result?.text === 'string' ? c.result.text : text(c.message, 4000) ?? '',
+    approval: approvalOf(c.approval), approvalResults: results(c.approvalResults),
+    steps: (Array.isArray(c.steps) ? c.steps : []).slice(0, 50).map((s) => ({ from: id(s?.from), to: id(s?.to), state: String(s?.state ?? '').slice(0, 30) })) };
+}
+
+const KNOWN = { assistant_unsupported: 'assistant_unsupported', policy_denied: 'assistant_policy', forbidden: 'assistant_policy', expired: 'itmaru_pair_expired', denied: 'itmaru_pair_denied', closed: 'assistant_closed', not_ready: 'assistant_not_ready' };
+const RPC = { '-32001': 'assistant_task_gone', '-32002': 'assistant_not_cancelable', '-32004': 'assistant_unsupported_op' };
+
+export function createItmaruClient({ timeoutMs = 30_000, fetchFn = fetch } = {}) {
+  async function send(url, { method = 'GET', token, body, headers = {} }) {
+    let r; let raw = '';
+    try {
+      r = await fetchFn(url, { method, redirect: 'manual', signal: AbortSignal.timeout(timeoutMs),
+        headers: { accept: 'application/json', ...(body === undefined ? {} : { 'content-type': 'application/json' }), ...(token ? { authorization: `Bearer ${token}` } : {}), ...headers },
+        body: body === undefined ? undefined : JSON.stringify(body) });
+      const dec = new TextDecoder(); let n = 0;
+      if (r.body) for await (const c of r.body) { n += c.length; if (n > MAX_BODY) throw new ItmaruError('itmaru_bad_response'); raw += dec.decode(c, { stream: true }); }
+    } catch (e) { if (e instanceof ItmaruError) throw e; throw new ItmaruError('itmaru_unreachable'); }
+    let json = null; try { json = raw ? JSON.parse(raw) : null; } catch { json = null; }
+    return { status: r.status, json, retryAfter: Number(r.headers.get('retry-after')) || Number(json?.retryAfterSeconds) || null };
+  }
+  function check(r, { missing = 'assistant_gone' } = {}) {
+    if (r.status >= 200 && r.status < 300) return r.json;
+    if (r.status >= 500 || r.status < 400) throw new ItmaruError('itmaru_unreachable');
+    if (r.status === 401) throw new ItmaruError('itmaru_unauthorized', { definite: true });
+    if (r.status === 429) throw new ItmaruError('itmaru_busy', { definite: true, retryAfter: r.retryAfter });
+    // 연결 관리 API가 없는 판이면 404가 계약의 오류 모양({"error":"not_found"})이 아니다
+    if (r.status === 404) throw new ItmaruError(r.json?.error === 'not_found' ? missing : 'itmaru_not_supported', { definite: true });
+    throw new ItmaruError(KNOWN[r.json?.error] ?? 'itmaru_rejected', { definite: true });
+  }
+  const api = async (base, path, { idem, ...o } = {}, opt) => check(await send(`${base}/api/gateway/v1${path}`, { ...o, headers: idem ? { 'idempotency-key': idem } : {} }), opt);
+  const post = (base, path, token, body = {}, idem) => api(base, path, { method: 'POST', token, body, idem });
+
+  async function rpc(link, token, method, params) {
+    const r = await send(link.a2aUrl, { method: 'POST', token, headers: { 'a2a-version': '1.0' }, body: { jsonrpc: '2.0', id: 1, method, params } });
+    const err = r.json?.error;
+    if (err && typeof err === 'object' && r.status < 500) {
+      const reason = JSON.stringify(err.data ?? '') + String(err.message ?? '');
+      if (err.code === -32603 || /DELIVERY_OUTCOME_UNKNOWN|WAIT_DEADLINE_EXCEEDED/.test(reason)) throw new ItmaruError('itmaru_unreachable'); // 결과 모름 → 조회
+      if (r.status === 401) throw new ItmaruError('itmaru_unauthorized', { definite: true });
+      if (r.status === 429) throw new ItmaruError('itmaru_busy', { definite: true, retryAfter: r.retryAfter });
+      throw new ItmaruError(RPC[err.code] ?? 'itmaru_rejected', { definite: true });
+    }
+    const body = check(r);
+    if (!body?.result) throw new ItmaruError('itmaru_unreachable');
+    return body.result;
+  }
+
+  return {
+    async startPairing(base, name) {
+      const r = await post(base, '/pairings', undefined, { name, scopes: ['connections', 'tasks', 'collaborations'] });
+      const approveUrl = sameOrigin(r?.approveUrl, base);
+      if (!id(r?.pairingId) || !text(r.deviceSecret, 500) || !approveUrl || !Date.parse(r.expiresAt)) throw new ItmaruError('itmaru_bad_response', { definite: true });
+      return { pairingId: r.pairingId, deviceSecret: r.deviceSecret, approveUrl, userCode: text(r.userCode, 20), expiresAt: r.expiresAt };
+    },
+    async pollPairing(base, pairingId, deviceSecret) {
+      const r = await send(`${base}/api/gateway/v1/pairings/${enc(pairingId)}/token`, { method: 'POST', body: { deviceSecret } });
+      const b = check(r, { missing: 'itmaru_pair_expired' });
+      if (b?.state === 'pending') return null;
+      if (!text(b?.credential, 4000)) throw new ItmaruError('itmaru_bad_response');
+      return { credential: b.credential, organization: text(b.organization, 80), account: text(b.account, 80) };
+    },
+    unpair: (base, token) => api(base, '/pairings/current', { method: 'DELETE', token }),
+    async catalog(base, token) {
+      const r = await api(base, '/catalog', { token });
+      return (Array.isArray(r?.assistants) ? r.assistants : []).filter((a) => /^[a-z0-9_-]{1,40}$/.test(a?.assistant ?? '') && ['available', 'needs_consent', 'unsupported'].includes(a.status)).slice(0, 50)
+        .map((a) => ({ assistant: a.assistant, name: text(a.name, 30), status: a.status, reason: text(a.reason, 200), path: text(a.path, 40), capabilities: caps(a.capabilities), settings: settingDefs(a.settings) }));
+    },
+    connect: async (base, token, { assistant, externalRef, settings, idem }) => connection(base, await post(base, '/connections', token, { assistant, externalRef, settings }, idem)),
+    async findConnection(base, token, externalRef) {
+      const r = await api(base, `/connections?externalRef=${enc(externalRef)}`, { token });
+      const c = (Array.isArray(r?.connections) ? r.connections : []).find((x) => x?.externalRef === externalRef);
+      return c ? connection(base, c) : null;
+    },
+    connection: async (base, token, cid) => connection(base, await api(base, `/connections/${enc(cid)}`, { token })),
+    retry: async (base, token, cid) => connection(base, await post(base, `/connections/${enc(cid)}/retry`, token)),
+    saveSettings: async (base, token, cid, settings) => connection(base, await api(base, `/connections/${enc(cid)}/settings`, { method: 'PUT', token, body: { settings } })),
+    async credential(base, token, cid, idem) {
+      const r = await post(base, `/connections/${enc(cid)}/credentials`, token, {}, idem);
+      if (!text(r?.token, 4000)) throw new ItmaruError('itmaru_bad_response');
+      return r.token;
+    },
+    async remove(base, token, cid) { try { await api(base, `/connections/${enc(cid)}`, { method: 'DELETE', token }); } catch (e) { if (e.code !== 'assistant_gone') throw e; } },
+    async lookup(base, token, cid, messageId) {
+      const r = await post(base, `/connections/${enc(cid)}/tasks/lookup`, token, { messageId, sealIfAbsent: true });
+      const remoteId = id(r?.taskId ?? r?.collaborationId);
+      if (r?.found === true && remoteId) return { found: true, remoteId };
+      if (r?.found === false && r.sealed === true) return { found: false };
+      throw new ItmaruError('itmaru_unreachable'); // 막았다는 확답이 없으면 실행 안 됨으로 정하지 않는다
+    },
+    async sendMessage(link, token, { messageId, text: body, contextId, taskId, metadata }) {
+      const message = { messageId, role: 'ROLE_USER', parts: [{ text: body }], ...(contextId ? { contextId } : {}), ...(taskId ? { taskId } : {}), ...(metadata ? { metadata } : {}) };
+      const r = await rpc(link, token, 'SendMessage', { message, configuration: { returnImmediately: true } });
+      if (r.task) return fromTask(r.task);
+      if (r.message) return { remoteId: null, contextId: id(r.message.contextId), state: 'completed', text: partsText(r.message.parts), approval: null, approvalResults: [], steps: [] };
+      throw new ItmaruError('itmaru_unreachable');
+    },
+    getTask: async (link, token, taskId) => fromTask(await rpc(link, token, 'GetTask', { id: taskId })),
+    cancelTask: async (link, token, taskId) => fromTask(await rpc(link, token, 'CancelTask', { id: taskId })),
+    collaborate: async (base, token, body) => fromCollab(await post(base, '/collaborations', token, body, body.messageId)),
+    getCollab: async (base, token, cid) => fromCollab(await api(base, `/collaborations/${enc(cid)}`, { token }, { missing: 'assistant_task_gone' })),
+    cancelCollab: async (base, token, cid) => fromCollab(await post(base, `/collaborations/${enc(cid)}/cancel`, token)),
+    decide: (base, token, { connectionId, kind, remoteId, approvalId, decision }) => post(base, kind === 'collaboration'
+      ? `/collaborations/${enc(remoteId)}/approvals/${enc(approvalId)}`
+      : `/connections/${enc(connectionId)}/tasks/${enc(remoteId)}/approvals/${enc(approvalId)}`, token, { decision }),
+  };
+}

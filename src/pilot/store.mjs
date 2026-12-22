@@ -5,7 +5,8 @@ import { createHash, randomUUID } from 'node:crypto';
 import { STATUS, RELEASING, EngineError, STOP_UNSUPPORTED } from './contracts.mjs';
 import { canAccess, sessionKey } from './guard.mjs';
 import { NEW_ENGINES, SESSION_STATES, resolveProfile, validateName, workspacePath, appAllowed } from './new-sessions.mjs';
-import { PLATFORMS, DEFAULT_BOT, validBotId, validCallName, normalizeCallName, botAppId } from './bots.mjs';
+import { PLATFORMS, DEFAULT_BOT, validBotId, validCallName, normalizeCallName, botAppId, BOT_SCOPES } from './bots.mjs';
+import { createAssistantStore, ASSISTANT_ENGINE } from './assistant-store.mjs';
 
 const SCHEMA = `
 PRAGMA journal_mode = WAL;
@@ -129,6 +130,11 @@ export function openStore(path) {
   // M4: 가입할 때 이용 약관·개인정보 처리방침에 동의한 때(예전 가입자는 빈칸)
   if (!db.prepare('PRAGMA table_info(users)').all().some((c) => c.name === 'terms_at')) db.exec('ALTER TABLE users ADD COLUMN terms_at TEXT');
   if (!db.prepare('PRAGMA table_info(bots)').all().some((c) => c.name === 'lang')) db.exec('ALTER TABLE bots ADD COLUMN lang TEXT'); // I18N-b: 봇마다 답 언어(없으면 서버 기본 언어)
+  // PA-1: default 봇이 보는 범위. 고른 대화가 이미 있던 봇은 고른 것만, 없던 봇은 지금까지처럼 메신저 공용 대화 모두.
+  if (!db.prepare('PRAGMA table_info(bots)').all().some((c) => c.name === 'scope')) {
+    db.exec("ALTER TABLE bots ADD COLUMN scope TEXT NOT NULL DEFAULT 'shared'");
+    db.prepare('UPDATE bots SET scope = ? WHERE bot_id != ? OR EXISTS (SELECT 1 FROM bot_sessions s WHERE s.platform = bots.platform AND s.bot_id = bots.bot_id)').run('selected', DEFAULT_BOT);
+  }
   // M2: PC 기기의 주인(연결을 승인한 사람). 예전 기기(빈칸)는 관리자 것
   if (!db.prepare('PRAGMA table_info(devices)').all().some((c) => c.name === 'owner_user_id')) db.exec('ALTER TABLE devices ADD COLUMN owner_user_id TEXT');
   db.exec('CREATE TABLE IF NOT EXISTS web_push_subs (endpoint TEXT PRIMARY KEY, user_id TEXT NOT NULL, p256dh TEXT NOT NULL, auth TEXT NOT NULL, created_at TEXT NOT NULL)');
@@ -179,6 +185,7 @@ export function openStore(path) {
     try { const r = fn(); db.exec('COMMIT'); return r; } catch (e) { db.exec('ROLLBACK'); throw e; }
   };
 
+  const assistants = createAssistantStore(db, { tx }); // PA 개인비서 연결
   const binding = (id) => {
     const row = db.prepare('SELECT * FROM bindings WHERE conversation_id = ?').get(id);
     // 웹 봇 관리에서 봇에게 보이게 한 세션(bot_sessions)은 그 봇의 앱 ID를 appIds에 더해 준다.
@@ -193,6 +200,7 @@ export function openStore(path) {
       appIds: [...new Set([...JSON.parse(row.app_ids), ...granted])], hostId: row.host_id, engine: row.engine,
       label: row.label ?? null, source: row.source, storedAppIds: JSON.parse(row.app_ids),
       sessionRef: row.session_ref, generation: row.generation, connectMode: row.connect_mode,
+      ...(row.engine === ASSISTANT_ENGINE ? { roomKeys: assistants.roomKeys(row.conversation_id) } : {}), // PA: 더한 방에서만
     };
   };
   const newSession = (id) => db.prepare('SELECT * FROM new_sessions WHERE conversation_id = ?').get(id);
@@ -225,7 +233,8 @@ export function openStore(path) {
   const roleView = (r) => r && { roleId: r.role_id, name: r.name, description: r.description, engines: JSON.parse(r.engines),
     profiles: JSON.parse(r.profiles), aiGuide: r.ai_guide, defaultSession: r.default_session };
   const botView = (b) => b && { platform: b.platform, botId: b.bot_id, name: b.name, roleId: b.role_id,
-    callNames: JSON.parse(b.call_names), extraUsers: JSON.parse(b.extra_users), enabled: Boolean(b.enabled), lang: b.lang ?? null };
+    callNames: JSON.parse(b.call_names), extraUsers: JSON.parse(b.extra_users), enabled: Boolean(b.enabled), lang: b.lang ?? null,
+    scope: b.bot_id === DEFAULT_BOT ? b.scope : 'selected' };
   // 보관하지 않은 새 세션 수(총수·엔진별).
   const activeCounts = (hostId) => {
     const rows = db.prepare("SELECT engine, COUNT(*) AS n FROM new_sessions WHERE host_id = ? AND state != 'archived' GROUP BY engine").all(hostId);
@@ -302,6 +311,7 @@ export function openStore(path) {
       });
     },
 
+    assistants,
     submit(principal, conversationId, key, payload, { prefix = null, roomId = null, accountKey = null } = {}) {
       const b = binding(conversationId);
       if (!canAccess(principal, b)) return { http: 404, code: 'not_found' };
@@ -895,7 +905,7 @@ export function openStore(path) {
       const row = request(String(requestId ?? ''));
       const b = row && binding(row.conversation_id);
       if (!b || b.hostId !== hostId || ![STATUS.dispatching, STATUS.running].includes(row.status)) return { http: 404, code: 'not_found' };
-      if (!['command', 'file', 'permissions'].includes(kind)) return { http: 400, code: 'bad_kind' };
+      if (!['command', 'file', 'permissions', 'other'].includes(kind)) return { http: 400, code: 'bad_kind' };
       const id = `apv_${randomUUID()}`;
       return tx(() => {
         // RC1: 대화마다 1부터 매기는 번호(메신저 /허용 n — 메신저를 다시 켜도 같은 번호), 그때의 AI 직원 이름과 엔진
@@ -1119,24 +1129,27 @@ export function openStore(path) {
       const users = Array.isArray(b.extraUsers) ? b.extraUsers.map(String).filter((u) => /^[\w.:@-]{1,128}$/.test(u)) : []; // 카카오 사용자 ID는 66자
       // I18N-b: 봇 답 언어 — 안 보내면 지금 값 그대로, 빈 값이면 서버 기본 언어, 사전이 없는 언어는 거절
       if (b.lang && !normLang(b.lang)) return { http: 400, code: 'bad_lang' };
+      if (b.scope !== undefined && !BOT_SCOPES.includes(b.scope)) return { http: 400, code: 'bad_scope' };
       const lang = b.lang === undefined ? (this.bot(b.platform, b.botId)?.lang ?? null) : (b.lang ? normLang(b.lang) : null);
-      db.prepare(`INSERT INTO bots (platform, bot_id, name, role_id, call_names, extra_users, enabled, lang) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      db.prepare(`INSERT INTO bots (platform, bot_id, name, role_id, call_names, extra_users, enabled, lang, scope) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT (platform, bot_id) DO UPDATE SET name = excluded.name, role_id = excluded.role_id, call_names = excluded.call_names,
-        extra_users = excluded.extra_users, enabled = excluded.enabled, lang = excluded.lang`)
-        .run(b.platform, b.botId, b.name.trim(), role, JSON.stringify(calls), JSON.stringify(users), b.enabled === false ? 0 : 1, lang);
+        extra_users = excluded.extra_users, enabled = excluded.enabled, lang = excluded.lang, scope = excluded.scope`)
+        .run(b.platform, b.botId, b.name.trim(), role, JSON.stringify(calls), JSON.stringify(users), b.enabled === false ? 0 : 1, lang,
+          b.botId === DEFAULT_BOT ? (b.scope ?? this.bot(b.platform, b.botId)?.scope ?? 'shared') : 'selected');
       return { http: 200, bot: this.bot(b.platform, b.botId) };
     },
     // 봇이 볼 수 있는 기존 세션(웹에서 고름). 목록 전체를 바꾼다. 없는 세션은 거절한다.
     botSessions(platform, botId) {
       return db.prepare('SELECT conversation_id FROM bot_sessions WHERE platform = ? AND bot_id = ? ORDER BY conversation_id').all(platform, botId).map((r) => r.conversation_id);
     },
-    setBotSessions(platform, botId, ids) {
+    setBotSessions(platform, botId, ids, { narrow = false } = {}) { // narrow: 범위를 따로 정하지 않고 대화를 고르면 고른 것만 보이게
       if (!this.bot(platform, botId)) return { http: 404, code: 'not_found' };
       const list = [...new Set((Array.isArray(ids) ? ids : []).map(String))];
       if (list.some((id) => !db.prepare('SELECT 1 FROM bindings WHERE conversation_id = ?').get(id))) return { http: 400, code: 'unknown_session' };
       tx(() => {
         db.prepare('DELETE FROM bot_sessions WHERE platform = ? AND bot_id = ?').run(platform, botId);
         for (const id of list) db.prepare('INSERT INTO bot_sessions (platform, bot_id, conversation_id) VALUES (?, ?, ?)').run(platform, botId, id);
+        if (narrow && list.length) db.prepare("UPDATE bots SET scope = 'selected' WHERE platform = ? AND bot_id = ?").run(platform, botId);
       });
       return { http: 200, sessions: this.botSessions(platform, botId) };
     },
@@ -1145,6 +1158,7 @@ export function openStore(path) {
       if (botId === DEFAULT_BOT) return { http: 409, code: 'default_bot' };
       db.prepare('DELETE FROM bot_sessions WHERE platform = ? AND bot_id = ?').run(platform, botId);
       if (!db.prepare('DELETE FROM bots WHERE platform = ? AND bot_id = ?').run(platform, botId).changes) return { http: 404, code: 'not_found' };
+      assistants.dropBotRooms(platform, botId);
       return { http: 204 };
     },
 
@@ -1237,6 +1251,7 @@ export function openStore(path) {
         for (const d of db.prepare('SELECT host_id FROM devices WHERE owner_user_id = ?').all(userId)) db.prepare('INSERT INTO device_events (at, host_id, action, user_id) VALUES (?, ?, ?, ?)').run(now, d.host_id, 'delete_with_user', userId);
         db.prepare('DELETE FROM devices WHERE owner_user_id = ?').run(userId);
         for (const t of ['app_devices', 'app_pair_codes', 'web_push_subs', 'web_sessions', 'messenger_links']) db.prepare(`DELETE FROM ${t} WHERE user_id = ?`).run(userId);
+        for (const t of ['itmaru_accounts', 'messenger_rooms']) db.prepare(`DELETE FROM ${t} WHERE user_id = ?`).run(userId); // PA(연결은 서버가 먼저 해제함)
         db.prepare('DELETE FROM users WHERE user_id = ?').run(userId);
         return { http: 200, conversations: convs.length, rooms: rooms.length };
       });

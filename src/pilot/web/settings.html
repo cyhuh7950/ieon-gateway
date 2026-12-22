@@ -100,6 +100,16 @@ table.list td:not(:last-child) { min-width:4.5em; }
 table.list td button { margin:2px 4px 2px 0; min-height:32px; padding:4px 10px; }
 table.list tr.pick { cursor:pointer; }
 table.list tr.pick:hover { background:var(--surface-alt); }
+/* PA 비서: 한 줄에 이름·상태·할 일 하나, 연결된 비서만 아래로 펼침 */
+.as-list { list-style:none; margin:8px 0 0; padding:0; }
+.as-item { border-top:1px solid var(--border); padding:10px 0; }
+.as-head { display:flex; align-items:center; gap:8px; flex-wrap:wrap; min-height:36px; }
+.as-head h3 { margin:0; min-width:72px; }
+.as-head .as-st { flex:1 1 auto; } .as-head .tip { margin-right:auto; } .as-head .as-st:has(+ .tip) { flex:0 1 auto; }
+.as-acts { display:flex; gap:8px; margin-left:auto; }
+.as-err { margin:2px 0 4px; } .as-cap { margin:4px 0; }
+.as-room { display:flex; margin:0; } .as-room > span:nth-child(2) { min-width:0; overflow-wrap:anywhere; }
+.as-pair { display:flex; flex-wrap:wrap; gap:8px; align-items:center; justify-content:space-between; }
 /* 예전 대화 화면 일부(기록 보기)에 쓰던 칸 */
 .conv { display:block; width:100%; text-align:left; border:1px solid transparent; background:none; border-radius:10px; padding:10px; }
 .conv[aria-current="true"] { background:var(--accent-soft); }
@@ -159,6 +169,7 @@ table.list tr.pick:hover { background:var(--surface-alt); }
     <button type="button" data-grp="me" data-atab="work">{{settings.html_atabs.3}}</button>
     <button type="button" data-grp="me" data-atab="acct">{{settings.html_ws_edit.1}}</button>
     <button type="button" data-grp="me" data-atab="msg">{{settings.html_add_platform.1}}</button>
+    <button type="button" data-grp="me" data-atab="asst">{{assistants.ui.tab}}</button>
     <button type="button" data-grp="me" data-atab="apps">{{settings.html_atabs.4}}</button>
     <button type="button" data-grp="admin" data-atab="reg">{{settings.html_atabs.5}}</button>
     <button type="button" data-grp="admin" data-atab="msgadv">{{settings.html_denied_rows.1}}</button>
@@ -291,6 +302,16 @@ table.list tr.pick:hover { background:var(--surface-alt); }
       <div class="row"><button type="button" id="hlReconnect">{{settings.html_ag_key_cancel.1}}</button><button type="button" id="hlStop">{{settings.html_ag_key_cancel.2}}</button><button type="button" id="hlForget">{{settings.html_gk_box.1}}</button></div>
     </div>
   </section>
+  <section class="atab" data-atab="asst" id="asSection" hidden aria-label="{{assistants.ui.title}}">
+    <h2>{{assistants.ui.title}} <span class="tip" tabindex="0" role="note" aria-label="{{assistants.ui.title_tip}}" data-tip="{{assistants.ui.title_tip}}">i</span></h2>
+    <div id="asAccount" aria-live="polite"></div>
+    <ul id="asRows" class="as-list"></ul>
+    <details class="fold" id="asSrvFold" hidden><summary>{{assistants.ui.itmaru}}</summary>
+      <div id="asWho" class="muted"></div>
+      <form id="asSrv" class="row"><label for="asUrl">{{assistants.ui.url}}</label><input id="asUrl" type="url" maxlength="200" autocomplete="off"><button type="submit">{{assistants.ui.save}}</button></form>
+      <button type="button" id="asUnpair" class="danger">{{assistants.ui.unpair}}</button>
+    </details>
+  </section>
   <section class="atab" data-atab="msg" data-admin hidden aria-label="{{settings.html_hl_forget.1}}">
     <h2>{{settings.html_hl_forget.1}} <span class="tip" tabindex="0" role="note" aria-label="{{settings.html_hl_forget.2}}" data-tip="{{settings.html_hl_forget.2}}">i</span></h2>
     <table class="list"><thead><tr><th>{{settings.html_add_platform.1}}</th><th>{{settings.html_gk_key_cancel.2}}</th><th>{{settings.html_cli_dir.4}}</th><th>{{settings.html_sch_q.2}}</th><th>{{settings.html_gk_key_cancel.3}}</th><th>{{settings.html_ws_staff.1}}</th></tr></thead><tbody id="botRows"></tbody></table>
@@ -308,6 +329,7 @@ table.list tr.pick:hover { background:var(--surface-alt); }
       <label for="bCalls">{{settings.html_gk_key_cancel.3}}</label><input type="text" id="bCalls" placeholder="{{settings.html_b_calls.1}}">
       <label for="bUsers">{{settings.html_join_name.3}}</label><input type="text" id="bUsers" placeholder="{{settings.html_b_users.1}}">
       <label for="bLang">{{settings.bot_lang.label}} <span class="tip" tabindex="0" role="note" aria-label="{{settings.bot_lang.tip}}" data-tip="{{settings.bot_lang.tip}}">i</span></label><select id="bLang"></select>
+      <label for="bScope" id="bScopeL">{{settings.bot_scope.label}} <span class="tip" tabindex="0" role="note" aria-label="{{settings.bot_scope.tip}}" data-tip="{{settings.bot_scope.tip}}">i</span></label><select id="bScope"><option value="shared">{{settings.bot_scope.shared}}</option><option value="selected">{{settings.bot_scope.selected}}</option></select>
       <span>{{settings.html_join_ok.1}}</span><div id="bSessions"></div>
       <span>{{settings.html_join_no.1}}</span><label class="chk"><input type="checkbox" id="bEnabled"> {{settings.html_join_hub_only.1}}</label>
       <span>{{settings.html_join_hub_only.2}}</span><div id="bTokens"></div>
@@ -1683,16 +1705,17 @@ function editBot(platform, botId, refresh) {
   $('bLang').replaceChildren(Object.assign(el('option', t('settings.bot_lang.server')), { value: '' }), ...I18N.languages.map(([code, name]) => Object.assign(el('option', name), { value: code })));
   $('bLang').value = b.lang || '';
   $('bSessions').innerHTML = '';
-  if (botId === 'default') $('bSessions').append(tip(t('settings.edit_bot.1'), 'muted'));
+  // PA-1: 기본 봇만 범위를 고른다(추가 봇은 늘 고른 것만). 대화를 고르면 "고른 대화만"으로 바뀜
+  $('bScope').hidden = $('bScopeL').hidden = botId !== 'default'; $('bScope').value = b.scope;
   for (const s2 of adminSessions) {
-    const l = el('label', null, 'chk'); const c = document.createElement('input'); c.type = 'checkbox'; c.value = s2.conversationId; c.checked = b.sessions.includes(s2.conversationId);
+    const l = el('label', null, 'chk'); const c = document.createElement('input'); c.type = 'checkbox'; c.value = s2.conversationId; c.checked = b.sessions.includes(s2.conversationId); c.onchange = () => { if (c.checked) $('bScope').value = 'selected'; };
     l.append(c, document.createTextNode(' ' + s2.label + (s2.newSession ? t('settings.edit_bot.2') : ''))); $('bSessions').append(l);
   }
 }
 $('botForm').onsubmit = async (e) => {
   e.preventDefault(); if (!editing) return;
   const body = { name: $('bName').value.trim(), roleId: $('bRole').value || null, callNames: split($('bCalls').value), extraUsers: split($('bUsers').value),
-    enabled: $('bEnabled').checked, lang: $('bLang').value || null, sessions: [...$('bSessions').querySelectorAll('input:checked')].map((c) => c.value) };
+    enabled: $('bEnabled').checked, lang: $('bLang').value || null, ...(editing.botId === 'default' ? { scope: $('bScope').value } : {}), sessions: [...$('bSessions').querySelectorAll('input:checked')].map((c) => c.value) };
   const r = await api('/v1/admin/bots/' + editing.platform + '/' + editing.botId, { method: 'PUT', body: JSON.stringify(body) });
   setStatus(r.status === 200 ? 'ok' : 'err', r.status === 200 ? t('settings.edit_bot.3') : (ADMIN_ERR[r.body.error] || r.body.error) + (r.body.callName ? ' (' + r.body.callName + ' → ' + r.body.botId + ')' : ''));
   if (r.status === 200) { editing = null; await loadAdmin(); editBot(r.body.platform, r.body.botId); }
@@ -1767,6 +1790,7 @@ function showAtab(name) {
   for (const b of document.querySelectorAll('#atabs button')) { if (b.dataset.grp !== grp) b.hidden = true; b.setAttribute('aria-pressed', String(b.dataset.atab === name)); }
   for (const s of secs) { s.hidden = s.dataset.atab !== name; markNa(s); }
   $('admin').dataset.tab = name; // 탭별 배치(앱과 기기는 넓은 화면에서 두 칸)
+  if (name === 'asst' && typeof asOpen !== 'undefined') loadAssistants(true).catch(() => {});
   try { localStorage.setItem('ieon_stab', name); } catch { /* 저장 못 해도 동작 */ }
   if (location.hash.slice(1) !== name) history.replaceState(null, '', location.pathname + '#' + name);
 }
@@ -1886,6 +1910,123 @@ $('myMsgCode').onclick = async () => {
   const box = $('myMsgCodeBox'); box.hidden = false; box.replaceChildren(el('b', t('settings.load_my_messenger.5', { code: r.body.code })), el('div', t('settings.load_app_dl.7', { expires_at: (r.body.expiresAt || '').slice(11, 16) }), 'muted'));
   setTimeout(() => loadMyMessenger().catch(() => {}), 15000);
 };
+// PA 개인비서: 고르고 [연결]만 누르면 나머지는 이어온이 한다. 진행 중이면 3초마다 새로 읽고, 입력 중에는 다시 그리지 않는다.
+const asOpen = new Set(); let asKey = '', asTimer = null, asData = null;
+const PLAT_NAME = { ...MSG_PLAT, kakao: t('settings.html_gk_key_cancel.7') };
+const errOf = (code) => (code ? tMaybe('errors.' + code) || code : '');
+const tMaybe = (k) => { const v = t(k); return v === k ? '' : v; };
+const httpUrl = (u) => (/^https?:\/\//.test(u || '') ? u : null);
+const outLink = (text, url) => { const a = el('a', text, 'btn'); a.href = url; a.target = '_blank'; a.rel = 'noopener noreferrer'; return a; };
+async function asDo(path, init, okText) {
+  const r = await api('/v1/assistants' + path, { ...init, body: init.body === undefined ? undefined : JSON.stringify(init.body) });
+  if (r.status >= 300) setStatus('err', errOf(r.body?.error) || t('assistants.ui.failed')); else if (okText) setStatus('ok', okText);
+  asKey = ''; await loadAssistants(true); return r;
+}
+const asState = (a) => {
+  const l = a.link;
+  if (!l) return a.status === 'unsupported' ? ['', t('assistants.ui.st_unsupported')] : ['', t('assistants.ui.st_none')];
+  if (l.state === 'ready') return ['st-ok', t('assistants.ui.st_ready')];
+  if (l.state === 'failed') return ['st-err', t('assistants.ui.st_failed')];
+  if (l.state === 'consent') return ['st-warn', t('assistants.ui.st_consent')];
+  if (l.state === 'paused') return ['st-warn', t('assistants.ui.st_paused')];
+  if (l.state === 'removing') return ['', t('assistants.ui.st_removing')];
+  return ['', t(`assistants.ui_step.${['account', 'register', 'credential', 'verify'].includes(l.step) ? l.step : 'register'}`)];
+};
+function asRooms(a) {
+  const l = a.link; const box = el('fieldset'); const lg = el('legend', t('assistants.ui.rooms')); lg.append(' ', tip(t('assistants.ui.rooms_tip'))); box.append(lg);
+  const all = [...asData.rooms, ...l.rooms.filter((r) => !asData.rooms.some((x) => x.roomKey === r.roomKey))];
+  if (!all.length) { box.append(el('div', t('assistants.ui.rooms_none'), 'muted')); return box; }
+  for (const r of all) {
+    const lab = el('label', null, 'chk as-room'); const c = el('input'); c.type = 'checkbox'; c.checked = l.rooms.some((x) => x.roomKey === r.roomKey);
+    c.onchange = () => { c.disabled = true; asDo('/' + l.linkId + '/rooms', { method: 'PUT', body: { roomKey: r.roomKey, on: c.checked } }, c.checked ? t('assistants.ui.room_added', { name: a.name }) : t('assistants.ui.room_removed', { name: a.name })).catch(() => { c.disabled = false; }); };
+    lab.append(c, el('span', (PLAT_NAME[r.platform || r.roomKey.split(':')[0]] || r.roomKey.split(':')[0]) + ' · ' + (r.title || t(r.kind === 'group' ? 'assistants.ui.room_group' : 'assistants.ui.room_dm'))), el('span', t(r.kind === 'group' ? 'assistants.ui.kind_group' : 'assistants.ui.kind_dm'), 'badge'));
+    box.append(lab);
+  }
+  return box;
+}
+function asAdvanced(a) {
+  const l = a.link; const d = el('details'); d.open = asOpen.has(a.assistant); d.ontoggle = () => { if (d.isConnected) asOpen[d.open ? 'add' : 'delete'](a.assistant); };
+  d.append(el('summary', t('assistants.ui.adv')));
+  const f = el('form', null, 'grid2'); const id = (x) => 'as_' + a.assistant + '_' + x;
+  const row = (key, label, help, input) => { const lb = el('label', label); lb.htmlFor = input.id = id(key); if (help) lb.append(' ', tip(help)); f.append(lb, input); return input; };
+  const sel = (opts, v) => { const s = el('select'); for (const [val, txt] of opts) { const o = el('option', txt); o.value = val; s.append(o); } s.value = v; return s; };
+  const names = el('input'); names.type = 'text'; names.value = l.callNames.join(', '); names.maxLength = 120; row('names', t('assistants.ui.call_names'), t('assistants.ui.call_names_tip'), names);
+  const ctx = row('ctx', t('assistants.ui.ctx'), t('assistants.ui.ctx_tip'), sel([['separate', t('assistants.ui.ctx_separate')], ['shared', t('assistants.ui.ctx_shared')]], l.groupContext));
+  const steps = el('input'); steps.type = 'number'; steps.min = 1; steps.max = 20; steps.value = l.maxSteps; row('steps', t('assistants.ui.steps'), t('assistants.ui.steps_tip'), steps);
+  const remote = a.settings.map((s) => {
+    const cur = l.remoteSettings?.[s['key']] ?? s.default; let i;
+    if (s.type === 'select') i = sel((s.options || []).map((o) => [String(o.value), o.label]), String(cur));
+    else if (s.type === 'boolean') i = sel([['true', t('assistants.ui.on')], ['false', t('assistants.ui.off')]], String(cur));
+    else { i = el('input'); i.type = s.type === 'number' ? 'number' : 'text'; i.value = cur ?? ''; }
+    row('r_' + s['key'], s.label || s['key'], s.help, i);
+    return [s['key'], () => (s.type === 'boolean' ? i.value === 'true' : s.type === 'number' ? Number(i.value) : i.value)];
+  });
+  const save = el('button', t('assistants.ui.save')); save.type = 'submit';
+  const btns = el('div', null, 'row'); btns.append(save); f.append(el('span'), btns);
+  f.onsubmit = (e) => { e.preventDefault(); asDo('/' + l.linkId, { method: 'PUT', body: { callNames: names.value.split(',').map((x) => x.trim()).filter(Boolean), groupContext: ctx.value, maxSteps: Number(steps.value), ...(remote.length ? { remoteSettings: Object.fromEntries(remote.map(([k, v]) => [k, v()])) } : {}) } }, t('assistants.ui.saved')); };
+  d.append(f);
+  // 확인된 기능과 아닌 기능을 나누어 그대로 보인다(확인 안 된 것을 된다고 하지 않음)
+  for (const st of ['verified', 'unverified', 'unsupported']) {
+    const list = Object.entries(a.capabilities).filter(([, v]) => v === st).map(([k]) => tMaybe(`assistants.cap.${k}`)).filter(Boolean);
+    if (list.length) { const p = el('div', null, 'as-cap'); p.append(el('b', t(`assistants.ui_cap.${st}`)), ' ' + list.join(', ')); d.append(p); }
+  }
+  return d;
+}
+function renderAssistants() {
+  const acc = asData.account; const ab = $('asAccount'); ab.replaceChildren();
+  if (acc.state === 'pairing' && httpUrl(acc.approveUrl)) {
+    const s = el('div', null, 'state warn as-pair'); s.append(el('span', t('assistants.ui.pair_wait', { code: acc.userCode || '' })), outLink(t('assistants.ui.pair_open'), acc.approveUrl)); ab.append(s);
+  } else if (acc.error) {
+    const s = el('div', null, 'state err as-pair'); s.append(el('span', errOf(acc.error))); const b = el('button', t('assistants.ui.pair_again')); b.type = 'button'; b.onclick = () => pairOpen(() => asDo('/account', { method: 'POST', body: {} })); s.append(b); ab.append(s);
+  }
+  const rows = asData.assistants.map((a) => {
+    const l = a.link; const item = el('li', null, 'as-item'); const head = el('div', null, 'as-head');
+    const [cls, word] = asState(a); const name = el('h3', a.name); const st = el('span', word, 'as-st ' + (cls || 'muted')); const acts = el('div', null, 'as-acts'); head.append(name, st);
+    if (l && l.state === 'ready' && !l.originalConversation) head.append(tip(t('assistants.ui.not_original')));
+    if (!l) {
+      if (a.status === 'unsupported') head.append(tip(a.reason || errOf('assistant_unsupported')));
+      const b = el('button', t('assistants.ui.connect')); b.type = 'button'; b.disabled = a.status === 'unsupported'; b.setAttribute('aria-label', t('assistants.ui.connect_name', { name: a.name }));
+      b.onclick = () => { b.disabled = true; pairOpen(() => asDo('', { method: 'POST', body: { assistant: a.assistant } })); }; acts.append(b);
+    } else if (l.state === 'ready') { const o = el('a', t('assistants.ui.talk'), 'btn'); o.href = '/#conv=' + encodeURIComponent(l.conversationId); acts.append(o); }
+    else if (l.state === 'consent' && httpUrl(l.consentUrl)) acts.append(outLink(t('assistants.ui.consent'), l.consentUrl));
+    else if (l.state === 'failed') { const b = el('button', t('assistants.ui.retry')); b.type = 'button'; b.onclick = () => asDo('/' + l.linkId + '/retry', { method: 'POST', body: {} }); acts.append(b); }
+    head.append(acts); item.append(head);
+    if (l?.error && l.state !== 'ready') item.append(el('div', errOf(l.error), 'st-err as-err'));
+    if (l && l.state !== 'removing') {
+      if (l.state === 'ready') item.append(asRooms(a), asAdvanced(a));
+      { const c = el('button', t(l.verifiedAt ? 'assistants.ui.disconnect' : 'assistants.ui.cancel')); c.type = 'button'; c.className = 'danger'; c.onclick = () => { if (confirm(t('assistants.ui.disconnect_ask', { name: a.name }))) asDo('/' + l.linkId, { method: 'DELETE' }, t('assistants.ui.disconnected', { name: a.name })); }; acts.append(c); }
+    }
+    return item;
+  });
+  $('asRows').replaceChildren(...rows);
+  $('asSrvFold').hidden = asData.itmaruUrl === undefined && acc.state === 'none';
+  $('asSrv').hidden = asData.itmaruUrl === undefined; if (document.activeElement !== $('asUrl')) $('asUrl').value = asData.itmaruUrl || '';
+  $('asUnpair').hidden = acc.state === 'none'; $('asWho').textContent = [acc.organization, acc.account].filter(Boolean).join(' · ');
+}
+// 처음 연결이면 잇마루 허용 창을 바로 연다(누른 순간 창을 열어 두어야 브라우저가 막지 않음). 막히면 화면의 [잇마루에서 허용]을 누른다.
+async function pairOpen(run) {
+  const w = asData?.account.state === 'paired' ? null : window.open('', '_blank');
+  if (w) w.opener = null;
+  await run().catch(() => {});
+  const url = asData?.account.state === 'pairing' && httpUrl(asData.account.approveUrl);
+  if (w) { if (url) w.location.replace(url); else w.close(); }
+}
+async function loadAssistants(force) {
+  if (!$('asRows') || (!force && $('asSection').hidden)) return;
+  const r = await api('/v1/assistants'); if (r.status !== 200) return;
+  asData = r.body; for (const x of asData.assistants) x.name = tMaybe(`assistants.name.${x.assistant}`) || x.name; const now = JSON.stringify(asData); const a = document.activeElement;
+  const typing = $('asRows').contains(a) && a.matches('input:not([type=checkbox]), select');
+  if (now !== asKey && (force || !typing)) {
+    const back = a && $('asSection').contains(a) ? [...$('asSection').querySelectorAll('button, input, a, summary')].indexOf(a) : -1;
+    asKey = now; renderAssistants();
+    if (back >= 0 && !document.activeElement?.closest?.('#asSection')) [...$('asSection').querySelectorAll('button, input, a, summary')][back]?.focus();
+  }
+  clearTimeout(asTimer);
+  if (asData.account.state === 'pairing' || asData.assistants.some((x) => x.link && !['ready', 'failed'].includes(x.link.state))) asTimer = setTimeout(() => loadAssistants().catch(() => {}), 3000);
+}
+$('asSrv').onsubmit = (e) => { e.preventDefault(); asDo('/server', { method: 'PUT', body: { url: $('asUrl').value.trim() } }, t('assistants.ui.saved')); };
+$('asUnpair').onclick = () => { if (confirm(t('assistants.ui.unpair_ask'))) asDo('/account', { method: 'DELETE' }, t('assistants.ui.unpaired')); };
+setInterval(() => loadAssistants().catch(() => {}), 10000);
 async function loadUser() {
   loadMyMessenger().catch(() => {});
   loadPairings().catch(() => {});

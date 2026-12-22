@@ -430,6 +430,10 @@ Ieon creates a new Codex, Claude, or Antigravity session along with its own work
 - Rejections: 403 `new_sessions_disabled` (feature off), `app_not_allowed`, `profile_not_allowed` (full permission is accepted in requests only when the admin has turned on the full switch in **Settings → Admin → Register conversations → New session**), 400 `bad_name`, `bad_engine`, `unknown_profile`, `confirm_mismatch`, 409 `name_taken`, `session_limit`, `engine_limit` (`limit` in the body), `not_active`, `not_archived`, `conversation_busy`.
 - New-session question rejections: 409 `session_archived` (restore it first), 409 `active_limit` (concurrent processing limit; try again shortly). `session_forked` in an `unknown` result means a person had the same Claude session open in a terminal.
 
+**Personal assistants (web screen only)**
+
+`/v1/assistants…` is for the owner's web screen only (API keys, apps, and messengers get 403 `admin_only`). Talk to a connected assistant through the same `/v1/conversations` and `/requests` as any other conversation; its `engine` is `itmaru_a2a`. To have assistants work together, add `with: ["<another assistant's conversationId>"]` to the question body.
+
 ## 9. Checklist for building your program
 
 - [ ] I issued a dedicated API key on the web and checked the sessions to use.

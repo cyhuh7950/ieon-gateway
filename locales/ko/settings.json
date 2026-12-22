@@ -780,7 +780,6 @@
   "load_skill.2": "스킬 URL을 복사했습니다",
   "load_skill.3": "복사하지 못했습니다 — 보기를 눌러 직접 선택하세요",
   "load_admin.1": "역할 없음",
-  "edit_bot.1": "기본 봇은 server.json에서 app_messenger로 정한 세션을 봅니다. 여기서 더 추가할 수 있습니다.",
   "edit_bot.2": " (새 세션)",
   "edit_bot.3": "저장함 — 메신저에 1분 안에 반영됩니다",
   "edit_bot.4": "{bot_id} 봇을 지웁니다. 이 봇의 대화방 연결도 지워집니다.",
@@ -908,5 +907,9 @@
   "voice.used": "오늘 쓴 시간 {min}분",
   "voice.saved": "OpenAI 음성 설정을 바꿨어요 — 바로 적용돼요",
   "voice.key_saved": "OpenAI API 키를 확인하고 저장했어요",
-  "voice.key_deleted": "OpenAI API 키를 지웠어요"
+  "voice.key_deleted": "OpenAI API 키를 지웠어요",
+  "bot_scope.label": "보이는 범위",
+  "bot_scope.tip": "고른 대화만: 아래에서 고른 대화만 이 봇에 보여요. 메신저에 열어 둔 대화 모두: 대화 등록에서 메신저에 보이게 한 대화가 모두 보이고, 아래에서 고른 것도 더 보여요. 여기서 고른 대화는 다른 봇에는 보이지 않아요.",
+  "bot_scope.shared": "메신저에 열어 둔 대화 모두",
+  "bot_scope.selected": "고른 대화만"
 }

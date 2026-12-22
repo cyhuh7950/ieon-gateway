@@ -95,5 +95,6 @@
   "voice_live.tool_ask": "Send the person's question or request to the work session as is. Use this for anything about the work, code or project.",
   "voice_live.tool_ask_q": "The person's words as they said them (meaning unchanged)",
   "voice_live.tool_status": "Check the status of the question that was sent.",
-  "voice_live.tool_stop": "Stop the question being processed (only when the person asks to stop)."
+  "voice_live.tool_stop": "Stop the question being processed (only when the person asks to stop).",
+  "account.assistant": "Personal assistant (Itmaru)"
 }

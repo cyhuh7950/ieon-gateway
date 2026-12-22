@@ -306,6 +306,36 @@ Tabs members see in Settings: **PC settings, Work, Account (My password), Messen
 
 ---
 
+### Chapter 18 Personal assistants
+
+**Who:** everyone · **Screen:** [My settings › Assistants](#my-settings--assistants) · **You need:** an account with the assistant you already use (Dots, Duet, Pickle, Muse, or Bird) and an Itmaru account
+
+> Itmaru does not have the feature for connecting assistants yet. Until it does, pressing **Connect** shows that reason. The steps below were checked against a test Itmaru.
+
+**Connect an assistant**
+
+1. Open **Settings → Assistants** and press **Connect** next to the assistant you use.
+2. First time only: in the Itmaru window, check that the code matches the one on the screen and allow it. If an assistant shows "Consent needed", press **Give consent** once as well.
+3. Ieon registers it, tries one real exchange, and only then shows **Connected**. Press **Open chat** to start talking.
+
+**Use it in a 1:1 messenger chat**
+
+1. Send the Ieon bot any one message in your messenger.
+2. In **Settings → Assistants**, tick that chat under "Messenger chats".
+3. Talk there as you would in the assistant's app. It is the same conversation as on the web. Untick it and the chat goes back to the conversation it used before.
+
+**Use it in a group (Telegram, Discord, Slack)**
+
+1. Write one message in a group the bot is in, then tick that group in the same place.
+2. Call it by name: `Dots, make a shopping list`. It does not answer messages that don't call it.
+3. To have two work together, put the names side by side: `Dots Duet, plan a trip`. The result ends with who handed work to whom.
+
+Approve with the card on the web or `/allow number` in the messenger (owner only). Other people in a group can see the answers.
+
+**Disconnect:** **Disconnect** in the assistant's row. It leaves every chat right away and its history in Ieon is deleted. The conversation in the assistant's app stays.
+
+---
+
 ## Part 2 Screen by screen
 
 For each screen: **how to open it · what it does · steps · main items**.
@@ -530,6 +560,7 @@ For each screen: **how to open it · what it does · steps · main items**.
 | My settings | Work | ○ | ○ | ○ |
 | My settings | Account | ○ | ○ | ○ (My password only) |
 | My settings | Messenger | ○ | ○ | ○ (Messenger connection only) |
+| My settings | Assistants | ○ | ○ | ○ |
 | My settings | Apps and devices | ○ | ○ | ○ |
 | Admin | Register conversations | ○ | ○ | — |
 | Admin | Messenger advanced | ○ | ○ | — |
@@ -576,6 +607,15 @@ For each screen: **how to open it · what it does · steps · main items**.
 | "Bots" | PC mode and admin | Table (messenger, bot ID, name, role, call name, status), **Add bot**, edit (name, role, call name, extra allowed users, reply language, visible existing sessions, on, token) |
 | "Access requests" | PC mode and admin | Recent messages from people outside the allowlist → **Allow** |
 | "Messenger connection" | Members | "Shared bot", **Get linking number**, table (messenger, name, linked at, **Disconnect**) |
+
+#### My settings › Assistants
+
+| Item | Description |
+| --- | --- |
+| Assistant row | Name, status (Not connected, waiting for you to allow it, Consent needed, trying a real exchange, Connected, Paused, Couldn't connect, Not supported yet), and the button to press next (**Connect**, **Give consent**, **Try again**, **Open chat**, **Disconnect**) |
+| "Messenger chats" | Your chats where you have written to the bot. Tick one to use the assistant there |
+| "Advanced settings" | Call names, group conversation (separate from 1:1 — recommended / continue from 1:1), collaboration limit, permissions of each assistant (provided by Itmaru), and which features are checked, not checked yet, or not available |
+| "Itmaru link" | Address (admin; normally leave it), **Unlink from Itmaru** (disconnects every assistant) |
 
 #### My settings › Apps and devices
 
@@ -718,5 +758,6 @@ Not yet verified (reason):
 | --- | --- |
 | Registering an owner by sending the number to a real messenger bot | Needs a real messenger bot account |
 | OpenAI voice (speak once and live) | Needs a key and a microphone (wrong key rejection was verified) |
+| Personal assistants (Chapter 18) | Itmaru has no connecting feature yet, so not verified with real assistants or real messengers (checked against a test Itmaru) |
 | Phone app | Needs a real device (app 0.1.10 voice was confirmed by the user on 2026-11-23) |
 | Real Grok answers | No subscription (excluded by the user's decision) |

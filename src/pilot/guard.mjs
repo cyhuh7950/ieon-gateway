@@ -2,7 +2,10 @@
 export function canAccess(principal, binding) {
   return Boolean(binding && principal
     && binding.ownerUserId === principal.userId
-    && binding.appIds.includes(principal.appId));
+    && (binding.roomKeys && principal.bot
+      // PA: 개인비서 대화는 메신저에서는 주인이 더한 "그 봇의 그 방"에서만 보인다(앱 ID로는 열리지 않음). 웹·앱은 방을 보지 않는다.
+      ? Boolean(principal.room) && binding.roomKeys.includes(principal.room)
+      : binding.appIds.includes(principal.appId) || (principal.extraAppIds ?? []).some((a) => binding.appIds.includes(a))));
 }
 
 // 표시 이름·대화 ID가 달라도 같은 host·엔진·세션이면 같은 잠금을 쓴다.
