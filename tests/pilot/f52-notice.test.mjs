@@ -61,6 +61,19 @@ test('승인 대기 뒤 실패·그만두기도 상태 하나로 끝나고, 오�
   await w.restart(); await w.status(d, 'running'); await still(100); n = polls(); await still(600); assert.ok(polls() - n <= 1, `느린 조회 ${polls() - n}`); // 다시 켜도 처음 보낸 시각부터
 });
 
+test('함께 부른 비서의 승인을 오래 기다리다 다시 켜도 이어 간다. 받았는지 모르는 의뢰는 다시 보내지 않는다', async (t) => {
+  for (const known of [true, false]) {
+    const s = await setup(t); const { w } = s; await w.connect('duet'); const b = await s.room(GROUP); await w.room('duet', GROUP); w.fake.hold = (agent) => agent === 'duet';
+    const p = b.say(-100, '도츠 듀엣, 표 만들어', { isGroup: true }); p.catch(() => {}); const id = await until(async () => { const x = (await w.web('GET', '/v1/tasks?filter=active')).body.tasks[0]; return x?.waiting === 'approval' && x.requestId; });
+    const asked = () => w.fake.calls.filter((c) => c === 'SendMessage').length; const db = new DatabaseSync(join(w.dir, 'pilot.db')); const row = db.prepare('SELECT sent, steps FROM assistant_tasks WHERE request_id = ?').get(id);
+    const steps = JSON.parse(row.steps); if (!known) steps[0].remoteId = null; const n = asked();
+    await w.restart(() => { db.prepare('UPDATE assistant_tasks SET sent = ?, steps = ? WHERE request_id = ?').run(JSON.stringify({ ...JSON.parse(row.sent), at: Date.now() - 6 * 60_000 }), JSON.stringify(steps), id); db.close(); });
+    if (known) { await s.waiting(id); w.fake.hold = null; w.fake.move('표 만들어', 'COMPLETED', '듀엣 의견'); }
+    w.fake.hold = null; await w.status(id, 'completed'); assert.equal(asked(), n + 1, '맡은 비서에게 한 번'); // 함께 부른 비서에게는 다시 보내지 않음
+    assert.match(w.fake.executed.filter((e) => e.assistant === 'dots').at(-1).text, known ? /듀엣 의견/ : /모름/);
+  }
+});
+
 test('함께 부른 비서의 승인 대기도 기다리고, 어느 비서인지 알린다', async (t) => {
   const s = await setup(t); const { w } = s; await w.connect('duet'); const b = await s.room(GROUP); await w.room('duet', GROUP);
   const work = /로그인필요/; w.fake.hold = (agent, text) => agent === 'duet' && work.test(text);

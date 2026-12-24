@@ -42,6 +42,12 @@ test('같은 호출자의 열쇠를 다른 사람이 쓰고 있으면 알린다'
   assert.equal((await s.send({ kind: 'check', user: 'admin', credentialIds: [randomUUID()] })).ok, true);
 });
 
+test('끊긴 가입자가 쓰던 호출자도 다른 사람에게 주지 않는다', async (t) => {
+  const s = await setup(t); const mine = s.give('u_mem', OLD); await s.answer(mine); s.w.app.store.assistants.saveAccount('u_mem', { state: 'revoked' });
+  assert.equal((await s.send({ kind: 'check', user: 'admin', credentialIds: [mine] })).error, 'caller_in_use');
+  assert.deepEqual(await s.send({ kind: 'check', user: 'u_mem', credentialIds: [mine] }), { v: 1, ok: true, userId: 'u_mem', credentialId: null });
+});
+
 test('없는 가입자·승인 전 가입자·거절된 열쇠는 실패 결과를 쓰고 옛 열쇠가 그대로다', async (t) => {
   const s = await setup(t); const { w } = s; w.app.store.addUser('u_wait', 'wait@example.com', 'x');
   for (const user of ['u_none', 'u_wait', 'u_sinsan']) {

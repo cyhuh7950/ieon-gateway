@@ -24,7 +24,7 @@ export function createAssistantAccess({ store, adminUserId, ownerCandidates }) {
   function isGuest(principal, binding) {
     const { bot, room, sender } = principal; const A = store.assistants; const g = bot && room && sender ? A.roomGrant(room, binding.conversationId) : null;
     if (!g || !guestRoom(A, g)) return false;
-    const l = A.link(g.linkId); return l?.state === 'ready' && featureOf(l, 'others') === 'confirmed' && A.guests(room, g.linkId).includes(sender) && allowed(bot.platform, bot.botId).includes(sender);
+    const l = A.link(g.linkId); return l?.state === 'ready' && !l.grade?.unread && featureOf(l, 'others') === 'confirmed' && A.guests(room, g.linkId).includes(sender) && allowed(bot.platform, bot.botId).includes(sender);
   }
   // 이 메신저 요청을 보낸 사람이 자기 비서의 주인인가(가입자에 연결된 계정이면 서버가 이미 그 가입자로 바꿔 두었다)
   const isOwner = (principal) => Boolean(principal.bot && principal.sender) && (principal.viaMessenger === true || (principal.userId === adminUserId && ownerSender(principal.bot.platform) === principal.sender));

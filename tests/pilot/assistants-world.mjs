@@ -35,7 +35,7 @@ export async function world(t, { fake: fakeOpts, timing, members = [], config: m
     dir, fake, call, web: (...a) => call('web', ...a), as: (u) => (...a) => call(`web:${u}`, ...a),
     adopt: (token) => w.web('PUT', '/v1/assistants/account/key', { token }),
     get app() { return app; }, get base() { return base; },
-    restart: async () => { await app.close(); await boot(); },
+    restart: async (off) => { await app.close(); off?.(); await boot(); },
     assistant: async (id) => (await w.web('GET', '/v1/assistants')).body.assistants.find((a) => a.assistant === id),
     ready: (id) => until(async () => { const a = await w.assistant(id); return a.link?.state === 'ready' && a.link.conversationId; }),
     connect: async (id) => { const r = await w.web('POST', '/v1/assistants', { assistant: id }); if (r.status !== 201) throw new Error(JSON.stringify(r)); return w.ready(id); },

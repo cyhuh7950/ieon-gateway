@@ -155,8 +155,8 @@ export function createAssistants({ store, secrets, url: defaultUrl = DEFAULT_ITM
     return r;
   }
   const credentialOf = (userId) => (paired(userId) ? A.account(userId).credentialId : null);
-  // 이 열쇠들 가운데 하나를 쓰고 있는 다른 사람이 있나(한 호출자를 둘이 쓰지 않게)
-  const heldByOther = (userId, ids) => A.accounts().some((a) => a.userId !== userId && ids.includes(credentialOf(a.userId)));
+  // 이 열쇠들 가운데 하나를 쓰거나 쓰던 다른 사람이 있나(한 호출자를 둘이 쓰면 앞사람의 일을 읽을 수 있다)
+  const heldByOther = (userId, ids) => A.accounts().some((a) => a.userId !== userId && a.credentialId && ids.includes(a.credentialId));
   // 카드 이름으로 다섯 비서를 알아본다. 그 밖의 카드도 그 이름 그대로 고를 수 있다.
   function identify(cards) {
     const words = (s) => String(s ?? '').toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
@@ -295,7 +295,12 @@ export function createAssistants({ store, secrets, url: defaultUrl = DEFAULT_ITM
   async function health(l) {
     const c = cred(l.userId);
     if (!c) return save(l, { nextAt: Date.now() + T.healthMs });
-    const r = await withToken(l.userId, (x, token) => via(x).connection(x.base, token, l.connectionId));
+    let r;
+    try { r = await withToken(l.userId, (x, token) => via(x).connection(x.base, token, l.connectionId)); } catch (e) {
+      // 카드가 읽히지 않으면 다시 읽힐 때까지 다른 사람에게는 열지 않는다(assistant-access)
+      if (std(c) && l.grade && !l.grade.unread && e instanceof ItmaruError && !['itmaru_busy', 'itmaru_unauthorized'].includes(e.code)) { alive(); A.saveLink(l.linkId, { grade: { ...l.grade, unread: true } }); }
+      throw e;
+    }
     if (r.state !== 'ready') return applyConnection(l, r);
     return save(l, { a2aUrl: r.a2aUrl, ...(r.grade !== undefined ? { grade: r.grade } : {}), capabilities: std(c) ? l.capabilities : r.capabilities, remoteSettings: r.settings, error: null, tries: 0, nextAt: Date.now() + T.healthMs });
   }
@@ -396,26 +401,28 @@ export function createAssistants({ store, secrets, url: defaultUrl = DEFAULT_ITM
   }
   // 표준 길로 보내기: 함께 부른 비서가 있으면 먼저 각자에게 묻고, 그 답을 모아 맡은 비서에게 맡긴다. 모두 잇마루를 지나는 실제 A2A 업무다.
   // 번호가 요청에서 정해지므로(요청 ID, 요청 ID_p1…) 다시 불러도 같은 업무를 잇는다.
-  async function sendStandard(l, requestId) {
+  // resend=false: 보냈는지 모르는 의뢰는 다시 보내지 않는다(번호를 받은 것만 조회)
+  async function sendStandard(l, requestId, { resend = true } = {}) {
     let task = A.task(requestId); const { conversationId } = task;
     if (task.participants.length && !task.sent.text) {
       if (store.markRunning(l.hostId, requestId)) notify(conversationId, { type: 'request', requestId, status: 'running' });
-      if (!await gather(l, requestId)) return null;
+      if (!await gather(l, requestId, resend)) return null;
       task = A.task(requestId);
     }
     const conv = A.conv(conversationId);
     if (!task.sent.text) {
       const heard = task.steps.map((s) => `[${s.name}] ${s.text ? s.text.slice(0, 1500) + (s.text.length > 1500 ? t('assistants.cut') : '') : t('assistants.collab_none', { state: stateWord(s.state) })}`);
       const sent = { ...task.sent, text: heard.length ? t('assistants.collab_final', { question: task.sent.question, answers: heard.join('\n\n') }) : task.sent.question,
-        contextId: l.capabilities.multiTurn === 'unsupported' ? null : conv.contextId, taskId: pendingOf(conv, task) };
+        at: heard.length ? Date.now() : task.sent.at, contextId: l.capabilities.multiTurn === 'unsupported' ? null : conv.contextId, taskId: pendingOf(conv, task) };
       A.setSent(requestId, sent); task = A.task(requestId);
     }
     const { text, contextId, taskId } = task.sent;
     return forLink(l, (c, token) => via(c).sendMessage(l, token, { messageId: requestId, text, contextId, taskId }));
   }
-  async function gather(l, requestId) {
+  async function gather(l, requestId, resend) {
     const task = A.task(requestId);
     const steps = task.steps.length ? task.steps : task.participants.map((id) => ({ linkId: id, name: A.link(id)?.name ?? '?', remoteId: null, state: 'submitted', text: '' }));
+    if (!resend && task.steps.length) for (const s of steps) if (!s.remoteId && !DONE.has(s.state)) s.state = 'unknown';
     const put = () => A.setSteps(requestId, steps);
     put();
     const stopped = () => { const r = A.request(requestId); return r?.stopRequested === true || r?.status === 'abandoned'; };
@@ -468,8 +475,14 @@ export function createAssistants({ store, secrets, url: defaultUrl = DEFAULT_ITM
       if (!task.remoteId && plain(task, c)) {
         // 표준에는 "이 번호를 받았나"를 묻는 길이 없다. 잇마루는 같은 번호·같은 글을 한 번만 실행하므로 같은 번호로 되묻는다.
         // 오래 지났거나 그 보장이 없는 상대면 뒤늦게 실행될 수 있어 되묻지 않고 사람이 확인하게 둔다.
-        if (!dedupes(l, c) || !task.sent || Date.now() - task.sent.at > T.resendMs) throw new ItmaruError('assistant_outcome_unknown', { definite: true });
-        try { v = await sendStandard(l, requestId); } catch (e) {
+        // 함께 부른 비서를 기다리던 중이면 맡은 비서에게는 아직 보내지 않았으므로, 얼마나 지났든 이어 간다.
+        const resend = dedupes(l, c) && Boolean(task.sent) && Date.now() - task.sent.at <= T.resendMs; const gathering = task.participants.length > 0 && task.sent && !task.sent.text;
+        if (!resend && !gathering) throw new ItmaruError('assistant_outcome_unknown', { definite: true });
+        if (gathering && A.request(requestId)?.status === 'unknown') { // 오래 기다릴 수 있으므로 결과 모름이 아니라 진행 중으로 보인다
+          if (!A.reopen(requestId)) return;
+          store.markRunning(l.hostId, requestId); notify(task.conversationId, { type: 'request', requestId, status: 'running' });
+        }
+        try { v = await sendStandard(l, requestId, { resend }); } catch (e) {
           if (!(e instanceof ItmaruError) || notYet(e)) throw e;
           throw new ItmaruError('assistant_outcome_unknown', { definite: true });
         }

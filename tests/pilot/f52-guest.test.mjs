@@ -83,6 +83,12 @@ test('확인되지 않은 비서는 켤 수 없고, 켠 뒤 카드가 바뀌면 
   assert.equal(await s.guest('2', false), 200);
 });
 
+test('카드가 읽히지 않으면 이미 허용한 사람도 막고, 다시 읽히면 이어서 쓴다. 주인은 그대로 쓴다', async (t) => {
+  const s = await setup(t); await s.guest('2'); await s.ask(s.from('2'), GROUP); s.w.fake.brokenCards.add('dots'); await until(async () => (await s.send(s.from('2'), GROUP)).status === 404);
+  assert.equal((await s.ask(s.from('1'), GROUP, '주인')).status, 'completed'); s.w.fake.brokenCards.delete('dots');
+  await until(async () => (await s.names(s.from('2'))).includes(s.convOf(GROUP))); assert.equal((await s.ask(s.from('2'), GROUP, '다시')).status, 'completed');
+});
+
 test('주인에게 되물은 일에 다른 사람의 글이 답으로 들어가지 않는다', async (t) => {
   const s = await setup(t); await s.guest('2'); await s.ask(s.from('1'), GROUP, '되물음'); const n = s.w.fake.tasks.size;
   assert.equal((await s.ask(s.from('2'), GROUP, '끼어들기')).answer, 'Dots#2: 끼어들기'); assert.equal(s.w.fake.tasks.size, n + 1);
