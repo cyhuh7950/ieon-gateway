@@ -5,7 +5,7 @@
 // - 로그에는 단계·오류 코드만 남긴다(질문·답·열쇠·주소 없음).
 import { createHash, randomUUID, randomBytes } from 'node:crypto';
 import { t } from '../i18n/index.mjs';
-import { normalizeCallName, validCallName } from './bots.mjs';
+import { DEFAULT_BOT, normalizeCallName, validCallName } from './bots.mjs';
 import { createItmaruClient, ItmaruError, validBaseUrl } from './itmaru-client.mjs';
 import { featureOf, guestRoom } from './assistant-access.mjs';
 import { ASSISTANT_ENGINE, HOST_PREFIX, isAssistantHost } from './assistant-store.mjs';
@@ -802,6 +802,16 @@ export function createAssistants({ store, secrets, url: defaultUrl = DEFAULT_ITM
       for (const l of A.links(userId)) { A.blockLink(l.linkId); secrets.drop(linkKey(l.linkId)); A.purgeLink(l.linkId); }
       secrets.drop(acctKey(userId), pairKey(userId), madeKey(userId), nextKey(userId)); A.dropAccount(userId); catalogs.delete(userId);
       setImmediate(tick);
+    },
+    // 비서 이름으로 만든 봇(봇 ID·이름·부르는 이름이 같음)의 1:1 방은 주인이 처음 글을 쓸 때 저절로 더한다. 방마다 한 번뿐이라 웹에서 빼면 다시 더하지 않는다.
+    autoRoom(userId, roomKey, bot) {
+      if (!bot || bot.botId === DEFAULT_BOT || A.roomLinks(roomKey).length) return false;
+      const names = [bot.botId, bot.name, ...(bot.callNames ?? [])].map(normalizeCallName);
+      const hits = A.links(userId).filter((l) => l.state === 'ready' && [l.assistant, l.name, ...callNames(l)].some((n) => names.includes(normalizeCallName(n))));
+      if (hits.length !== 1) return false;
+      const done = store.getSetting('assistant.autoRooms')?.value ?? []; const mark = `${roomKey} ${hits[0].linkId}`;
+      if (done.includes(mark) || this.setRoom(userId, hits[0].linkId, roomKey, true).http !== 200) return false;
+      store.setSetting('assistant.autoRooms', [...done, mark].slice(-500)); return true;
     },
     setRoom(userId, linkId, roomKey, on) {
       const l = own(userId, linkId);

@@ -50,8 +50,7 @@ const runner = createBotRunner({
 // 봇 상태: 봇 ID·상태·빠진 토큰 이름만(값 없음).
 const report = (st) => st && log({ event: 'bots', bots: st.map((b) => ({ bot: `${b.platform}:${b.botId}`, state: b.state, ...(b.missing?.length ? { missing: b.missing } : {}) })) });
 report(await runner.sync());
-// 웹에서 봇을 추가·수정·끄면 1분 안에 반영한다. 새 토큰을 .env에 넣었으면 messenger를 다시 켠다.
-setInterval(() => runner.sync().then(report).catch((e) => log({ event: 'sync_error', error: String(e.message).slice(0, 80) })), 60 * 1000);
+runner.watch(undefined, report); // 웹에서 봇·토큰·허용을 바꾸면 그 순간 반영한다
 // 새 세션 보관 예고를 10분마다 확인해 연결된 대화방에 보낸다.
 setInterval(() => runner.deliverNotices().catch(() => {}), 10 * 60 * 1000).unref();
 setInterval(() => runner.deliverScheduled().catch(() => {}), 60 * 1000).unref(); // W3 예약 질문의 답

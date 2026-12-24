@@ -1,11 +1,13 @@
 // F52: 메신저에서 비서를 쓸 수 있는 사람. 연결 주인의 메신저 계정에서 온 요청만 받는다(봇에 더한 사람은 봇만 쓴다).
 // - 주인이 웹에서 방마다 더 허용한 사람(guest)은 그 방에서 의뢰하고 자기 답만 받는다. 카드가 그것을 확인했다고 밝힌 비서만.
 // - 가입자의 계정은 웹에서 연결한 메신저 계정(messenger_links). 허브 관리자의 계정은 메신저마다 하나(설정 assistant.owners).
-// - 관리자 계정은 후보가 정확히 한 명일 때만 저절로 정하고, 아니면 웹에서 고른다. 봇에 더한 사람으로는 짐작하지 않는다.
+// - 관리자 계정은 후보가 정확히 한 명일 때만 저절로 정하고, 아니면 웹에서 고른다. 공통 후보가 없으면 기본 봇에 더한 사람이 한 명일 때 그 사람(2026-12-24 신산님: 기본값으로 정해 두고 고칠 수 있게).
 // 카드가 밝힌 기능의 상태. 밝히지 않았으면 null
 export const featureOf = (l, id) => (l?.grade?.features ?? []).find((f) => f.id === id)?.state ?? null;
 // 다른 사람에게 열 수 있는 방: 주인의 1:1 대화와 섞이지 않는 단체방
 export const guestRoom = (A, grant) => grant.kind === 'group' && A.conv(grant.conversationId)?.kind === 'group';
+
+import { DEFAULT_BOT } from './bots.mjs';
 
 export function createAssistantAccess({ store, adminUserId, ownerCandidates }) {
   const saved = () => store.getSetting('assistant.owners')?.value ?? {};
@@ -15,10 +17,12 @@ export function createAssistantAccess({ store, adminUserId, ownerCandidates }) {
 
   function ownerSender(platform) {
     const id = saved()[platform]; if (id) return id;
-    const list = unlinked(platform, ownerCandidates(platform)); if (list.length !== 1) return null;
+    const common = unlinked(platform, ownerCandidates(platform)); const list = common.length ? common : unlinked(platform, store.bot(platform, DEFAULT_BOT)?.extraUsers ?? []); if (list.length !== 1) return null;
     save(platform, list[0]); return list[0];
   }
-  const allowed = (platform, botId) => [...new Set([...ownerCandidates(platform), ...(store.linkedSenders()[platform] ?? []), ...(store.bot(platform, botId)?.extraUsers ?? [])].map(String))]; // 그 봇이 받는 사람
+  // 주인은 자기 봇을 따로 허용하지 않아도 쓴다. 허용 목록에서 모두 빠졌으면(계정을 바꿈) 더는 아니다
+  const ownerAllowed = (platform) => { const id = ownerSender(platform); return id && choices(platform).includes(id) ? [id] : []; };
+  const allowed = (platform, botId) => [...new Set([...ownerAllowed(platform), ...ownerCandidates(platform), ...(store.linkedSenders()[platform] ?? []), ...(store.bot(platform, botId)?.extraUsers ?? [])].map(String))]; // 그 봇이 받는 사람
   const isSelf = (userId, platform, senderId) => (userId === adminUserId ? ownerSender(platform) === senderId : store.linkedUser(platform, senderId) === userId);
   const splitRoom = (roomKey) => roomKey.split(':', 2);
   function isGuest(principal, binding) {
@@ -29,7 +33,7 @@ export function createAssistantAccess({ store, adminUserId, ownerCandidates }) {
   // 이 메신저 요청을 보낸 사람이 자기 비서의 주인인가(가입자에 연결된 계정이면 서버가 이미 그 가입자로 바꿔 두었다)
   const isOwner = (principal) => Boolean(principal.bot && principal.sender) && (principal.viaMessenger === true || (principal.userId === adminUserId && ownerSender(principal.bot.platform) === principal.sender));
   return {
-    ownerSender, isOwner,
+    ownerSender, ownerAllowed, isOwner,
     role: (principal, binding) => (binding.ownerUserId === principal.userId && isOwner(principal) ? 'owner' : isGuest(principal, binding) ? 'guest' : null),
     // 그 방에서 더 허용할 수 있는 사람: 봇이 받는 사람 가운데 주인이 아닌 사람. 목록으로는 그 방에서 본 사람만 보인다(봇의 다른 사용자를 알리지 않음)
     canInvite: (userId, roomKey, senderId) => { const [platform, botId] = splitRoom(roomKey); return allowed(platform, botId).includes(senderId) && !isSelf(userId, platform, senderId); },

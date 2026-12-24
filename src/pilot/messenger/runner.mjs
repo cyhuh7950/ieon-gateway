@@ -63,7 +63,7 @@ export function createBotRunner(opts) {
         if (r.status === 200) {
           for (const b of r.body.bots) {
             const e = running.get(`${b.platform}:${b.botId}`);
-            if (e) e.def = { ...e.def, extraUsers: b.extraUsers ?? [] };
+            if (e) e.def = { ...e.def, extraUsers: b.extraUsers ?? [], owner: b.owner ?? null };
           }
         }
         const c = await loadServerConfig();
@@ -90,10 +90,11 @@ export function createBotRunner(opts) {
         // 같은 메신저의 다른 우리 봇 사용자 ID(슬랙 멘션 구분용)
         otherBotUserIds: [...running.values()].filter((o) => o !== entry && o.def.platform === b.platform && o.userId).map((o) => o.userId) }),
       isAllowed: (m) => [...commonUsers(b.platform), ...(entry.def.extraUsers ?? []), ...linkedUsers(b.platform)].map(String).includes(String(m.userId)),
+      isAssistantOwner: (m) => Boolean(entry.def.owner) && entry.def.owner === String(m.userId), // F52: 비서를 부를 내 계정
       // W2: 승인은 공통 허용 사용자(사용자 본인)만 — 봇마다 더한 사람은 질문만
       // M3: 연결된 가입자도 자기 대화의 승인은 함(서버가 그 사람 대화인지 확인)
       isOwner: (m) => [...commonUsers(b.platform), ...linkedUsers(b.platform)].map(String).includes(String(m.userId)) });
-    // 상태가 바뀌면 다음 주기(1분)를 기다리지 않고 바로 보고한다.
+    // 상태가 바뀌면 바로 보고한다.
     const report = () => opts.api({ method: 'POST', path: '/v1/messenger/bots/status', body: { bots: [{ platform: b.platform, botId: b.botId,
       state: entry.state, missing: [], username: entry.username, canReadAll: entry.canReadAll, detail: entry.detail ?? null }] } }).catch(() => {});
     const botLog = (e) => {
@@ -157,7 +158,7 @@ export function createBotRunner(opts) {
     serverCfg = await loadServerConfig();
     // 카카오 중계 주소·제한 시간이 웹에서 바뀌면 카카오 봇만 다시 연결한다(허용 사용자는 다음 메시지부터 바로 반영).
     if (JSON.stringify(serverCfg.kakao) !== prevKakao) for (const key of [...running.keys()]) if (key.startsWith('kakao:')) stop(key);
-    // W2: 웹에서 넣은 토큰을 매번 다시 읽는다(메신저를 다시 켜지 않아도 1분 안에 반영).
+    // W2: 웹에서 넣은 토큰을 매번 다시 읽는다(메신저를 다시 켜지 않아도 바로 반영).
     const env = opts.loadEnv ? opts.loadEnv() : opts.env;
     const resolved = resolveBotTokens(defs, env);
     const wanted = new Set();
@@ -184,6 +185,20 @@ export function createBotRunner(opts) {
     return statuses;
   }
 
+  // 웹에서 저장한 순간 바로 반영한다. 주기로 확인하지 않는다. 서버와 끊겼을 때만 다시 이어질 때까지 다시 건다
+  async function watch(signal, onSync = () => {}) {
+    let rev = null;
+    while (!signal?.aborted) {
+      const r = await opts.api({ method: 'GET', path: `/v1/messenger/changes?rev=${rev ?? ''}` }).catch(() => null);
+      if (signal?.aborted) return;
+      if (r?.status !== 200) { await new Promise((ok) => setTimeout(ok, opts.watchRetryMs ?? 1000)); continue; }
+      if (r.body.rev !== rev) { rev = r.body.rev; const st = await syncOnce().catch(() => null); if (st) onSync(st); else rev = null; }
+    }
+  }
+  // 한 번에 하나씩
+  let chain = Promise.resolve();
+  const syncOnce = () => (chain = chain.catch(() => {}).then(sync));
+
   async function deliverNotices() {
     let n = 0;
     for (const e of running.values()) n += await e.bridge.deliverNotices().catch(() => 0);
@@ -202,5 +217,5 @@ export function createBotRunner(opts) {
     for (const e of running.values()) n += await e.bridge.deliverAssistants().catch(() => 0);
     return n;
   }
-  return { sync, deliverNotices, deliverScheduled, deliverAssistants, running, stopAll: () => [...running.keys()].forEach(stop), roomStore };
+  return { sync: syncOnce, watch, deliverNotices, deliverScheduled, deliverAssistants, running, stopAll: () => [...running.keys()].forEach(stop), roomStore };
 }

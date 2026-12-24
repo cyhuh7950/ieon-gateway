@@ -162,7 +162,7 @@ export function createBridge(opts) {
     const k = `${channelKey(m)}|${isOwner(m)}`;
     if (Date.now() - (roomSeen.get(k) ?? 0) < (opts.seenMs ?? 10 * 60_000)) return;
     roomSeen.set(k, Date.now()); if (roomSeen.size > 1000) roomSeen.delete(roomSeen.keys().next().value);
-    await opts.api({ method: 'POST', path: '/v1/assistant-rooms/seen', body: { kind: m.isGroup ? 'group' : 'dm', title: m.title ?? (m.isGroup ? null : m.userName ?? m.name ?? null), owner: isOwner(m) } }).catch(() => null);
+    return await opts.api({ method: 'POST', path: '/v1/assistant-rooms/seen', body: { kind: m.isGroup ? 'group' : 'dm', title: m.title ?? (m.isGroup ? null : m.userName ?? m.name ?? null), owner: isOwner(m) } }).catch(() => null);
   }
   // 1:1 방에 비서를 더하면 그 방의 대화가 바로 비서가 되고, 빼면 전에 연결했던 대화로 돌아간다.
   async function followGrant(m, list, send) {
@@ -179,6 +179,7 @@ export function createBridge(opts) {
     const now = mine.map((c) => c.assistant.grantId);
     if (JSON.stringify(now) !== JSON.stringify(known)) { if (now.length) r.grants = now; else { delete r.grants; delete r.prev; } saveRooms(); }
     if (fresh) await safeSend(m, send, t('messenger.assistant.joined', { name: fresh.assistant.name }));
+    return Boolean(fresh);
   }
 
   async function sessions() {
@@ -339,12 +340,12 @@ export function createBridge(opts) {
     lastSend.set(roomKey(m), send);
     { const k = roomKey(m); const addr = { chatId: String(m.chatId), ...(m.threadKey ? { threadKey: String(m.threadKey) } : {}), ...(routes[k]?.grants ? { grants: routes[k].grants } : {}), ...(routes[k]?.prev ? { prev: routes[k].prev } : {}) };
       if (JSON.stringify(routes[k]) !== JSON.stringify(addr)) { routes[k] = addr; saveRooms(); } }
-    await reportRoom(m);
+    if ((await reportRoom(m))?.body?.joined) loaded = undefined; // 이 방에 비서가 저절로 더해졌으면 목록을 다시 읽는다
     const all = await load();
     // 보관된 새 세션은 목록·번호에서 빼고 /archived로 따로 본다.
     const list = all.filter((c) => c.newSession?.state !== 'archived');
     const here = list.filter((c) => c.assistant); // 이 방에 더한 비서
-    if (!m.isGroup) await followGrant(m, list, send);
+    const greeted = !m.isGroup && await followGrant(m, list, send);
     let current = list.find((c) => c.conversationId === roomConv(m));
     // 역할의 기본 세션: 연결이 없는 대화방이면 /use 없이 그 세션에 연결한다(이 봇이 볼 수 있는 세션일 때만).
     if (!current && !here.length && bot.role?.defaultSession && !/^\/(help|start|sessions|use|new)\b/.test(text)) {
@@ -357,6 +358,8 @@ export function createBridge(opts) {
       }
     }
 
+    // 비서 방에서 [시작]은 인사 한 줄만(명령 목록은 /help)
+    if (/^\/start\b/.test(text) && !m.isGroup && current?.assistant) return greeted ? undefined : send(t('messenger.assistant.joined', { name: current.assistant.name }));
     if (/^\/(help|start)\b/.test(text)) {
       const head = bot.name ? `${bot.name}${bot.role ? ` · ${bot.role.name}${bot.role.description ? ` — ${bot.role.description}` : ''}` : ''}${bot.callNames?.length ? t('messenger.help.call', { name: bot.callNames[0] }) : ''}\n\n` : '';
       return send(head + t('messenger.help.body', al()));
@@ -404,14 +407,16 @@ export function createBridge(opts) {
     const reEsc = (x) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     const dec = text.match(new RegExp(`^/(${Object.values(ALIAS).flat().map(reEsc).join('|')})\\s+(\\d+)\\s*$`, 'i'));
     if (dec) {
-      if (!isOwner(m)) return send(t('messenger.decide.owner_only'));
+      // 비서의 승인은 비서 주인도(그 비서의 것만). 그 밖의 대화는 전처럼 공통 허용 사용자만
+      const full = isOwner(m); const mineOnly = (id) => full || here.some((c) => c.conversationId === id);
+      if (!full && !(here.length && opts.isAssistantOwner?.(m))) return send(t('messenger.decide.owner_only'));
       // RC1: 이 대화방에 연결된 대화의 승인 번호로 찾는다(서버가 매긴 번호 — 메신저를 다시 켜도 같다)
       // PA: 비서가 여럿인 방에서는 답을 기다리는 것 → 마지막에 물어본 대화 → 연결된 대화 순서
-      const ids = [...new Set([lastAnswer.get(roomKey(m))?.conversationId, roomConv(m), ...here.map((c) => c.conversationId)])].filter((id) => id && list.some((c) => c.conversationId === id));
+      const ids = [...new Set([lastAnswer.get(roomKey(m))?.conversationId, roomConv(m), ...here.map((c) => c.conversationId)])].filter((id) => id && mineOnly(id) && list.some((c) => c.conversationId === id));
       const hits = [];
-      for (const id of ids.length ? ids : [roomConv(m)].filter(Boolean)) hits.push(...((await opts.api({ method: 'GET', path: `/v1/conversations/${id}/approvals` })).body?.approvals ?? []).filter((x) => x.n === Number(dec[2])));
+      for (const id of ids.length ? ids : [roomConv(m)].filter((x) => x && mineOnly(x))) hits.push(...((await opts.api({ method: 'GET', path: `/v1/conversations/${id}/approvals` })).body?.approvals ?? []).filter((x) => x.n === Number(dec[2])));
       const found = hits.find((x) => x.status === 'pending') ?? hits[0] ?? null;
-      const item = found ? { n: found.n, approvalId: found.approvalId } : (roomApprovals.get(roomKey(m)) ?? []).find((x) => x.n === Number(dec[2])) ?? null;
+      const item = found ? { n: found.n, approvalId: found.approvalId } : !full ? null : (roomApprovals.get(roomKey(m)) ?? []).find((x) => x.n === Number(dec[2])) ?? null;
       if (!item) return send(t('messenger.decide.not_found', { n: dec[2] }));
       const decision = Object.keys(ALIAS).find((k) => ALIAS[k].some((w) => w.toLowerCase() === dec[1].toLowerCase())) ?? 'drop';
       const r = await opts.api({ method: 'POST', path: `/v1/approvals/${item.approvalId}`, body: { decision } });

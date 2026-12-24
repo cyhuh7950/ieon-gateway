@@ -29,11 +29,11 @@ test('주인 후보가 한 명이면 저절로 정하고, 그 뒤 후보가 늘�
 });
 
 test('후보가 둘이거나 없으면 관리자가 고르기 전까지 관리자 본인도 404', async (t) => {
-  const s = await setup(t); await s.add(DM); s.extra('5');
+  const s = await setup(t); await s.add(DM); s.extra('5', '6');
   for (const list of [[], ['1', '2']]) { s.owners('telegram', list); for (const who of ['1', '2', '5']) { assert.deepEqual(await s.names(s.from(who)), []); assert.equal(await s.ask(s.from(who), s.primary), 404); } }
   assert.deepEqual(s.saved(), {}); assert.equal(executed(s), 0);
   const view = (await s.w.web('GET', '/v1/assistants')).body.owners.find((o) => o.platform === 'telegram');
-  assert.deepEqual(view, { platform: 'telegram', senderId: null, choices: ['1', '2', '5'] });
+  assert.deepEqual(view, { platform: 'telegram', senderId: null, choices: ['1', '2', '5', '6'] });
   const pick = (senderId, who = s.w.web, platform = 'telegram') => who('PUT', '/v1/assistants/owner', { platform, senderId });
   assert.equal((await pick('1', s.w.as('u_mem'))).status, 403); assert.equal((await pick('1', s.from('1'))).status, 403);
   for (const [id, platform] of [['9', 'telegram'], ['', 'telegram'], ['1', 'nowhere']]) assert.equal((await pick(id, s.w.web, platform)).status, 400, id + platform);
@@ -43,9 +43,8 @@ test('후보가 둘이거나 없으면 관리자가 고르기 전까지 관리�
   assert.equal((await pick('1')).status, 200); assert.equal((await s.ask(s.from('1'), s.primary)).answer, 'Dots#1: 안녕'); assert.deepEqual(await s.names(s.from('5')), []);
 });
 
-test('웹에서 정한 공통 허용 사용자가 후보이고, 봇에 더한 사람으로는 짐작하지 않는다', async (t) => {
+test('웹에서 정한 공통 허용 사용자가 후보이고, 그때는 봇에 더한 사람으로 짐작하지 않는다', async (t) => {
   const s = await setup(t); await s.add(DM); s.extra('2');
-  assert.deepEqual(await s.names(s.from('2')), []); assert.deepEqual(s.saved(), {});
   s.S.setSetting('messenger.allowedUsers', { telegram: ['1'] }); assert.deepEqual(await s.names(s.from('2')), []); assert.deepEqual(await s.names(s.from('1')), [s.primary]);
 });
 
