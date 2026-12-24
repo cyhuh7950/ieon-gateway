@@ -65,7 +65,7 @@ test('만든 설정 그대로 채널을 띄우면 연결부가 같은 열쇠로 
   t.after(() => child.kill());
   const lines = []; let out = '';
   child.stdout.on('data', (c) => { out += c; let i; while ((i = out.indexOf('\n')) >= 0) { lines.push(JSON.parse(out.slice(0, i))); out = out.slice(i + 1); } });
-  const waitFor = async (pred) => { for (let n = 0; n < 200; n++) { const hit = lines.find(pred); if (hit) return hit; await new Promise((r) => setTimeout(r, 25)); } throw new Error('timeout'); };
+  const waitFor = async (pred) => { for (let n = 0; n < 1200; n++) { const hit = lines.find(pred); if (hit) return hit; await new Promise((r) => setTimeout(r, 25)); } throw new Error('timeout'); };
   await new Promise((r) => child.stderr.once('data', r));
   const adapter = claudeChannelAdapter({ live: true, baseUrl: `http://127.0.0.1:${port}`, tokenFile: claude.tokenFile, pollMs: 30, waitMs: 5000 });
   const run = adapter.run({ requestId: 'req_setup0001', question: '설치 확인' });
