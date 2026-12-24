@@ -146,6 +146,24 @@ test('열쇠가 등록·교체되면 그 사람의 메신저 개인 방에 한 �
   await s.answer(s.rotate('admin')); await w.restart(); b = w.bot('telegram', { roomStore: b.roomStore }); await b.bridge.deliverAssistants(); await b.bridge.deliverAssistants(); assert.equal(told().length, 1); assert.match(told()[0].text, /바꿨습니다/);
 });
 
+test('열쇠를 등록할 때 아는 개인 방이 없었으면, 본인이 봇의 개인 방에 처음 글을 쓴 뒤 마지막 일만 한 번 알린다', async (t) => {
+  const s = await setup(t); const { w } = s; await s.pair('u_mem'); await s.pair('admin'); await s.answer(s.rotate('admin')); let b = w.bot();
+  const told = () => b.out.filter((x) => /열쇠/.test(x.text)); const deliver = async () => { await b.bridge.deliverAssistants(); await b.bridge.deliverAssistants(); };
+  await deliver(); await b.say(-100, '안녕', { isGroup: true }); await deliver(); assert.deepEqual(told(), []); // 단체방에는 알리지 않는다
+  await b.say(1, '/sessions'); await deliver(); assert.deepEqual(told().map((x) => x.chat), ['1']); assert.match(told()[0].text, /바꿨습니다/);
+  await b.say(1, '/sessions'); await deliver(); assert.equal(told().length, 1);
+  await w.restart(); b = w.bot('telegram', { roomStore: b.roomStore }); await b.say(1, '/sessions'); await deliver(); assert.deepEqual(told(), []);
+  b = w.bot('slack'); await b.say(1, '/sessions'); await deliver(); assert.equal(told().length, 1); // 나중에 쓰기 시작한 다른 봇에도 한 번
+});
+
+test('늦은 열쇠 알림: 7일이 지난 일, 다른 사람의 방, 같은 봇의 두 번째 방에는 보내지 않는다', async (t) => {
+  const s = await setup(t); const A = s.w.app.store.assistants; const see = (roomKey, userId, byOwner = true) => { const [platform, botId] = roomKey.split(':'); A.sawRoom({ roomKey, userId, platform, botId, kind: 'dm', title: null, byOwner }); };
+  const due = (bot) => A.dueKeyNotices(`${bot}:`).map((x) => `${x.roomKey} ${x.keyEvent}`); await s.pair('admin');
+  see('telegram:a:1', 'u_mem'); see('telegram:a:2', 'u_sinsan', false); assert.deepEqual(due('telegram:a'), []);
+  see('telegram:a:3', 'u_sinsan'); see('telegram:a:4', 'u_sinsan'); see('telegram:a:3', 'u_sinsan'); assert.deepEqual(due('telegram:a'), ['telegram:a:3 registered']);
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() + 8 * 86_400_000 }); see('telegram:b:3', 'u_sinsan'); assert.deepEqual(due('telegram:b'), []); assert.deepEqual(due('telegram:a'), []);
+});
+
 test('없는 가입자·승인 전 가입자는 아무것도 만들지 않는다', async (t) => {
   const s = await setup(t); s.w.app.store.addUser('u_wait', 'wait@example.com', 'x');
   for (const user of ['u_none', 'u_wait', 'u_sinsan']) for (const kind of ['check', 'create', 'rotate']) assert.deepEqual(await s.send({ kind, user }), { v: 1, ok: false, error: 'user_not_found' });
