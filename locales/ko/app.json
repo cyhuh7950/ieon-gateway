@@ -243,5 +243,7 @@
   "oai_voice.transcribing": "글자로 바꾸는 중…",
   "oai_voice.live_chat_only": "실시간 대화는 1:1 대화에서 써요. 방에서는 기기 내장이나 한 번씩 말하고 듣기로 써요.",
   "texts.assistant": "개인비서",
-  "texts.assistant_offline": "비서와 연결돼 있지 않아요. 웹 화면 설정 → 비서에서 확인하세요."
+  "texts.assistant_offline": "비서와 연결돼 있지 않아요. 웹 화면 설정 → 비서에서 확인하세요.",
+  "file.open": "{name} 열기",
+  "file.no_app": "{name}: 저장했지만 이 기기에 이 파일을 열 앱이 없어요."
 }

@@ -243,5 +243,7 @@
   "oai_voice.transcribing": "Turning it into text…",
   "oai_voice.live_chat_only": "Live conversation works in one-to-one chats. In rooms, use built-in voice or speak once, then listen.",
   "texts.assistant": "Personal assistant",
-  "texts.assistant_offline": "The assistant isn't connected. Check Settings → Assistants on the web screen."
+  "texts.assistant_offline": "The assistant isn't connected. Check Settings → Assistants on the web screen.",
+  "file.open": "Open {name}",
+  "file.no_app": "{name}: saved, but no app on this device can open it."
 }

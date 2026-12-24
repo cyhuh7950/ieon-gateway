@@ -3,6 +3,7 @@
 const { app, BrowserWindow, Menu, ipcMain, net, protocol, shell } = require("electron");
 const path = require("node:path");
 const { pathToFileURL } = require("node:url");
+const { saveDownloads } = require("./downloads.cjs");
 
 protocol.registerSchemesAsPrivileged([{ scheme: "app", privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, stream: true } }]);
 
@@ -37,6 +38,7 @@ async function createWindow() {
   const micOnly = (d) => { const m = d?.mediaTypes ?? []; return m.length > 0 && m.every((x) => x === "audio"); };
   win.webContents.session.setPermissionRequestHandler((_w, perm, cb, d) => cb(perm === "notifications" || (perm === "media" && micOnly(d))));
   win.webContents.session.setPermissionCheckHandler((_w, perm, _o, d) => perm === "notifications" || (perm === "media" && d?.mediaType === "audio"));
+  saveDownloads(win.webContents.session, app.getPath("downloads"), (file) => shell.showItemInFolder(file));
   await win.loadURL("app://ieon/");
   return win;
 }

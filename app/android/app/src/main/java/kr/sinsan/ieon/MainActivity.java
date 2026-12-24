@@ -11,6 +11,7 @@ public class MainActivity extends BridgeActivity {
   @Override
   public void onCreate(Bundle savedInstanceState) {
     registerPlugin(VoicePlugin.class); // V1 음성(앱 안 코드, 새 부품 없음)
+    registerPlugin(FilePlugin.class); // F52-j 비서가 만든 파일 저장(앱 안 코드)
     super.onCreate(savedInstanceState);
     getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
       @Override

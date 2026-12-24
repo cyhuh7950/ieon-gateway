@@ -3,7 +3,7 @@
 
 This manual is for **following along from start to finish to check the Ieon App (Android and PC) and the new web features**. Just go in order, mark the **☐ Check** at the end of each step, and then report back using [9. Report your results](#9-report-your-results) at the end.
 
-- **The current version is 0.1.9** (updated 2026-11-20, below). This document was first written on 2026-11-14 for 0.1.1 (test version), and later versions' features have been added since (Tasks screen, stopping a request, resume check, hand-off-to-a-human cards, "busy" notices, file paths on approval cards, phone notifications). Current setup: hub `ieun-gateway.sinsan.kr`; this PC is running in **hub mode** (connected to the hub).
+- **The next version is 0.1.11** (get files an assistant made; developed 2026-12-25, available from the hub after it is deployed). The version before it is 0.1.10. This document was first written on 2026-11-14 for 0.1.1 (test version), and later versions' features have been added since (Tasks screen, stopping a request, resume check, hand-off-to-a-human cards, "busy" notices, file paths on approval cards, phone notifications). Current setup: hub `ieun-gateway.sinsan.kr`; this PC is running in **hub mode** (connected to the hub).
 - For feature descriptions only, see [BEGINNER_GUIDE](BEGINNER_GUIDE.md) 9-1 to 9-4; for the developer API, see [API_GUIDE](API_GUIDE.md) 7-1.
 - 2026-11-20: **0.1.9** — **OpenAI voice** (8-2): 🎤 works as OpenAI speak once then listen, or OpenAI live conversation, following the method chosen in Settings. Asks for microphone permission the first time. Install over 0.1.8.
 - 2026-11-20: **0.1.8** — **English screens**: the app's text follows the device language (English if it is not Korean), and you can change it with the language picker under the pairing screen and the list. The PC app window title and menu, and dictation and read-aloud, follow too. Install over 0.1.7.
@@ -260,6 +260,12 @@ On a conversation or room screen, the phone's **Back** → list; on the list, **
 **☰ Tasks** at the top of the list → shows Awaiting approval (Allow, Deny), In progress / needs review, and recent questions. Try a question's **Details** (question, approval result, answer), **Stop** (while in progress), and **To conversation**. While a question is being sent, you can also stop it with **Stop** in the 1:1 conversation while waiting for the answer.
 
 ☐ Check 8-6: The Tasks screen opens, and Details and To conversation work.
+
+### 8-6-1. Get files an assistant made (from 0.1.11)
+
+Press **⬇ file name** under the assistant's answer. On Android it is saved to **Downloads** and the button changes to **✓ Open**; press it again to open the file. The PC app saves it to **Downloads** and opens that folder. If the file is no longer kept (usually after 7 days), the app says so.
+
+☐ Check 8-6-1: the file is saved and opens.
 
 ### 8-7. Phone notifications (Android, from 0.1.4)
 
