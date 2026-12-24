@@ -13,6 +13,7 @@ import { loadNewSessionsConfig, removeWorkspace } from './new-sessions.mjs';
 import { botAppId, botApps, tokenEnvNames } from './bots.mjs';
 import { createAssistants, isAssistant } from './assistants.mjs';
 import { createHandover } from './assistant-handover.mjs';
+import { createAssistantAccess } from './assistant-access.mjs';
 import { createAssistantRoutes, roomOf } from './assistants-http.mjs';
 import { createAssistantSecrets } from './assistant-secrets.mjs';
 import { isAssistantHost } from './assistant-store.mjs';
@@ -450,6 +451,11 @@ export function createApp(config) {
     try { if (config.messengerConfigPath && existsSync(config.messengerConfigPath)) cfg = (JSON.parse(readFileSync(config.messengerConfigPath, 'utf8')).allowedUsers?.[platform] ?? []).map(String); } catch { cfg = []; }
     return [...cfg, ...((store.getSetting('messenger_owners')?.value ?? {})[platform] ?? []).map(String)];
   };
+  // F52: 비서의 주인이 될 수 있는 사람 — 지금 쓰는 공통 허용 사용자(웹에서 정한 값이 있으면 그것)와 숫자로 주인 등록한 사람
+  const assistantAccess = createAssistantAccess({ store, adminUserId, ownerCandidates: (platform) => {
+    const web = store.getSetting('messenger.allowedUsers')?.value;
+    return web ? [...(web[platform] ?? []), ...((store.getSetting('messenger_owners')?.value ?? {})[platform] ?? [])] : messengerOwners(platform);
+  } });
   const hasOthers = (platform, bot) => {
     const extra = (bot.extraUsers ?? []).map(String);
     const owners = messengerOwners(platform);
@@ -557,7 +563,7 @@ export function createApp(config) {
   };
   const scheduleTimer = config.schedulesOff ? null : setInterval(() => { try { runSchedules(); } catch (e) { process.stderr.write(JSON.stringify({ ch: 'server', event: 'schedule_error', error: String(e?.message ?? e).slice(0, 80) }) + '\n'); } }, config.scheduleTickMs ?? 30_000);
   scheduleTimer?.unref?.();
-  const assistantRoutes = createAssistantRoutes({ assistants, store, json, readJson });
+  const assistantRoutes = createAssistantRoutes({ assistants, access: assistantAccess, store, json, readJson });
   const server = createServer(async (req, res) => {
     try {
       const url = new URL(req.url, 'http://127.0.0.1');
@@ -836,6 +842,8 @@ export function createApp(config) {
         if (!principal.viaMessenger) Object.assign(principal, botApps(bot)); // M3: 연결된 가입자는 자기 대화(app_web) 기준
         principal.bot = { platform, botId };
         principal.room = roomOf(req, principal.bot); // PA: 개인비서는 이 방에 더했을 때만 보임
+        principal.sender = req.headers['x-ieon-sender'] ? String(req.headers['x-ieon-sender']).slice(0, 128) : null;
+        principal.assistantRole = (binding) => assistantAccess.role(principal, binding); // F52: 그것도 주인이 보낸 글일 때만
       }
 
       if (appDevice && path.startsWith('/v1/admin/')) return json(res, 403, { error: 'app_not_allowed' }); // 설정은 웹 화면에서만

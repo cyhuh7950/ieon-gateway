@@ -10,7 +10,7 @@ export function roomOf(req, bot) {
   return ROOM.test(v) && v.startsWith(`${bot.platform}:${bot.botId}:`) ? v : null;
 }
 
-export function createAssistantRoutes({ assistants, store, json, readJson }) {
+export function createAssistantRoutes({ assistants, access, store, json, readJson }) {
   const A = store.assistants;
   const reply = (res, r, body) => json(res, r.http, r.http < 300 ? body ?? { ok: true } : { error: r.code });
 
@@ -19,7 +19,7 @@ export function createAssistantRoutes({ assistants, store, json, readJson }) {
       if (!fromMessenger || !principal.bot || !principal.room) { json(res, 403, { error: 'messenger_only' }); return true; }
       const b = await readJson(req);
       A.sawRoom({ roomKey: principal.room, userId: principal.userId, platform: principal.bot.platform, botId: principal.bot.botId, kind: b.kind === 'group' ? 'group' : 'dm',
-        title: typeof b.title === 'string' && b.title.trim() ? b.title.replace(/\s+/g, ' ').trim().slice(0, 60) : null, byOwner: principal.viaMessenger === true || b.owner === true }); // 주인인지는 승인(/허용)과 같은 기준으로 메신저가 판단
+        title: typeof b.title === 'string' && b.title.trim() ? b.title.replace(/\s+/g, ' ').trim().slice(0, 60) : null, byOwner: access.isOwner(principal) }); // 주인인지는 메신저의 말이 아니라 서버가 판단(F52)
       json(res, 204); return true;
     }
     if (path === '/v1/assistant-deliveries' || path.startsWith('/v1/assistant-deliveries/')) {
@@ -31,7 +31,7 @@ export function createAssistantRoutes({ assistants, store, json, readJson }) {
         const list = A.dueDeliveries(prefix, Number.isFinite(lease) && lease >= 0 ? lease : 60_000).map((d) => ({ ...d, name: A.linkOf(d.conversationId)?.name ?? null }));
         json(res, 200, { deliveries: list }); return true;
       }
-      if (req.method === 'GET' && m[1] === 'last') { const d = principal.room && A.lastDelivery(principal.room); json(res, d ? 200 : 404, d ? { requestId: d.requestId, name: A.linkOf(d.conversationId)?.name ?? null } : { error: 'not_found' }); return true; }
+      if (req.method === 'GET' && m[1] === 'last') { const last = principal.room && A.lastDelivery(principal.room); const d = last && store.getRequest(principal, last.requestId) ? last : null; json(res, d ? 200 : 404, d ? { requestId: d.requestId, name: A.linkOf(d.conversationId)?.name ?? null } : { error: 'not_found' }); return true; }
       if (req.method === 'POST' && m) { const r = A.markDelivery(m[1], prefix, String((await readJson(req)).state ?? '')); json(res, r.http, r.http === 200 ? { state: r.state } : { error: r.code, ...(r.state ? { state: r.state } : {}) }); return true; }
       json(res, 404, { error: 'not_found' }); return true;
     }
@@ -40,7 +40,7 @@ export function createAssistantRoutes({ assistants, store, json, readJson }) {
     if (principal.appId !== 'app_web' || principal.bot || principal.viaMessenger || appDevice) { json(res, 403, { error: 'admin_only' }); return true; }
     const u = principal.userId;
     if (path === '/v1/assistants') {
-      if (req.method === 'GET') { json(res, 200, { ...assistants.view(u), keyEntry: isAdmin, ...(isAdmin ? { itmaruUrl: assistants.baseUrl() } : {}) }); return true; }
+      if (req.method === 'GET') { json(res, 200, { ...assistants.view(u), keyEntry: isAdmin, ...(isAdmin ? { itmaruUrl: assistants.baseUrl(), owners: access.view() } : {}) }); return true; }
       if (req.method === 'POST') { const r = await assistants.connect(u, String((await readJson(req)).assistant ?? '')); reply(res, r, r.link && { linkId: r.link.linkId }); return true; }
     }
     if (path === '/v1/assistants/account') {
@@ -49,6 +49,8 @@ export function createAssistantRoutes({ assistants, store, json, readJson }) {
     }
     // A2A 표준 길: 잇마루에서 받은 호출 열쇠. 열쇠는 비밀 파일에만 두고 다시 보이지 않는다. 가입자의 열쇠는 관리자가 보호 폴더로 넣는다(F52)
     if (path === '/v1/assistants/account/key' && req.method === 'PUT') { if (!isAdmin) { json(res, 403, { error: 'admin_only' }); return true; } const r = await assistants.useKey(u, (await readJson(req)).token); reply(res, r, { count: r.count }); return true; }
+    // 메신저마다 관리자 본인의 계정(비서는 이 계정으로만 부를 수 있다)
+    if (path === '/v1/assistants/owner' && req.method === 'PUT') { if (!isAdmin) { json(res, 403, { error: 'admin_only' }); return true; } const b = await readJson(req); reply(res, access.chooseOwner(String(b.platform ?? ''), String(b.senderId ?? ''))); return true; }
     if (path === '/v1/assistants/server' && req.method === 'PUT') {
       if (!isAdmin) { json(res, 403, { error: 'admin_only' }); return true; }
       const v = String((await readJson(req)).url ?? '').trim();

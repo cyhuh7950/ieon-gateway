@@ -123,6 +123,7 @@
   "errors.a2a_bad_card": "The assistant's card doesn't match the standard Ieon uses (A2A 1.0).",
   "errors.a2a_no_card": "No assistant card was found on this server. Check the address.",
   "errors.assistant_auth_needed": "The assistant needs another sign-in or consent. Finish it in the assistant's app or in Itmaru, then try again.",
+  "errors.owner_not_allowed": "Choose someone this bot allows. An account linked to a member can't be chosen.",
   "errors.assistant_not_registered": "Paused: the current key can't use this assistant. Tell your administrator.",
   "errors.assistant_context_gone": "The assistant no longer has this conversation, so this wasn't sent. Send it again to start a new one.",
   "errors.call_name_taken": "Another assistant uses that name.",

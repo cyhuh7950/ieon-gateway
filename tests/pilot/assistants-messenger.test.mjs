@@ -74,7 +74,7 @@ test('단체방: 부를 때만 답하고, 방 대화는 1:1과 섞이지 않으�
   assert.equal(w.fake.executed.length, count);
   // 직접 API: 방을 밝히지 않음·다른 방·다른 봇 이름으로 속임 → 모두 404
   const groupConv = (await w.web('GET', '/v1/conversations')).body.conversations.find((c) => c.label.includes('가족방')).conversationId;
-  const direct = (conv, room, bot = 'telegram:default') => w.call('msg', 'POST', `/v1/conversations/${conv}/requests`, { question: 'x' }, { 'x-ieon-bot': bot, 'idempotency-key': `d-${Math.random().toString(36).slice(2)}xxxx`, ...(room ? { 'x-ieon-room': encodeURIComponent(room) } : {}) });
+  const direct = (conv, room, bot = 'telegram:default') => w.call('msg', 'POST', `/v1/conversations/${conv}/requests`, { question: 'x' }, { 'x-ieon-bot': bot, 'x-ieon-sender': '1', 'idempotency-key': `d-${Math.random().toString(36).slice(2)}xxxx`, ...(room ? { 'x-ieon-room': encodeURIComponent(room) } : {}) });
   for (const [conv, room, bot] of [[id, null], [id, GROUP], [groupConv, DM], [groupConv, 'telegram:default:-200'], [groupConv, GROUP, 'discord:default'], [id, DM, 'discord:default']]) assert.equal((await direct(conv, room, bot)).status, 404, `${conv} ${room} ${bot}`);
   assert.equal(w.fake.executed.length, count);
   // 방에서 빼면 바로
@@ -131,7 +131,7 @@ test('늦은 답: 메신저가 꺼진 동안 끝난 답을 한 번 보내고, �
   const w = await world(t); await w.connect('dots');
   const b = w.bot('telegram', { waitMs: 5000 });
   await b.say(1, '안녕'); await w.room('dots', DM); await b.say(1, '/status');
-  const post = async (q, room = DM) => { const l = (await w.assistant('dots')).link; const r = await w.call('msg', 'POST', `/v1/conversations/${l.conversationId}/requests`, { question: q }, { 'x-ieon-bot': 'telegram:default', 'x-ieon-room': encodeURIComponent(room), 'idempotency-key': `late-${Math.random().toString(36).slice(2, 10)}` }); assert.equal(r.status, 202); await w.status(r.body.requestId, 'completed'); await new Promise((ok) => setTimeout(ok, 120)); return r.body.requestId; };
+  const post = async (q, room = DM) => { const l = (await w.assistant('dots')).link; const r = await w.call('msg', 'POST', `/v1/conversations/${l.conversationId}/requests`, { question: q }, { 'x-ieon-bot': 'telegram:default', 'x-ieon-sender': '1', 'x-ieon-room': encodeURIComponent(room), 'idempotency-key': `late-${Math.random().toString(36).slice(2, 10)}` }); assert.equal(r.status, 202); await w.status(r.body.requestId, 'completed'); await new Promise((ok) => setTimeout(ok, 120)); return r.body.requestId; };
   // 보낸 뒤 메신저가 꺼짐 → 새로 켠 봇이 저장된 방으로 보냄
   await post('늦은 일');
   const b2 = w.bot('telegram', { roomStore: b.roomStore });

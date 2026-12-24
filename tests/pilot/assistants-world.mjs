@@ -45,6 +45,7 @@ export async function world(t, { fake: fakeOpts, timing, members = [], config: m
     // 메신저 봇 하나: 실제 브리지를 실제 서버 API에 붙인다. 보낸 글은 out[방]에 쌓인다.
     bot(platform = 'telegram', { owners = ['1'], allowed = owners, botId = 'default', canPush = true, waitMs = 5000, roomStore = { rooms: {}, routes: {}, save() {} }, info = {} } = {}) {
       const out = []; let n = 0; const fails = [];
+      if (owners.length) app.store.setSetting('messenger_owners', { ...(app.store.getSetting('messenger_owners')?.value ?? {}), [platform]: owners }); // 숫자로 주인 등록한 사람
       const push = async (chat, text) => { if (fails.length) { const e = fails.shift(); if (e) throw e; } out.push({ chat: String(chat), text }); };
       const bridge = createBridge({ api: ({ method, path, body, headers = {} }) => call('msg', method, path, body, { 'x-ieon-bot': `${platform}:${botId}`, ...headers }), botId, roomStore, pollMs: 15, slowPollMs: 15, waitMs, deliverRetryMs: 5, seenMs: 0, leaseMs: 100,
         lang: 'ko', botInfo: () => ({ name: '봇', callNames: [], otherCallNames: [], otherBotUserIds: [], ...info }), isAllowed: (m) => allowed.includes(String(m.userId)), isOwner: (m) => owners.includes(String(m.userId)),
