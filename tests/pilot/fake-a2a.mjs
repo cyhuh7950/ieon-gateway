@@ -18,6 +18,7 @@ export async function startFakeA2a({ agents = { dots: 'Dots', duet: '듀엣 비�
     prints: new Map(), moved: 0, refuseKey: null, lose: null, // prints: 지문으로 등록된 열쇠(번호 → sha256), refuseKey: 본인 교체를 이 상태 번호로 거절, lose: 참이면 이 요청에 답하지 않는다
     hold: null, // hold(비서, 글): 참이면 비서 앱의 승인을 기다린다
     refuseCancel: false, reasons: {}, // refuseCancel: 취소를 거절, reasons: 상태 → 비서가 붙인 상태 글
+    streaming: false, subFault: null, aliveMs: 50, subs: 0, streams: new Set(), // 구독(SubscribeToTask): subFault = 429·500·'silent'(아무것도 안 옴)·'mute'(첫 이벤트 뒤 멈춤)·'close'(첫 이벤트 뒤 끊음)
     cards, multiTurn, down: false, fault: null, cardUrl: null, // cardUrl: 카드가 가리키는 주소를 바꿔 본다
   };
   for (const [id, name] of Object.entries(agents)) f.agents.set(randomUUID(), { id, name });
@@ -70,7 +71,29 @@ export async function startFakeA2a({ agents = { dots: 'Dots', duet: '듀엣 비�
     const task = out.result?.task ?? out.result; if (task?.status && !task.status.state) task.status.state = 'TASK_STATE_UNSPECIFIED'; // 잇마루의 includeUnspecifiedTaskState
     return out;
   }
-  const card = (skill) => ({ name: f.agents.get(skill).name, description: '', version: '1.0.0', capabilities: f.agents.get(skill).id in f.grades ? { extensions: [{ uri: 'https://itmaru.sinsan.kr/a2a/extensions/assistant-grade/v1', required: false, params: f.grades[f.agents.get(skill).id] }] } : {}, supportedInterfaces: [{ url: f.cardUrl ?? `${f.url}/a2a/${skill}`, protocolBinding: 'JSONRPC', protocolVersion: '1.0' }], defaultInputModes: ['text/plain'], defaultOutputModes: ['text/plain'], skills: [] });
+  const card = (skill) => ({ name: f.agents.get(skill).name, description: '', version: '1.0.0', capabilities: { ...(f.streaming ? { streaming: true } : {}), ...(f.agents.get(skill).id in f.grades ? { extensions: [{ uri: 'https://itmaru.sinsan.kr/a2a/extensions/assistant-grade/v1', required: false, params: f.grades[f.agents.get(skill).id] }] } : {}) }, supportedInterfaces: [{ url: f.cardUrl ?? `${f.url}/a2a/${skill}`, protocolBinding: 'JSONRPC', protocolVersion: '1.0' }], defaultInputModes: ['text/plain'], defaultOutputModes: ['text/plain'], skills: [] });
+  // 첫 이벤트는 지금 업무, 그 뒤 상태가 바뀔 때마다 하나, 끝나면 닫는다. 이미 끝났으면 -32004, 모르는 업무는 -32001
+  const FINAL = ['COMPLETED', 'FAILED', 'CANCELED', 'REJECTED', 'UNSPECIFIED'];
+  function subscribe(req, res, skill, body, send) {
+    f.subs += 1; const t = f.tasks.get(body.params.id);
+    if (typeof f.subFault === 'number') return send(f.subFault, { jsonrpc: '2.0', id: body.id, error: { code: -32603, message: 'RATE_LIMIT_EXCEEDED' } }, { 'retry-after': '1' });
+    if (!t || t.skill !== skill || (FINAL.includes(t.state) && t.state !== 'UNSPECIFIED')) return send(200, { jsonrpc: '2.0', id: body.id, error: { code: t?.skill === skill ? CODE.unsupported : CODE.gone, message: 'x' } });
+    res.writeHead(200, { 'content-type': 'text/event-stream', connection: 'close' }); res.flushHeaders();
+    const put = (result) => res.write(`data: ${JSON.stringify({ jsonrpc: '2.0', id: body.id, result })}\n\n`);
+    let last = t.state; let timers = [];
+    const end = () => { timers.forEach(clearInterval); f.streams.delete(end); res.end(); }; f.streams.add(end);
+    res.on('close', end);
+    if (f.subFault === 'silent') return;
+    put({ task: view(t) });
+    if (f.subFault === 'mute') return;
+    if (f.subFault === 'close' || FINAL.includes(last)) return end();
+    timers = [setInterval(() => res.write(':\n\n'), f.aliveMs), setInterval(() => {
+      if (t.state === last) return;
+      last = t.state; if (t.answer) put({ artifactUpdate: { taskId: t.id, contextId: t.contextId, artifact: { artifactId: 'a1', parts: [{ text: t.answer }] } } });
+      put({ statusUpdate: { taskId: t.id, contextId: t.contextId, status: { state: `TASK_STATE_${last}` } } });
+      if (FINAL.includes(last)) end();
+    }, 5)];
+  }
   const server = createServer(async (req, res) => {
     let raw = ''; for await (const c of req) raw += c;
     const path = new URL(req.url, 'http://x').pathname; const body = raw ? JSON.parse(raw) : null; const name = body?.method ?? `${req.method} ${path}`;
@@ -100,6 +123,7 @@ export async function startFakeA2a({ agents = { dots: 'Dots', duet: '듀엣 비�
     if (m[2]) return f.brokenCards.has(f.agents.get(m[1]).id) ? send(500, { error: 'internal' }) : send(200, card(m[1]));
     if (req.headers['a2a-version'] !== '1.0') return send(200, { jsonrpc: '2.0', id: body.id, error: { code: -32009, message: 'version' } });
     f.requests.push(body);
+    if (name === 'SubscribeToTask') return subscribe(req, res, m[1], body, send);
     const out = await answer(m[1], body);
     if (f.fault?.(name, body) === 'after') return req.socket.destroy();
     send(200, out);
@@ -109,6 +133,7 @@ export async function startFakeA2a({ agents = { dots: 'Dots', duet: '듀엣 비�
   f.cardUrlOf = (id) => `${f.url}/a2a/${[...f.agents].find(([, v]) => v.id === id)[0]}/agent-card.json`;
   f.finish = (word, answerText) => { for (const t of f.tasks.values()) if (t.state === 'WORKING' && f.executed.some((e) => e.contextId === t.contextId && e.text.includes(word))) { t.state = 'COMPLETED'; t.answer = answerText; } };
   f.move = (word, state, answer) => { for (const t of f.tasks.values()) if (f.executed.some((e) => e.contextId === t.contextId && e.text.includes(word))) { t.state = state; if (answer) t.answer = answer; } }; // 비서 앱에서 승인함 등
+  f.cut = () => { for (const end of [...f.streams]) end(); }; // 열린 알림을 모두 닫는다
   f.close = () => { server.closeAllConnections(); return new Promise((r) => server.close(r)); };
   return f;
 }
