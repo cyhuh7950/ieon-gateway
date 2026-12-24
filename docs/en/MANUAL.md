@@ -615,7 +615,7 @@ For each screen: **how to open it · what it does · steps · main items**.
 | Item | Description |
 | --- | --- |
 | Assistant row | Name, status (Not connected, waiting for you to allow it, Consent needed, trying a real exchange, Connected, Paused, Couldn't connect, Needs an Itmaru key, Not registered in Itmaru, Not supported yet), and the button to press next (**Connect**, **Give consent**, **Try again**, **Open chat**, **Disconnect**) |
-| "Messenger chats" | Your chats where you have written to the bot. Tick one to use the assistant there |
+| "Messenger chats" | Your chats where you have written to the bot. Tick one to use the assistant there. For a group you can also turn on **Also post files the assistant makes here** (off by default) |
 | "Advanced settings" | Call names, group conversation (separate from 1:1 — recommended / continue from 1:1), collaboration limit and permissions of each assistant (shown only when Itmaru provides them), and which features are checked, not checked yet, or not available |
 | "Itmaru key" | Where you enter, once, the caller key made in Itmaru. It appears by itself only when Itmaru has no Allow window. The key is never shown again |
 | "Itmaru link" | Address (admin; normally leave it), **Itmaru key** / **Change key**, **Unlink from Itmaru** (disconnects every assistant) |

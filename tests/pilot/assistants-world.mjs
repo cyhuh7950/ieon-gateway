@@ -1,10 +1,10 @@
 // 개인비서 시험의 공통 준비: 시험용 잇마루 + 실제 이어온 서버(임시 DB) + 실제 메신저 브리지.
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { createApp } from '../../src/pilot/server.mjs';
-import { createBridge } from '../../src/pilot/messenger/bridge.mjs';
+import { createBridge, serverApi } from '../../src/pilot/messenger/bridge.mjs';
 import { startFakeItmaru } from './fake-itmaru.mjs';
 
 const sha = (s) => createHash('sha256').update(s).digest('hex');
@@ -43,15 +43,17 @@ export async function world(t, { fake: fakeOpts, timing, members = [], config: m
     status: (requestId, want) => until(async () => { const r = (await w.web('GET', `/v1/requests/${requestId}`)).body; return r.status === want && r; }),
     ask: async (conv, question) => { const id = await w.send(conv, question); return until(async () => { const r = (await w.web('GET', `/v1/requests/${id}`)).body; return ['completed', 'failed', 'cancelled', 'unknown'].includes(r.status) && r; }); },
     // 메신저 봇 하나: 실제 브리지를 실제 서버 API에 붙인다. 보낸 글은 out[방]에 쌓인다.
-    bot(platform = 'telegram', { owners = ['1'], allowed = owners, botId = 'default', canPush = true, waitMs = 5000, pollMs = 15, roomStore = { rooms: {}, routes: {}, save() {} }, info = {}, intercept = null } = {}) {
-      const out = []; let n = 0; const fails = [];
+    bot(platform = 'telegram', { owners = ['1'], allowed = owners, botId = 'default', canPush = true, waitMs = 5000, pollMs = 15, roomStore = { rooms: {}, routes: {}, save() {} }, info = {}, intercept = null, files = false, fileMax = 50 * 1024 * 1024 } = {}) {
+      const out = []; const got = []; const fileFails = []; let n = 0; const fails = [];
       if (owners.length) app.store.setSetting('messenger_owners', { ...(app.store.getSetting('messenger_owners')?.value ?? {}), [platform]: owners }); // 숫자로 주인 등록한 사람
       const push = async (chat, text) => { if (fails.length) { const e = fails.shift(); if (e) throw e; } out.push({ chat: String(chat), text }); };
-      const bridge = createBridge({ api: async ({ method, path, body, headers = {} }) => intercept?.(path) ?? call('msg', method, path, body, { 'x-ieon-bot': `${platform}:${botId}`, ...headers }), botId, roomStore, pollMs, slowPollMs: 15, waitMs, deliverRetryMs: 5, seenMs: 0, leaseMs: 100,
+      const fileTo = async (chat, x) => { const e = fileFails.shift(); if (e && !e.after) throw e; got.push({ chat: String(chat), name: x.name, type: x.type, text: Buffer.from(x.bytes).toString() }); if (e) throw e; };
+      const tokenFile = join(dir, 'msg-token'); writeFileSync(tokenFile, 'msg');
+      const bridge = createBridge({ api: async ({ method, path, body, headers = {}, raw }) => intercept?.(path, body) ?? (raw ? serverApi(base, tokenFile, `${platform}:${botId}`)({ method, path, headers, raw }) : null) ?? call('msg', method, path, body, { 'x-ieon-bot': `${platform}:${botId}`, ...headers }), botId, roomStore, pollMs, slowPollMs: 15, waitMs, deliverRetryMs: 5, seenMs: 0, leaseMs: 100,
         lang: 'ko', botInfo: () => ({ name: '봇', callNames: [], otherCallNames: [], otherBotUserIds: [], ...info }), isAllowed: (m) => allowed.includes(String(m.userId)), isOwner: (m) => owners.includes(String(m.userId)),
-        push: (addr, text) => push(addr.chatId, text), canPush: () => canPush });
-      const say = async (chatId, text, o = {}) => { const from = out.length; await bridge.handle({ platform, userId: '1', chatId, text, msgId: `m${++n}-${platform}`, ...o }, (x) => push(chatId, x)); return out.slice(from).filter((x) => x.chat === String(chatId)).map((x) => x.text); };
-      return { bridge, out, fails, say, roomStore };
+        push: (addr, text) => push(addr.chatId, text), canPush: () => canPush, pushFile: () => (files ? Object.assign((addr, x) => fileTo(addr.chatId, x), { max: fileMax }) : null) });
+      const say = async (chatId, text, o = {}) => { const from = out.length; await bridge.handle({ platform, userId: '1', chatId, text, msgId: `m${++n}-${platform}`, ...o }, Object.assign((x) => push(chatId, x), files ? { file: Object.assign((x) => fileTo(chatId, x), { max: fileMax }) } : {})); return out.slice(from).filter((x) => x.chat === String(chatId)).map((x) => x.text); };
+      return { bridge, out, got, fails, fileFails, say, roomStore };
     },
     room: async (id, roomKey, on = true) => { const l = (await w.assistant(id)).link; return w.web('PUT', `/v1/assistants/${l.linkId}/rooms`, { roomKey, on }); },
   };

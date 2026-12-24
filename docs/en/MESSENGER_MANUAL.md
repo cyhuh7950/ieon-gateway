@@ -298,6 +298,8 @@ Connect the assistant by following [User Manual, Chapter 18](MANUAL.md#chapter-1
 | LINE | ○ | — | Arrive by themselves |
 | KakaoTalk | ○ | — (channel chatbots are 1:1 only) | Get them with `/last` |
 
+Files an assistant makes arrive as attachments in Telegram 1:1 chats (up to 50 MB each). In other messengers, and in chats with other people, one line tells you where to get them: under that answer on Ieon web.
+
 ### 6.4 Creating new sessions from a messenger
 
 A feature where Ieon creates a new Codex or Claude session for you. First, save "Turn on new session creation" in web **Settings → Admin → Register conversations → New session**.

@@ -1966,7 +1966,7 @@ export function createApp(config) {
           await changed(m[1], store.requestConversation(m[1]), hold, res); if (res.destroyed) return;
           waited = !closing; if (closing) res.setHeader('connection', 'close'); r = store.getRequest(principal, m[1]);
         }
-        return r ? json(res, 200, { ...(waited ? { waited } : {}), requestId: r.requestId, status: r.status, errorCode: r.errorCode, answer: r.answer, usage: r.usage, stopRequested: r.stopRequested, canStopWaiting: r.canStopWaiting, waiting: r.waiting, ...(r.waitingNames ? { waitingNames: r.waitingNames } : {}), reason: r.reason })
+        return r ? json(res, 200, { ...(waited ? { waited } : {}), requestId: r.requestId, status: r.status, errorCode: r.errorCode, answer: r.answer, usage: r.usage, stopRequested: r.stopRequested, canStopWaiting: r.canStopWaiting, waiting: r.waiting, ...(r.waitingNames ? { waitingNames: r.waitingNames } : {}), reason: r.reason, ...(r.files ? { files: r.files } : {}) })
           : json(res, 404, { error: 'not_found' });
       }
       m = path.match(/^\/v1\/conversations\/([\w-]+)\/messages$/);

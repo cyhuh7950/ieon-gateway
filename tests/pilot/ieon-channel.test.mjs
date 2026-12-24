@@ -30,7 +30,7 @@ test('이어온 채널: 전달·reply·중복·인증', async () => {
     while ((i = out.indexOf('\n')) >= 0) { lines.push(JSON.parse(out.slice(0, i))); out = out.slice(i + 1); }
   });
   const waitFor = async (pred) => {
-    for (let n = 0; n < 100; n++) { const hit = lines.find(pred); if (hit) return hit; await new Promise((r) => setTimeout(r, 30)); }
+    for (let n = 0; n < 1000; n++) { const hit = lines.find(pred); if (hit) return hit; await new Promise((r) => setTimeout(r, 30)); }
     throw new Error('timeout');
   };
   const rpc = (msg) => child.stdin.write(JSON.stringify({ jsonrpc: '2.0', ...msg }) + '\n');

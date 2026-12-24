@@ -432,7 +432,7 @@ Ieon creates a new Codex, Claude, or Antigravity session along with its own work
 
 **Personal assistants (web screen only)**
 
-`/v1/assistants…` is for the owner's web screen only (API keys, apps, and messengers get 403 `admin_only`). Talk to a connected assistant through the same `/v1/conversations` and `/requests` as any other conversation; its `engine` is `itmaru_a2a`. To have assistants work together, add `with: ["<another assistant's conversationId>"]` to the question body.
+`/v1/assistants…` is for the owner's web screen only (API keys, apps, and messengers get 403 `admin_only`). Talk to a connected assistant through the same `/v1/conversations` and `/requests` as any other conversation; its `engine` is `itmaru_a2a`. To have assistants work together, add `with: ["<another assistant's conversationId>"]` to the question body. Files an assistant makes appear in `files: [{ fileId, name, size, type, ready, from }]` of `/v1/requests/{id}` and `/messages`; download the `ready` ones with `GET /v1/assistant-files/{fileId}` (404 no longer stored, 503 try again shortly).
 
 ## 9. Checklist for building your program
 

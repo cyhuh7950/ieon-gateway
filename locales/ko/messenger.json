@@ -166,5 +166,10 @@
   "assistant.expired": "[{label}] 답을 확인하지 못했습니다. 비서가 이 일을 했을 수 있으니 비서 앱에서 확인하세요. 이제 다음 일을 시킬 수 있어요.",
   "assistant.approval": "[{label}] 승인 대기 — 비서 앱에서 승인해 주세요. 승인하면 이어서 하고, 끝나면 여기로 알려 드려요.",
   "assistant.reason": "비서가 알린 이유: {reason}",
-  "assistant.late": "[{label}] {answer}"
+  "assistant.late": "[{label}] {answer}",
+  "assistant.files_left": "보내지 못한 파일 — {list}",
+  "assistant.files_unsure_only": "도착을 확인하지 못한 파일 — {list}",
+  "assistant.files.web": "이어온 웹에서 받으세요",
+  "assistant.files.app": "{label} 앱에서 받으세요",
+  "assistant.files.unsure": "오지 않았으면 이어온 웹에서 받으세요"
 }

@@ -134,6 +134,42 @@ export function createBridge(opts) {
     await mark(requestId, r.ok ? 'delivered' : r.sent ? 'unknown' : 'failed');
     return r.ok;
   }
+  // F52-h: 비서가 만든 파일을 첨부로 보낸다. 파일마다 장부를 "보내는 중"으로 바꾼 쪽만 보내고, 못 보낸 것만 한 줄로 알린다.
+  const wait = (ms) => new Promise((ok) => setTimeout(ok, ms));
+  async function fetchFile(fileId) {
+    for (let i = 0; ; i++) {
+      const r = await opts.api({ method: 'GET', path: `/v1/assistant-files/${fileId}`, raw: true }).catch(() => null);
+      if (r?.status === 200 || r?.status === 404) return r;
+      if (i >= 2) return null;
+      await wait(Math.min(Math.max((r?.retryAfter ?? 0) * 1000, retryMs * (i + 1)), 30_000));
+    }
+  }
+  async function sendFile(send, f, bytes) {
+    for (let i = 0; ; i++) {
+      try { await send.file({ name: f.name, type: f.type, bytes }); return ['delivered']; } catch (e) {
+        if (e.retryable && i < 2) { await wait(Math.min(Math.max((e.retryAfter ?? 0) * 1000, retryMs * (i + 1)), 60_000)); continue; }
+        return e.unsure ? ['unknown'] : ['failed', e.tooLarge ? 'too_large' : 'send'];
+      }
+    }
+  }
+  async function sendFiles(send, requestId) {
+    const path = `/v1/assistant-deliveries/${requestId}/files`;
+    const r = await opts.api({ method: 'GET', path }).catch(() => null); if (r?.status !== 200) return;
+    for (const f of r.body.files) {
+      const say = (state, reason) => opts.api({ method: 'POST', path: `/v1/assistant-files/${f.fileId}`, body: { state, reason } }).catch(() => ({ status: 0 }));
+      const why = !r.body.allowed ? 'room' : !send.file ? 'unsupported' : f.size > send.file.max ? 'too_large' : null;
+      if (why) { await say('held', why); continue; }
+      if ((await say('sending')).status !== 200) continue;
+      const got = await fetchFile(f.fileId);
+      if (!got) await say('pending', 'download'); else if (got.status === 404) await say('failed', 'gone');
+      else if (got.bytes.length > send.file.max) await say('held', 'too_large'); else await say(...await sendFile(send, f, got.bytes));
+    }
+    const left = (await opts.api({ method: 'POST', path, body: {} }).catch(() => null))?.body?.left ?? [];
+    if (!left.length) return;
+    const groups = new Map(); for (const x of left) { const k = t(`messenger.assistant.files.${x.where}`, { label: x.from ?? '' }); groups.set(k, [...(groups.get(k) ?? []), x.name]); }
+    const lost = left.some((x) => x.where !== 'unsure');
+    try { await send(t(lost ? 'messenger.assistant.files_left' : 'messenger.assistant.files_unsure_only', { list: [...groups].map(([k, v]) => `${k}: ${v.join(', ')}`).join(' / ') })); } catch { await opts.api({ method: 'POST', path, body: { told: false } }).catch(() => {}); }
+  }
   // F52: 비서 앱의 승인을 기다린다는 안내를 한 번만(기다리던 메신저와 겹쳐도). 하나도 못 보냈으면 다음에 다시
   async function noticeOnce(requestId, names, send) {
     if ((await mark(requestId, 'notice_sending')).status !== 200) return false;
@@ -207,7 +243,8 @@ export function createBridge(opts) {
   }
   const lastSend = new Map(); // 대화방 → 마지막으로 쓴 send(예약 답·늦은 답을 그 방에 보내기 위해)
   // 이번에 받은 메시지의 send가 없으면(메신저를 다시 켬) 저장한 보낼 곳으로 먼저 보낸다 — 메신저가 지원할 때만(카카오는 받은 메시지에만 답할 수 있음)
-  const senderFor = (k) => lastSend.get(k) ?? (routes[k] && opts.push && (opts.canPush?.() ?? true) && !k.startsWith('kakao:') ? (t) => opts.push(routes[k], t) : null);
+  const pushTo = (k) => { const file = opts.pushFile?.(); return Object.assign((x) => opts.push(routes[k], x), file ? { file: Object.assign((f) => file(routes[k], f), { max: file.max }) } : {}); };
+  const senderFor = (k) => lastSend.get(k) ?? (routes[k] && opts.push && (opts.canPush?.() ?? true) && !k.startsWith('kakao:') ? pushTo(k) : null);
   const byName = (all, name) => all.find((c) => c.newSession?.name === name);
   const nsFail = (r) => errText(t, r.body?.error, { ns: true, fallback: 'messenger.fail.ns' });
   const describe = (c, i) => {
@@ -272,6 +309,7 @@ export function createBridge(opts) {
       if (s.status === 'completed' && asst) {
         const ok = await deliverOnce(requestId, () => sendParts(m.platform, send, s.answer ?? t('messenger.no_answer_kept')));
         lastAnswer.set(roomKey(m), { ...lastAnswer.get(roomKey(m)), requestId, label: conv.label, delivered: ok });
+        if (ok) await sendFiles(send, requestId);
         return ok;
       }
       if (s.status === 'completed') return deliver(m, send, conv, r.body.requestId, s.answer);
@@ -453,6 +491,7 @@ export function createBridge(opts) {
         const held = (await mark(la.requestId, 'sending')).status === 200; // 아직 안 보낸 답이면 장부도 끝낸다(늦은 답이 또 오지 않게)
         const ok = await deliver(m, send, { label: la.label }, la.requestId, s.answer);
         if (held) await mark(la.requestId, ok ? 'delivered' : 'failed');
+        if (ok) await sendFiles(send, la.requestId);
         return ok;
       }
       if (s.status === 'completed') return deliver(m, send, { label: la.label }, la.requestId, s.answer);
@@ -545,8 +584,9 @@ export function createBridge(opts) {
       const label = d.name ?? '';
       const text = d.status === 'completed' ? t('messenger.assistant.late', { label, answer: d.answer ?? t('messenger.no_answer_kept') })
         : d.status === 'abandoned' ? t('messenger.assistant.expired', { label }) : d.status === 'cancelled' ? t('messenger.ask.cancelled', { label }) : failText(label, d.errorCode, d.reason);
-      if (await deliverOnce(d.requestId, () => sendParts(k.split(':')[0], send, text))) n += 1;
+      if (await deliverOnce(d.requestId, () => sendParts(k.split(':')[0], send, text))) { n += 1; if (d.status === 'completed') await sendFiles(send, d.requestId); }
     }
+    for (const d of r.body.files ?? []) { const k = routeOf(d); const send = k && senderFor(k); if (send) await sendFiles(send, d.requestId); } // 답은 갔는데 남은 파일
     return n;
   }
 
@@ -557,11 +597,12 @@ export function createBridge(opts) {
 // botHeader("<메신저>:<봇ID>")를 주면 요청마다 x-ieon-bot을 붙여 서버가 그 봇으로 처리하게 한다(여러 봇 M1).
 export function serverApi(baseUrl, tokenFile, botHeader) {
   const token = readFileSync(tokenFile, 'utf8').trim();
-  return async ({ method, path, body, headers = {} }) => {
+  return async ({ method, path, body, headers = {}, raw }) => {
     const r = await fetch(baseUrl + path, {
       method, headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json', ...(botHeader ? { 'x-ieon-bot': botHeader } : {}), ...headers },
       body: body === undefined ? undefined : JSON.stringify(body),
     });
-    return { status: r.status, body: r.status === 204 ? null : await r.json().catch(() => null) };
+    if (raw && r.status === 200) return { status: 200, bytes: Buffer.from(await r.arrayBuffer()) }; // 비서가 만든 파일. 중간에 끊기면 오류
+    return { status: r.status, retryAfter: Number(r.headers.get('retry-after')) || null, body: r.status === 204 ? null : await r.json().catch(() => null) };
   };
 }

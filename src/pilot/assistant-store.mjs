@@ -29,6 +29,8 @@ CREATE TABLE IF NOT EXISTS messenger_rooms (room_key TEXT NOT NULL, user_id TEXT
   title TEXT, by_owner INTEGER NOT NULL, last_at TEXT NOT NULL, PRIMARY KEY (room_key, user_id));
 CREATE TABLE IF NOT EXISTS itmaru_key_events (event_id TEXT NOT NULL, room_key TEXT NOT NULL DEFAULT '', user_id TEXT NOT NULL, kind TEXT NOT NULL, at TEXT NOT NULL,
   notice_state TEXT, notice_at INTEGER, PRIMARY KEY (event_id, room_key));
+CREATE TABLE IF NOT EXISTS assistant_files (file_id TEXT PRIMARY KEY, request_id TEXT NOT NULL, conversation_id TEXT NOT NULL, link_id TEXT NOT NULL, n INTEGER NOT NULL, name TEXT NOT NULL, type TEXT, size INTEGER, sha256 TEXT, url TEXT,
+  state TEXT NOT NULL, reason TEXT, told TEXT, tries INTEGER NOT NULL DEFAULT 0, touched_at INTEGER NOT NULL, UNIQUE (request_id, link_id, n));
 CREATE TABLE IF NOT EXISTS assistant_room_offs (room_key TEXT NOT NULL, user_id TEXT NOT NULL, assistant TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (room_key, user_id, assistant));
 `;
 const LINK = { linkId: 'link_id', userId: 'user_id', assistant: 'assistant', name: 'name', callName: 'call_name', state: 'state', step: 'step', error: 'error', seq: 'seq',
@@ -43,7 +45,7 @@ export function createAssistantStore(db, { tx }) {
   const firstOffs = !db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'assistant_room_offs'").get();
   db.exec(SCHEMA);
   // A2A 표준 연결(2026-12-22): 이미 있는 표에 열 더하기
-  for (const [table, col] of [['assistant_links', 'verify_context'], ['assistant_tasks', 'steps'], ['assistant_tasks', 'sent'], ['itmaru_accounts', 'mode'], ['itmaru_accounts', 'credential_id'], ['assistant_links', 'grade'], ['assistant_links', 'streaming'], ['assistant_tasks', 'asked_by'], ['assistant_convs', 'pending_by'], ['assistant_tasks', 'sent_at'], ['assistant_tasks', 'cancel_refused'], ['assistant_tasks', 'waiting'], ['assistant_tasks', 'reason'], ['assistant_deliveries', 'notice_state'], ['assistant_deliveries', 'notice_at']]) {
+  for (const [table, col] of [['assistant_links', 'verify_context'], ['assistant_tasks', 'steps'], ['assistant_tasks', 'sent'], ['itmaru_accounts', 'mode'], ['itmaru_accounts', 'credential_id'], ['assistant_links', 'grade'], ['assistant_links', 'streaming'], ['assistant_rooms', 'files'], ['assistant_tasks', 'asked_by'], ['assistant_convs', 'pending_by'], ['assistant_tasks', 'sent_at'], ['assistant_tasks', 'cancel_refused'], ['assistant_tasks', 'waiting'], ['assistant_tasks', 'reason'], ['assistant_deliveries', 'notice_state'], ['assistant_deliveries', 'notice_at']]) {
     if (!db.prepare(`PRAGMA table_info(${table})`).all().some((c) => c.name === col)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${col} TEXT`);
   }
   const now = () => new Date().toISOString();
@@ -66,7 +68,7 @@ export function createAssistantStore(db, { tx }) {
     const l = view(LINK, db.prepare('SELECT * FROM assistant_links WHERE link_id = ?').get(id));
     return l ? { ...l, settings: { ...DEFAULT_LINK_SETTINGS, ...l.settings }, hostId: HOST_PREFIX + l.linkId } : null;
   };
-  const roomView = (r) => (r ? { roomKey: r.room_key, linkId: r.link_id, conversationId: r.conversation_id, kind: r.kind, title: r.title, grantId: r.grant_id } : null);
+  const roomView = (r) => (r ? { roomKey: r.room_key, linkId: r.link_id, conversationId: r.conversation_id, kind: r.kind, title: r.title, grantId: r.grant_id, files: r.files === null ? r.kind === 'dm' : r.files === '1' } : null); // files: 비서가 만든 파일을 이 방에 올리는가(기본: 1:1만)
   const putBinding = (l, id, label) => db.prepare(`INSERT OR IGNORE INTO bindings (conversation_id, owner_user_id, app_ids, host_id, engine, session_ref, label, source) VALUES (?, ?, '["app_web"]', ?, ?, ?, ?, 'assistant')`)
     .run(id, l.userId, HOST_PREFIX + l.linkId, ASSISTANT_ENGINE, id, label);
   // conversation_id 열이 있는 표에서 이 대화를 모두 지운다(표가 늘어도 빠지지 않게 DB에서 찾는다). bindings는 맨 끝.
@@ -75,6 +77,12 @@ export function createAssistantStore(db, { tx }) {
     const tables = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all().map((r) => r.name)
       .filter((t) => t !== 'bindings' && db.prepare(`PRAGMA table_info(${t})`).all().some((c) => c.name === 'conversation_id'));
     for (const t of [...tables.filter((x) => x !== 'requests'), 'requests', 'bindings']) db.prepare(`DELETE FROM ${t} WHERE conversation_id = ?`).run(id);
+  };
+  const canGet = (r) => Boolean(r.url) && r.reason !== 'gone';
+  // 이 파일이 갈 방(의뢰를 받은 방이고 아직 그 비서의 방일 때만)
+  const fileRoom = (requestId, prefix) => {
+    const d = db.prepare('SELECT room_key, conversation_id FROM assistant_deliveries WHERE request_id = ?').get(requestId ?? '');
+    return d?.room_key.startsWith(prefix) ? S.roomGrant(d.room_key, d.conversation_id) : null;
   };
   const primaryConv = (linkId) => `a_${linkId}`;
   const groupConv = (l, roomKey) => `a_${l.linkId}_g${createHash('sha256').update(roomKey).digest('hex').slice(0, 8)}`;
@@ -143,7 +151,7 @@ export function createAssistantStore(db, { tx }) {
     purgeLink(linkId) {
       tx(() => {
         for (const r of db.prepare('SELECT conversation_id FROM assistant_convs WHERE link_id = ?').all(linkId)) dropConversation(r.conversation_id);
-        for (const t of ['assistant_rooms', 'assistant_guests', 'assistant_tasks', 'assistant_links']) db.prepare(`DELETE FROM ${t} WHERE link_id = ?`).run(linkId);
+        for (const t of ['assistant_files', 'assistant_rooms', 'assistant_guests', 'assistant_tasks', 'assistant_links']) db.prepare(`DELETE FROM ${t} WHERE link_id = ?`).run(linkId);
       });
     },
 
@@ -212,6 +220,7 @@ export function createAssistantStore(db, { tx }) {
         return S.roomsOf(l.linkId).find((r) => r.roomKey === room.roomKey);
       });
     },
+    setRoomFiles(linkId, roomKey, on) { return db.prepare('UPDATE assistant_rooms SET files = ? WHERE link_id = ? AND room_key = ?').run(on ? '1' : '0', linkId, roomKey).changes === 1; },
     removeRoom(linkId, roomKey) {
       return tx(() => {
         db.prepare(`UPDATE assistant_deliveries SET state = 'dropped' WHERE state = 'pending' AND room_key = ? AND ${ofLink}`).run(roomKey, linkId);
@@ -269,6 +278,51 @@ export function createAssistantStore(db, { tx }) {
     // 결과 불명 → 처리 중(조회로 그 업무가 있는 것을 확인했을 때만)
     reopen(requestId) {
       return db.prepare(`UPDATE requests SET status = 'running', error_code = NULL WHERE request_id = ? AND status = 'unknown' AND error_code IN (${RECONCILABLE.map(() => '?').join(', ')})`).run(requestId, ...RECONCILABLE).changes === 1;
+    },
+
+    // --- 비서가 만든 파일(F52-h): pending → sending → delivered | unknown(보냈는지 모름) | failed | held(이 방에는 올리지 않음). 내용은 두지 않고, 주소는 밖으로 내보내지 않는다 ---
+    addFiles(task, linkId, files) {
+      const put = db.prepare('INSERT OR IGNORE INTO assistant_files (file_id, request_id, conversation_id, link_id, n, name, type, size, sha256, url, state, reason, touched_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
+      tx(() => files.forEach((f, n) => put.run(randomUUID(), task.requestId, task.conversationId, linkId, n, f.name, f.type, f.size, f.sha256, f.url, f.url ? 'pending' : 'failed', f.reason, Date.now())));
+    },
+    file(fileId) { const r = db.prepare('SELECT * FROM assistant_files WHERE file_id = ?').get(fileId); return r ? { fileId, requestId: r.request_id, linkId: r.link_id, name: r.name, type: r.type, size: r.size, sha256: r.sha256, url: r.url, state: r.state, tries: r.tries } : null; },
+    files(requestId) { return db.prepare('SELECT * FROM assistant_files WHERE request_id = ? ORDER BY rowid').all(requestId).map((r) => ({ fileId: r.file_id, name: r.name, size: r.size, type: r.type, ready: canGet(r), from: link(r.link_id)?.name ?? null })); },
+    // 이 의뢰를 받은 방에 보낼 파일. 방에서 뺐으면 null
+    roomFiles(requestId, prefix) {
+      const g = fileRoom(requestId, prefix); if (!g) return null;
+      return { allowed: g.files, files: db.prepare("SELECT * FROM assistant_files WHERE request_id = ? AND state = 'pending' ORDER BY rowid").all(requestId).map((r) => ({ fileId: r.file_id, name: r.name, size: r.size, type: r.type })) };
+    },
+    markFile(fileId, prefix, state, reason) {
+      const f = S.file(fileId); const g = f && fileRoom(f.requestId, prefix); if (!g) return { http: 404, code: 'not_found' };
+      const set = (to, from, tries = f.tries) => db.prepare(`UPDATE assistant_files SET state = ?, reason = ?, tries = ? WHERE file_id = ? AND state IN (${from.map(() => '?').join(', ')})`).run(to, reason, tries, fileId, ...from).changes === 1;
+      let ok;
+      if (state === 'sending') ok = g.files && set('sending', ['pending'], f.tries + 1);
+      else if (state === 'held') ok = set('held', ['pending', 'sending']);
+      else if (state === 'pending') ok = set(f.tries >= 3 ? 'failed' : 'pending', ['sending']); // 받지 못함 → 나중에 다시, 세 번이면 그만
+      else if (['delivered', 'unknown', 'failed'].includes(state)) ok = set(state, ['sending']);
+      else return { http: 400, code: 'bad_state' };
+      if (!ok) return { http: 409, code: 'not_deliverable', state: f.state };
+      db.prepare('UPDATE assistant_files SET touched_at = ? WHERE request_id = ?').run(Date.now(), f.requestId); // 이 의뢰를 보내는 메신저가 살아 있다
+      return { http: 200, state: S.file(fileId).state };
+    },
+    mayFetch(fileId, prefix) { const f = S.file(fileId); return fileRoom(f?.requestId, prefix)?.files === true && f.state === 'sending'; },
+    // 못 보낸 파일들을 한 번만 알리게 맡긴다. 아직 보낼 것이 남았으면 null
+    tellFiles(requestId, prefix) {
+      if (!fileRoom(requestId, prefix)) return null;
+      return tx(() => {
+        if (db.prepare("SELECT 1 FROM assistant_files WHERE request_id = ? AND state IN ('pending', 'sending')").get(requestId)) return null;
+        const left = db.prepare("SELECT * FROM assistant_files WHERE request_id = ? AND state != 'delivered' AND told IS NULL ORDER BY rowid").all(requestId);
+        db.prepare("UPDATE assistant_files SET told = '1' WHERE request_id = ? AND state != 'delivered'").run(requestId);
+        return left.length ? left.map((r) => ({ name: r.name, from: link(r.link_id)?.name ?? null, where: !canGet(r) ? 'app' : r.state === 'unknown' ? 'unsure' : 'web' })) : null;
+      });
+    },
+    untellFiles(requestId, prefix) { if (fileRoom(requestId, prefix)) db.prepare('UPDATE assistant_files SET told = CASE WHEN tries < 6 THEN NULL ELSE told END, tries = tries + 1, touched_at = ? WHERE request_id = ?').run(Date.now(), requestId); }, // 안내를 못 보내는 방에 끝없이 다시 보내지 않는다
+    // 답은 갔는데 파일이나 안내가 남은 의뢰. 보내던 중 5분 넘게 소식이 없으면 다시 보내지 않는다
+    dueFiles(prefix, leaseMs) {
+      db.prepare("UPDATE assistant_files SET state = 'unknown' WHERE state = 'sending' AND touched_at < ?").run(Date.now() - 300_000);
+      return db.prepare(`SELECT DISTINCT d.request_id, d.room_key FROM assistant_files f JOIN assistant_deliveries d ON d.request_id = f.request_id JOIN assistant_convs c ON c.conversation_id = d.conversation_id JOIN assistant_rooms g ON g.room_key = d.room_key AND g.link_id = c.link_id
+        WHERE d.state IN ('delivered', 'unknown') AND substr(d.room_key, 1, ?) = ? AND f.touched_at <= ? AND f.told IS NULL AND f.state NOT IN ('delivered', 'sending') LIMIT 20`)
+        .all(prefix.length, prefix, Date.now() - leaseMs).map((r) => ({ requestId: r.request_id, roomKey: r.room_key }));
     },
 
     // --- SNS 전달 장부: pending → sending → delivered | failed | unknown(보내던 중 끊김) | dropped(방에서 뺌·해제) ---

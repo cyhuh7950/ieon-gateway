@@ -166,5 +166,10 @@
   "assistant.expired": "[{label}] Couldn't get an answer. The assistant may have done this, so check in its app. You can ask for the next thing now.",
   "assistant.approval": "[{label}] Waiting for approval. Please approve in the assistant's app. It will continue after that, and you'll get the result here.",
   "assistant.reason": "Reason given by the assistant: {reason}",
-  "assistant.late": "[{label}] {answer}"
+  "assistant.late": "[{label}] {answer}",
+  "assistant.files_left": "Files not sent — {list}",
+  "assistant.files_unsure_only": "Files that may not have arrived — {list}",
+  "assistant.files.web": "get them on Ieon web",
+  "assistant.files.app": "get them in the {label} app",
+  "assistant.files.unsure": "if missing, get them on Ieon web"
 }

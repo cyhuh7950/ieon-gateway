@@ -16,5 +16,10 @@
   "wait.expected": "Sent. It usually answers within {wait}.",
   "wait.seconds": "{n} seconds",
   "wait.minutes": "{n} minutes",
-  "wait.hours": "{n} hours"
+  "wait.hours": "{n} hours",
+  "file.get": "Download {name}",
+  "file.app": "{name} — get it in the {label} app",
+  "file.assistant": "assistant",
+  "file.gone": "{name}: no longer stored. Get it in the assistant app.",
+  "file.failed": "{name}: could not download now. Try again shortly."
 }

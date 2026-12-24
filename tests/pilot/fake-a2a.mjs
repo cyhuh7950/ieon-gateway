@@ -19,16 +19,19 @@ export async function startFakeA2a({ agents = { dots: 'Dots', duet: '듀엣 비�
     hold: null, // hold(비서, 글): 참이면 비서 앱의 승인을 기다린다
     refuseCancel: false, reasons: {}, // refuseCancel: 취소를 거절, reasons: 상태 → 비서가 붙인 상태 글
     streaming: false, subFault: null, aliveMs: 50, subs: 0, streams: new Set(), // 구독(SubscribeToTask): subFault = 429·500·'silent'(아무것도 안 옴)·'mute'(첫 이벤트 뒤 멈춤)·'close'(첫 이벤트 뒤 끊음)
+    makes: null, fileFault: null, fileGets: 0, // makes(비서, 글) → { files: [{ name, type, bytes, url? }], missing, answer }, fileFault: 상태 번호·'corrupt'·'cut'
     cards, multiTurn, down: false, fault: null, cardUrl: null, // cardUrl: 카드가 가리키는 주소를 바꿔 본다
   };
   for (const [id, name] of Object.entries(agents)) f.agents.set(randomUUID(), { id, name });
   const rpcError = (kind, message = kind) => Object.assign(new Error(message), { kind });
   const view = (t) => ({ id: t.id, contextId: t.contextId, status: { state: `TASK_STATE_${t.state}`, timestamp: new Date().toISOString(), ...(f.reasons[t.state] ? { message: { messageId: `s-${t.id}`, role: 'ROLE_AGENT', parts: [{ text: f.reasons[t.state] }] } } : {}) }, metadata: { deliveryState: t.state === 'UNSPECIFIED' ? 'unknown' : 'delivered', cancelState: 'none' },
-    ...(t.answer ? { artifacts: [{ artifactId: 'a1', parts: [{ text: t.answer }] }] } : {}) });
+    ...(t.answer || (t.files && t.state === 'COMPLETED') ? { artifacts: [{ artifactId: 'a1', parts: [...(t.answer ? [{ text: t.answer }] : []), ...(t.state === 'COMPLETED' ? t.files ?? [] : []).map((x) => ({ url: x.url ?? `${f.url}/a2a/${t.id}/files/${x.id}`, filename: x.name, mediaType: x.type, metadata: { size: x.bytes.length, sha256: createHash('sha256').update(x.bytes).digest('hex') } }))] }] } : {}),
+    ...(t.missing && t.state === 'COMPLETED' ? { metadata: { missingFiles: t.missing } } : {}) });
   function work(t, text) {
     const agent = f.agents.get(t.skill); const log = f.contexts.get(t.contextId) ?? []; log.push(text); f.contexts.set(t.contextId, log);
     f.executed.push({ assistant: agent.id, text, contextId: t.contextId });
-    const done = (answer) => { t.state = 'COMPLETED'; t.answer = answer; };
+    const made = f.makes?.(agent.id, text); if (made) { t.files = (made.files ?? []).map((x) => ({ id: randomUUID(), type: 'text/plain', ...x, bytes: Buffer.from(x.bytes) })); t.missing = made.missing; }
+    const done = (answer) => { t.state = 'COMPLETED'; t.answer = made?.answer ?? answer; };
     const ask = text.split('\n\n함께 부른')[0]; // 협업에서 붙은 다른 비서의 답은 낱말로 읽지 않는다
     if (f.hold) { t.state = f.hold(agent.id, text) ? 'AUTH_REQUIRED' : 'WORKING'; return; }
     if (/표식/.test(text)) return done(/IEON-\w+/.exec(log.join('\n'))?.[0] ?? '몰라요');
@@ -115,6 +118,14 @@ export async function startFakeA2a({ agents = { dots: 'Dots', duet: '듀엣 비�
       return fault === 'after' ? req.socket.destroy() : typeof fault === 'number' ? send(fault, {}) : send(200, { id: body.id, expiresAt: new Date(Date.now() + 8760 * 3600_000).toISOString(), movedTasks: f.moved });
     }
     if (fault === 429) return send(429, { jsonrpc: '2.0', id: body.id, error: { code: -32603, message: 'RATE_LIMIT_EXCEEDED' } }, { 'retry-after': '1' });
+    const got = path.match(/^\/a2a\/([0-9a-f-]{36})\/files\/([0-9a-f-]{36})$/);
+    if (got) {
+      f.fileGets += 1; const x = f.tasks.get(got[1])?.files?.find((y) => y.id === got[2]);
+      if (typeof f.fileFault === 'number') return send(f.fileFault, { error: 'x' }); if (!x) return send(404, { error: 'not_found' });
+      if (f.fileFault === 'moved') { res.writeHead(302, { location: f.elsewhere }); return res.end(); }
+      res.writeHead(200, { 'content-type': x.type }); if (f.fileFault === 'cut') { res.write(x.bytes.subarray(0, 1)); return setTimeout(() => res.destroy(), 20); }
+      return res.end(f.fileFault === 'corrupt' ? Buffer.from(x.bytes).fill(88) : x.bytes);
+    }
     const ids = [...f.agents.keys()];
     if (path === '/a2a/cards') return f.cards ? send(200, { cards: ids.map((id) => ({ id, name: f.agents.get(id).name, alias: null, url: `${f.url}/a2a/${id}/agent-card.json` })) }) : send(404, { error: 'not_found' });
     if (path === '/.well-known/agent-card.json') return ids.length === 1 ? send(200, card(ids[0])) : send(ids.length ? 409 : 404, { error: 'card_selection_required' });

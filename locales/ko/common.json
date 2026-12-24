@@ -16,5 +16,10 @@
   "wait.expected": "맡겼습니다. 보통 {wait} 안에 답합니다.",
   "wait.seconds": "{n}초",
   "wait.minutes": "{n}분",
-  "wait.hours": "{n}시간"
+  "wait.hours": "{n}시간",
+  "file.get": "{name} 받기",
+  "file.app": "{name} — {label} 앱에서 받으세요",
+  "file.assistant": "비서",
+  "file.gone": "{name}: 보관 기간이 끝났거나 지워졌어요. 비서 앱에서 받으세요.",
+  "file.failed": "{name}: 지금 받을 수 없어요. 잠시 뒤 다시 눌러 주세요."
 }

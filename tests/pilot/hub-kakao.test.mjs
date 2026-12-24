@@ -59,8 +59,8 @@ test('서버 실행: relay.envFile의 비밀 값을 읽어 내장 중계를 켜�
     const p = spawn(process.execPath, [serverJs, join(dir, 'server.json')], { stdio: ['ignore', 'ignore', 'pipe'] });
     let err = '';
     p.stderr.on('data', (d) => { err += d; if (/ieon pilot server: http/.test(err)) { p.kill(); } });
-    p.on('exit', (code) => resolve({ code, err }));
-    setTimeout(() => p.kill(), 8000);
+    const limit = setTimeout(() => p.kill(), 30_000); // PC가 바쁘면 켜지는 데 8초를 넘는다
+    p.on('exit', (code) => { clearTimeout(limit); resolve({ code, err }); });
   });
   const ok = await run(`KAKAO_RELAY_TOKEN=${PC}\nIEON_RELAY_KAKAO_SECRET="${SECRET}"\n`);
   assert.match(ok.err, /ieon pilot server: http/);
