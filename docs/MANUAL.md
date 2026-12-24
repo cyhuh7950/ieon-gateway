@@ -47,7 +47,8 @@
 
 #### 1-2. 설치(PC형·허브형)
 
-- **Windows PC:** 이어온 폴더에서 `pwsh scripts/install.ps1` 한 번. 부품 설치·설정·로그온 자동 시작·바탕화면 바로 가기 **이어온**까지 만들어요. 자세한 순서는 [따라 하기 1절](BEGINNER_GUIDE.md).
+- **가장 쉬운 길:** 쓰고 있는 AI에게 "이어온 설치해 줘. https://github.com/cyhuh7950/ieon-gateway"라고 말합니다. 묻지 않고 설치하고, 처음 열면 가장 최근 Codex 대화가 이어져 있습니다. 직접 할 때는 PowerShell에 `irm https://raw.githubusercontent.com/cyhuh7950/ieon-gateway/main/scripts/setup.ps1 | iex` 한 줄입니다(다시 실행하면 업데이트).
+- **Windows PC(파일을 직접 받았을 때):** 이어온 폴더에서 `pwsh scripts/install.ps1` 한 번. 부품 설치·설정·로그온 자동 시작·바탕화면 바로 가기 **이어온**까지 만들어요. 자세한 순서는 [따라 하기 1절](BEGINNER_GUIDE.md).
 - **리눅스 PC:** `bash scripts/ieon.sh init` 다음 `bash scripts/ieon.sh start --live`. 화면은 `http://127.0.0.1:28760`.
 - **허브(공개 서버):** [따라 하기 8-1](BEGINNER_GUIDE.md)의 설치 명령 한 번. 쓰던 허브가 있으면 **설정 → 관리 → 허브 보안 → 새 서버에 설치 → 설치 명령 만들기**로 만든 명령을 새 서버에 붙여 넣어요.
 

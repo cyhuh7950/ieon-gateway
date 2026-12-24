@@ -209,7 +209,7 @@ export function setCodexMode(path, threadId, mode) {
 }
 
 // mode를 주지 않으면 이미 정한 방식을 그대로, 처음이면 빠른 응답(2026-11-24 신산님 "빠른 응답이 기본")
-export function upsertCodexThread(path, { threadId, mode: given = null, workingDirectory = null }) {
+export function upsertCodexThread(path, { threadId, mode: given = null, workingDirectory = null, warmNow = true }) {
   const id = String(threadId ?? '').trim().toLowerCase();
   if (!UUID.test(id)) fail('bad_thread_id');
   if (id === EXCLUDED_THREAD) fail('excluded_session');
@@ -224,7 +224,8 @@ export function upsertCodexThread(path, { threadId, mode: given = null, workingD
   }
   c.codex ??= {}; c.codex.allowlist ??= []; c.codex.modes ??= {}; c.codex.workingDirectories ??= {};
   if (!c.codex.allowlist.includes(id)) c.codex.allowlist.push(id);
-  c.codex.modes[id] = mode;
+  // warmNow=false(처음 열 때 저절로 이은 대화): 미리 띄우지 않는다. 사람이 Codex 앱에서 쓰는 중일 수 있어 첫 질문 때부터 잡는다(방식은 서버 기본인 빠른 응답)
+  if (warmNow || c.codex.modes[id]) c.codex.modes[id] = mode;
   if (dir) c.codex.workingDirectories[id] = dir.replaceAll('\\', '/'); else delete c.codex.workingDirectories[id];
   write(path, c);
 }

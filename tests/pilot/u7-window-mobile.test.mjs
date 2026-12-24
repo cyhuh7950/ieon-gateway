@@ -58,7 +58,7 @@ test('휴대폰 폭: 새 화면 버튼 44px, 설정 화면은 표가 페이지�
 
 test('PC 창: Edge가 있으면 바탕화면 바로 가기를 Edge 앱 창으로, 없으면 예전처럼 브라우저 탭', () => {
   const s = read('scripts/install.ps1');
-  assert.ok(s.includes("$AppLink = Join-Path $Desktop '이어온.lnk'"));
+  assert.ok(s.includes("$AppLink = Join-Path $Desktop \"$Label.lnk\""));
   assert.ok(s.includes('$lnk.TargetPath = $Edge; $lnk.Arguments = "--app=$Url"'));
   assert.ok(s.includes('Remove-Item $Shortcut -ErrorAction SilentlyContinue -Confirm:$false  # 예전 브라우저 탭 바로 가기는 지운다'));
   assert.ok(/\} else \{\n  Set-Content -Path \$Shortcut -Value "\[InternetShortcut\]/.test(s.replace(/\r\n/g, '\n')), 'Edge가 없으면 .url');

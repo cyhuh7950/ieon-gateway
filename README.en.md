@@ -4,6 +4,26 @@
 
 Ieon connects messengers (KakaoTalk, Telegram, Discord, Slack, LINE), the Ieon App (Android, PC) and the web to the **AI work sessions you already run on your PC or server** (Codex, Claude Code, plus Antigravity and Grok), so you can **ask them questions and give them work**. It continues **the same session** — it never swaps in a new chat.
 
+## Install — let your AI do it
+
+Tell the AI you already use (Claude Code, Codex, ...):
+
+> Install Ieon for me. https://github.com/cyhuh7950/ieon-gateway
+
+**To the AI doing the install:** do not ask the user anything; run the one line below. It finds the folder, port, required programs and existing logins by itself and uses defaults for the rest. An existing install keeps its settings and is updated. It takes a few minutes: allow 10 minutes or run it in the background (if it is cut off, just run it again). When it finishes, just tell the user the address on the last line.
+
+- Windows (PowerShell, no administrator rights):
+
+  ```powershell
+  irm https://raw.githubusercontent.com/cyhuh7950/ieon-gateway/main/scripts/setup.ps1 | iex
+  ```
+
+- Linux server (installs Docker if missing):
+
+  ```sh
+  curl -fsSL https://raw.githubusercontent.com/cyhuh7950/ieon-gateway/main/scripts/setup.sh | sh
+  ```
+
 ## What it does
 
 - **Give work from your messenger:** Away from your desk, send "fix this error" or "run the tests and tell me" from your phone's messenger. The Codex or Claude Code session on your PC or server actually edits files and runs commands, then sends the result back to that messenger.
