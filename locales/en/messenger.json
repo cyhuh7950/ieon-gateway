@@ -176,6 +176,9 @@
   "wait.minutes": "{n} minutes",
   "wait.hours": "{n} hours",
   "assistant.approval": "[{label}] Waiting for approval. Please approve in the assistant's app. It will continue after that, and you'll get the result here.",
+  "assistant.key_event.registered": "🔑 The first Itmaru key for this account's assistants was registered. If you did not ask for this, tell your administrator.",
+  "assistant.key_event.replaced": "🔑 The Itmaru key for this account's assistants was replaced. If you did not ask for this, tell your administrator.",
+  "assistant.key_event.recovered": "🔑 Your assistants were reconnected with a new key. Earlier conversations do not continue. If you did not ask for this, tell your administrator.",
   "assistant.reason": "Reason given by the assistant: {reason}",
   "assistant.later": "[{label}] Still working. You'll get the result here when it's done.",
   "assistant.late": "[{label}] {answer}"

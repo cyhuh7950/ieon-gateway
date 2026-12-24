@@ -2015,6 +2015,7 @@ function renderAssistants() {
   else if (acc.error) {
     const s = el('div', null, 'state err as-pair'); s.append(el('span', errOf(acc.error))); const b = el('button', t('assistants.ui.pair_again')); b.type = 'button'; b.onclick = () => pairOpen(() => asDo('/account', { method: 'POST', body: {} })); s.append(b); ab.append(s);
   }
+  if (acc.state === 'paired' && acc.keyEvent) ab.append(el('div', t(`assistants.ui.key_event.${acc.keyEvent.kind}`, { at: new Date(acc.keyEvent.at).toLocaleString() }), 'muted small'));
   asOwners();
   const rows = asData.assistants.map((a) => {
     const l = a.link; const item = el('li', null, 'as-item'); const head = el('div', null, 'as-head');

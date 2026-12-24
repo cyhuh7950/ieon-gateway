@@ -137,9 +137,9 @@ export function createBridge(opts) {
     return r.ok;
   }
   // F52: 비서 앱의 승인을 기다린다는 안내를 한 번만(기다리던 메신저와 겹쳐도). 하나도 못 보냈으면 다음에 다시
-  async function noticeOnce(requestId, names, send) {
+  async function noticeOnce(requestId, names, send, text = t('messenger.assistant.approval', { label: names.join(', ') })) {
     if ((await mark(requestId, 'notice_sending')).status !== 200) return false;
-    let ok = true; try { await send(t('messenger.assistant.approval', { label: names.join(', ') })); } catch { ok = false; }
+    let ok = true; try { await send(text); } catch { ok = false; }
     await mark(requestId, ok ? 'notice_sent' : 'notice_pending'); return ok;
   }
   // 실패 글: 비서가 알린 이유가 있으면 함께
@@ -553,7 +553,7 @@ export function createBridge(opts) {
     if (r?.status !== 200) return 0;
     let n = 0;
     const routeOf = (d) => (routes[d.roomKey] ? d.roomKey : Object.keys(routes).find((x) => x.startsWith(`${d.roomKey}:`)));
-    for (const d of r.body.notices ?? []) { const k = routeOf(d); const send = k && senderFor(k); if (send) await noticeOnce(d.requestId, d.names, send); }
+    for (const d of r.body.notices ?? []) { const k = routeOf(d); const send = k && senderFor(k); if (send) await (d.keyEvent ? noticeOnce(d.requestId, [], send, t(`messenger.assistant.key_event.${d.keyEvent}`)) : noticeOnce(d.requestId, d.names, send)); }
     for (const d of r.body.deliveries) {
       const k = routeOf(d);
       const send = k && senderFor(k);

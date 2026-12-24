@@ -1,6 +1,6 @@
-// F52: 잇마루 운영자 명령이 가입자의 열쇠를 넘기는 보호 폴더. 명령이 requests/<번호>.json을 두면 .working으로 이름을 바꿔 가져오고,
-// results/<번호>.json에 결과를 남긴 뒤 지운다. 꺼졌다 켜지면 남은 .working부터 다시 한다(같은 열쇠를 두 번 받아도 결과가 같다).
-// 열쇠 원문은 결과·기록에 남기지 않는다.
+// F52: 잇마루 운영자 명령이 이어온에 가입자의 열쇠를 만들고·쓰고·바꾸게 시키는 보호 폴더. 명령이 requests/<번호>.json을 두면 .working으로 이름을 바꿔 가져오고,
+// results/<번호>.json에 결과를 남긴 뒤 지운다. 꺼졌다 켜지면 남은 .working부터 다시 한다(같은 번호는 두 번 해도 결과가 같다).
+// 열쇠는 이어온이 만든다. 원문은 이 폴더를 지나지 않고 결과·기록에도 남기지 않는다. 만들기·바꾸기의 파일 번호가 새 열쇠의 번호다.
 import { constants, closeSync, existsSync, fstatSync, fsyncSync, lstatSync, openSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -30,15 +30,14 @@ export function createHandover({ dir, resolveUser, assistants, log, pollMs = 100
   }
   // 결과가 없으면(null) 아직 끝나지 않은 것: .working을 두고 다음 차례에 다시 한다
   async function handle(id, q) {
-    const isCheck = q?.kind === 'check' && Array.isArray(q.credentialIds) && q.credentialIds.length <= 100 && q.credentialIds.every((x) => ID.test(x));
-    const isKey = q?.kind === 'key' && q.credentialId === id && typeof q.token === 'string';
-    if (!isCheck && !isKey) return BAD;
+    if (!['check', 'create', 'activate', 'rotate'].includes(q?.kind) || (q.kind === 'activate' && !ID.test(q.credentialId))) return BAD;
     const userId = resolveUser(q.user); if (!userId) return { ok: false, error: 'user_not_found' };
-    if (isCheck) return assistants.heldByOther(userId, q.credentialIds) ? { ok: false, error: 'caller_in_use' } : { ok: true, userId, credentialId: assistants.credentialOf(userId) };
-    const r = await (keys = keys.catch(() => {}).then(() => assistants.takeKey(userId, q.token, id)));
-    if (r.http === 200) return { ok: true, userId, cards: r.count };
+    if (q.kind === 'check') return (await assistants.finishKey(userId)) ? { ok: true, userId, ...assistants.keyState(userId) } : null; // 바꾸다 만 열쇠가 있으면 어느 쪽인지 정한 뒤에 답한다
+    const work = { create: () => assistants.createKey(userId, id), activate: () => assistants.activateKey(userId, q.credentialId), rotate: () => assistants.rotateKey(userId, id) }[q.kind];
+    const r = await (keys = keys.catch(() => {}).then(work));
     if (r.http >= 500) return null;
-    return { ok: false, error: r.code === 'a2a_bad_key' || r.code === 'a2a_key_rejected' ? 'key_rejected' : r.code };
+    if (r.http !== 200) return { ok: false, error: r.code };
+    return { ok: true, userId, ...(q.kind === 'create' ? { credentialId: r.credentialId, digest: r.digest } : q.kind === 'activate' ? { cards: r.count } : { movedTasks: r.movedTasks }) };
   }
   function write(id, result) {
     const partial = at('results', `.${id}.partial`); rmSync(partial, { force: true });

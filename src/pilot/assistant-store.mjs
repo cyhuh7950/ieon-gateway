@@ -27,6 +27,8 @@ CREATE TABLE IF NOT EXISTS assistant_guests (room_key TEXT NOT NULL, link_id TEX
 CREATE TABLE IF NOT EXISTS assistant_room_people (room_key TEXT NOT NULL, sender_id TEXT NOT NULL, name TEXT, last_at TEXT NOT NULL, PRIMARY KEY (room_key, sender_id));
 CREATE TABLE IF NOT EXISTS messenger_rooms (room_key TEXT NOT NULL, user_id TEXT NOT NULL, platform TEXT NOT NULL, bot_id TEXT NOT NULL, kind TEXT NOT NULL,
   title TEXT, by_owner INTEGER NOT NULL, last_at TEXT NOT NULL, PRIMARY KEY (room_key, user_id));
+CREATE TABLE IF NOT EXISTS itmaru_key_events (event_id TEXT NOT NULL, room_key TEXT NOT NULL DEFAULT '', user_id TEXT NOT NULL, kind TEXT NOT NULL, at TEXT NOT NULL,
+  notice_state TEXT, notice_at INTEGER, PRIMARY KEY (event_id, room_key));
 `;
 const LINK = { linkId: 'link_id', userId: 'user_id', assistant: 'assistant', name: 'name', callName: 'call_name', state: 'state', step: 'step', error: 'error', seq: 'seq',
   connectionId: 'connection_id', consentUrl: 'consent_url', a2aUrl: 'a2a_url', primaryContext: 'primary_context', path: 'path', capabilities: 'capabilities',
@@ -76,7 +78,28 @@ export function createAssistantStore(db, { tx }) {
       patch('itmaru_accounts', ACCOUNT, 'user_id', userId, fields);
       return S.account(userId);
     },
-    dropAccount(userId) { db.prepare('DELETE FROM itmaru_accounts WHERE user_id = ?').run(userId); },
+    dropAccount(userId) { for (const t of ['itmaru_accounts', 'itmaru_key_events']) db.prepare(`DELETE FROM ${t} WHERE user_id = ?`).run(userId); },
+    // 열쇠가 등록·교체·복구된 일(번호마다 한 번). 화면에는 마지막 것을 보이고, 봇마다 주인의 개인 방 하나에 한 번 알린다
+    addKeyEvent(userId, eventId, kind) {
+      tx(() => {
+        const put = (room, state) => db.prepare('INSERT OR IGNORE INTO itmaru_key_events (event_id, room_key, user_id, kind, at, notice_state) VALUES (?, ?, ?, ?, ?, ?)').run(eventId, room, userId, kind, now(), state).changes;
+        if (!put('', null)) return; const bots = new Set();
+        for (const r of S.knownRooms(userId)) { const bot = `${r.platform}:${r.botId}`; if (r.byOwner && r.kind === 'dm' && !bots.has(bot)) { bots.add(bot); put(r.roomKey, 'pending'); } }
+      });
+    },
+    keyEvent: (userId) => db.prepare("SELECT kind, at FROM itmaru_key_events WHERE user_id = ? AND room_key = '' ORDER BY rowid DESC LIMIT 1").get(userId) ?? null,
+    // 7일 안에 못 보낸 알림은 그만둔다. 보내던 중 끊긴 것은 다시 보내지 않는다
+    dueKeyNotices(prefix) {
+      db.prepare("UPDATE itmaru_key_events SET notice_state = 'unknown' WHERE notice_state = 'sending' AND notice_at < ?").run(Date.now() - 120_000);
+      return db.prepare("SELECT event_id, room_key, kind FROM itmaru_key_events WHERE notice_state = 'pending' AND substr(room_key, 1, ?) = ? AND at > ? ORDER BY rowid LIMIT 20")
+        .all(prefix.length, prefix, new Date(Date.now() - 7 * 86_400_000).toISOString()).map((r) => ({ requestId: `key-${r.event_id}`, roomKey: r.room_key, keyEvent: r.kind }));
+    },
+    markKeyNotice(eventId, prefix, state) {
+      const [to, from] = { notice_sending: ['sending', 'pending'], notice_sent: ['sent', 'sending'], notice_unknown: ['unknown', 'sending'], notice_pending: ['pending', 'sending'] }[state] ?? [];
+      if (!to) return { http: 400, code: 'bad_state' };
+      const n = db.prepare('UPDATE itmaru_key_events SET notice_state = ?, notice_at = ? WHERE event_id = ? AND notice_state = ? AND substr(room_key, 1, ?) = ?').run(to, Date.now(), eventId, from, prefix.length, prefix).changes;
+      return n ? { http: 200, state } : { http: 409, code: 'not_deliverable' };
+    },
 
     // --- 연결 ---
     link,
@@ -267,6 +290,7 @@ export function createAssistantStore(db, { tx }) {
     },
     lastDelivery: (roomKey) => db.prepare('SELECT request_id AS requestId, conversation_id AS conversationId FROM assistant_deliveries WHERE room_key = ? ORDER BY rowid DESC LIMIT 1').get(roomKey) ?? null,
     markDelivery(requestId, prefix, state) {
+      if (requestId.startsWith('key-')) return S.markKeyNotice(requestId.slice(4), prefix, state);
       const d = S.delivery(requestId);
       if (!d || !d.roomKey.startsWith(prefix)) return { http: 404, code: 'not_found' };
       const set = (to, from, tries = d.tries) => db.prepare('UPDATE assistant_deliveries SET state = ?, tries = ?, touched_at = ? WHERE request_id = ? AND state = ?').run(to, tries, Date.now(), requestId, from).changes === 1;

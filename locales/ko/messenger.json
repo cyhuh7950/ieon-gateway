@@ -176,6 +176,9 @@
   "wait.minutes": "{n}분",
   "wait.hours": "{n}시간",
   "assistant.approval": "[{label}] 승인 대기 — 비서 앱에서 승인해 주세요. 승인하면 이어서 하고, 끝나면 여기로 알려 드려요.",
+  "assistant.key_event.registered": "🔑 이 계정의 비서 연결에 쓸 잇마루 열쇠를 처음 등록했습니다. 본인이 부탁한 일이 아니면 관리자에게 알려 주세요.",
+  "assistant.key_event.replaced": "🔑 이 계정의 비서 연결에 쓰는 잇마루 열쇠를 새것으로 바꿨습니다. 본인이 부탁한 일이 아니면 관리자에게 알려 주세요.",
+  "assistant.key_event.recovered": "🔑 비서 연결을 새 열쇠로 다시 시작했습니다. 지난 대화는 이어지지 않습니다. 본인이 부탁한 일이 아니면 관리자에게 알려 주세요.",
   "assistant.reason": "비서가 알린 이유: {reason}",
   "assistant.later": "[{label}] 아직 하는 중이에요. 끝나면 여기로 알려 드려요.",
   "assistant.late": "[{label}] {answer}"

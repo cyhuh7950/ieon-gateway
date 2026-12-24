@@ -4,7 +4,7 @@
 // - 같은 messageId·같은 글은 한 번만 실행, 다른 글이면 거절.
 // IEON_A2A_SDK=<@a2a-js/sdk 폴더>를 주면 요청·응답을 공식 라이브러리(잇마루가 쓰는 것)로도 검사한다.
 import { createServer } from 'node:http';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 
 const load = async (dir, file) => import(pathToFileURL(`${dir}/dist/${file}`).href);
@@ -15,6 +15,7 @@ export async function startFakeA2a({ agents = { dots: 'Dots', duet: '듀엣 비�
   const f = {
     tokens: new Set(['itm_test.caller-1']), agents: new Map(), tasks: new Map(), byMessage: new Map(), contexts: new Map(), calls: [], requests: [], executed: [], used: [], gate: null, // used: 어느 열쇠로 왔는지, gate: 붙잡아 두기(열쇠 검사 전)
     grades: {}, brokenCards: new Set(), // grades: 비서 → 카드의 등급 확장 값, brokenCards: 읽히지 않는 카드
+    prints: new Map(), moved: 0, refuseKey: null, lose: null, // prints: 지문으로 등록된 열쇠(번호 → sha256), refuseKey: 본인 교체를 이 상태 번호로 거절, lose: 참이면 이 요청에 답하지 않는다
     hold: null, // hold(비서, 글): 참이면 비서 앱의 승인을 기다린다
     refuseCancel: false, reasons: {}, // refuseCancel: 취소를 거절, reasons: 상태 → 비서가 붙인 상태 글
     cards, multiTurn, down: false, fault: null, cardUrl: null, // cardUrl: 카드가 가리키는 주소를 바꿔 본다
@@ -80,9 +81,16 @@ export async function startFakeA2a({ agents = { dots: 'Dots', duet: '듀엣 비�
     const token = String(req.headers.authorization ?? '').replace(/^Bearer /, '');
     f.used.push({ name, token, body });
     await f.gate?.(name, body, token);
-    if (!f.tokens.has(token)) return send(401, { error: 'caller_required' });
+    const holds = () => f.tokens.has(token) || (/^itm_[0-9a-f-]{36}\.[\w-]{43}$/.test(token) && f.prints.get(token.slice(4, 40)) === createHash('sha256').update(token.slice(41)).digest('hex'));
+    if (name !== 'POST /a2a/key' && f.lose?.(name)) return req.socket.destroy();
+    if (!holds()) return send(401, { error: 'caller_required' });
     const fault = f.fault?.(name, body);
     if (fault === 'before') return req.socket.destroy();
+    if (name === 'POST /a2a/key') { // 지금 열쇠를 가진 쪽만 새 지문을 등록한다. 옛 열쇠는 그 자리에서 끊긴다
+      if (f.refuseKey) return send(f.refuseKey, { error: 'key_id_taken' });
+      f.tokens.delete(token); f.prints.delete(token.slice(4, 40)); f.prints.set(body.id, body.digest);
+      return fault === 'after' ? req.socket.destroy() : typeof fault === 'number' ? send(fault, {}) : send(200, { id: body.id, expiresAt: new Date(Date.now() + 8760 * 3600_000).toISOString(), movedTasks: f.moved });
+    }
     if (fault === 429) return send(429, { jsonrpc: '2.0', id: body.id, error: { code: -32603, message: 'RATE_LIMIT_EXCEEDED' } }, { 'retry-after': '1' });
     const ids = [...f.agents.keys()];
     if (path === '/a2a/cards') return f.cards ? send(200, { cards: ids.map((id) => ({ id, name: f.agents.get(id).name, alias: null, url: `${f.url}/a2a/${id}/agent-card.json` })) }) : send(404, { error: 'not_found' });
