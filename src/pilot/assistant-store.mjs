@@ -30,14 +30,14 @@ const LINK = { linkId: 'link_id', userId: 'user_id', assistant: 'assistant', nam
   connectionId: 'connection_id', consentUrl: 'consent_url', a2aUrl: 'a2a_url', primaryContext: 'primary_context', path: 'path', capabilities: 'capabilities',
   remoteSettings: 'remote_settings', settings: 'settings', verifyId: 'verify_id', verifyNonce: 'verify_nonce', verifyTask: 'verify_task', verifySince: 'verify_since', verifyContext: 'verify_context',
   verifiedAt: 'verified_at', nextAt: 'next_at', tries: 'tries' };
-const ACCOUNT = { state: 'state', pairingId: 'pairing_id', approveUrl: 'approve_url', userCode: 'user_code', expiresAt: 'expires_at', organization: 'organization', account: 'account', mode: 'mode', error: 'error', nextAt: 'next_at', tries: 'tries' };
+const ACCOUNT = { state: 'state', pairingId: 'pairing_id', approveUrl: 'approve_url', userCode: 'user_code', expiresAt: 'expires_at', organization: 'organization', account: 'account', mode: 'mode', credentialId: 'credential_id', error: 'error', nextAt: 'next_at', tries: 'tries' };
 const JSON_COLS = new Set(['capabilities', 'remoteSettings', 'settings']);
 const TERMINAL = "('completed', 'failed', 'cancelled')";
 
 export function createAssistantStore(db, { tx }) {
   db.exec(SCHEMA);
   // A2A 표준 연결(2026-12-22): 이미 있는 표에 열 더하기
-  for (const [table, col] of [['assistant_links', 'verify_context'], ['assistant_tasks', 'steps'], ['assistant_tasks', 'sent'], ['itmaru_accounts', 'mode']]) {
+  for (const [table, col] of [['assistant_links', 'verify_context'], ['assistant_tasks', 'steps'], ['assistant_tasks', 'sent'], ['itmaru_accounts', 'mode'], ['itmaru_accounts', 'credential_id']]) {
     if (!db.prepare(`PRAGMA table_info(${table})`).all().some((c) => c.name === col)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${col} TEXT`);
   }
   const now = () => new Date().toISOString();

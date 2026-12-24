@@ -152,8 +152,10 @@ test('열쇠가 끊기면 멈춤, 새 열쇠를 넣으면 같은 연결로 돌�
   const w = await a2a(t); await w.connect('dots'); const l = (await w.assistant('dots')).link;
   w.fake.tokens.clear(); w.fake.tokens.add('itm_test.caller-2');
   await w.ask(l.conversationId, '안녕'); let v = await view(w); assert.deepEqual([v.account.state, v.account.mode], ['revoked', 'a2a']); assert.notEqual((await w.assistant('dots')).link.state, 'ready');
+  const n = w.fake.executed.length;
   assert.equal((await w.web('PUT', '/v1/assistants/account/key', { token: 'itm_test.caller-2' })).status, 200);
   await w.ready('dots'); assert.equal((await w.assistant('dots')).link.linkId, l.linkId);
+  await new Promise((r) => setTimeout(r, 150)); assert.equal(w.fake.executed.length, n); // 확인 의뢰를 다시 보내지 않는다(F52)
   assert.equal((await w.web('DELETE', '/v1/assistants/account')).status, 204);
   v = await view(w); assert.equal(v.account.state, 'none'); assert.ok(v.assistants.every((a) => !a.link));
   assert.equal(readFileSync(join(w.dir, 'itmaru-credentials.json'), 'utf8'), '{}');

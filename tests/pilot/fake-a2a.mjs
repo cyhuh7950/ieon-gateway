@@ -13,7 +13,7 @@ const CODE = { gone: -32001, notCancelable: -32002, unsupported: -32004, malform
 
 export async function startFakeA2a({ agents = { dots: 'Dots', duet: '듀엣 비서', travel: '여행 도우미' }, cards = true, multiTurn = true } = {}) {
   const f = {
-    tokens: new Set(['itm_test.caller-1']), agents: new Map(), tasks: new Map(), byMessage: new Map(), contexts: new Map(), calls: [], requests: [], executed: [],
+    tokens: new Set(['itm_test.caller-1']), agents: new Map(), tasks: new Map(), byMessage: new Map(), contexts: new Map(), calls: [], requests: [], executed: [], used: [], gate: null, // used: 어느 열쇠로 왔는지, gate: 붙잡아 두기(열쇠 검사 전)
     cards, multiTurn, down: false, fault: null, cardUrl: null, // cardUrl: 카드가 가리키는 주소를 바꿔 본다
   };
   for (const [id, name] of Object.entries(agents)) f.agents.set(randomUUID(), { id, name });
@@ -73,7 +73,10 @@ export async function startFakeA2a({ agents = { dots: 'Dots', duet: '듀엣 비�
     f.calls.push(name);
     if (f.down) return req.socket.destroy();
     if (path.startsWith('/api/')) return send(404, { error: 'not_found' });
-    if (!f.tokens.has(String(req.headers.authorization ?? '').replace(/^Bearer /, ''))) return send(401, { error: 'caller_required' });
+    const token = String(req.headers.authorization ?? '').replace(/^Bearer /, '');
+    f.used.push({ name, token, body });
+    await f.gate?.(name, body, token);
+    if (!f.tokens.has(token)) return send(401, { error: 'caller_required' });
     const fault = f.fault?.(name, body);
     if (fault === 'before') return req.socket.destroy();
     if (fault === 429) return send(429, { jsonrpc: '2.0', id: body.id, error: { code: -32603, message: 'RATE_LIMIT_EXCEEDED' } }, { 'retry-after': '1' });
@@ -91,6 +94,7 @@ export async function startFakeA2a({ agents = { dots: 'Dots', duet: '듀엣 비�
   });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   f.url = `http://127.0.0.1:${server.address().port}`;
+  f.cardUrlOf = (id) => `${f.url}/a2a/${[...f.agents].find(([, v]) => v.id === id)[0]}/agent-card.json`;
   f.finish = (word, answerText) => { for (const t of f.tasks.values()) if (t.state === 'WORKING' && f.executed.some((e) => e.contextId === t.contextId && e.text.includes(word))) { t.state = 'COMPLETED'; t.answer = answerText; } };
   f.close = () => { server.closeAllConnections(); return new Promise((r) => server.close(r)); };
   return f;

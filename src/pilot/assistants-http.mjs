@@ -40,15 +40,15 @@ export function createAssistantRoutes({ assistants, store, json, readJson }) {
     if (principal.appId !== 'app_web' || principal.bot || principal.viaMessenger || appDevice) { json(res, 403, { error: 'admin_only' }); return true; }
     const u = principal.userId;
     if (path === '/v1/assistants') {
-      if (req.method === 'GET') { json(res, 200, { ...assistants.view(u), ...(isAdmin ? { itmaruUrl: assistants.baseUrl() } : {}) }); return true; }
+      if (req.method === 'GET') { json(res, 200, { ...assistants.view(u), keyEntry: isAdmin, ...(isAdmin ? { itmaruUrl: assistants.baseUrl() } : {}) }); return true; }
       if (req.method === 'POST') { const r = await assistants.connect(u, String((await readJson(req)).assistant ?? '')); reply(res, r, r.link && { linkId: r.link.linkId }); return true; }
     }
     if (path === '/v1/assistants/account') {
       if (req.method === 'POST') { const a = await assistants.startAccount(u); assistants.tick(); json(res, 200, { state: a.state, approveUrl: a.approveUrl, userCode: a.userCode, error: a.error }); return true; }
       if (req.method === 'DELETE') { assistants.unpair(u); json(res, 204); return true; }
     }
-    // A2A 표준 길: 잇마루에서 받은 호출 열쇠. 열쇠는 비밀 파일에만 두고 다시 보이지 않는다
-    if (path === '/v1/assistants/account/key' && req.method === 'PUT') { const r = await assistants.useKey(u, (await readJson(req)).token); reply(res, r, { count: r.count }); return true; }
+    // A2A 표준 길: 잇마루에서 받은 호출 열쇠. 열쇠는 비밀 파일에만 두고 다시 보이지 않는다. 가입자의 열쇠는 관리자가 보호 폴더로 넣는다(F52)
+    if (path === '/v1/assistants/account/key' && req.method === 'PUT') { if (!isAdmin) { json(res, 403, { error: 'admin_only' }); return true; } const r = await assistants.useKey(u, (await readJson(req)).token); reply(res, r, { count: r.count }); return true; }
     if (path === '/v1/assistants/server' && req.method === 'PUT') {
       if (!isAdmin) { json(res, 403, { error: 'admin_only' }); return true; }
       const v = String((await readJson(req)).url ?? '').trim();

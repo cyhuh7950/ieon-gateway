@@ -116,6 +116,7 @@
   "a2a_bad_card": "The assistant's card doesn't match the standard Ieon uses (A2A 1.0).",
   "a2a_no_card": "No assistant card was found on this server. Check the address.",
   "assistant_auth_needed": "The assistant needs another sign-in or consent. Finish it in the assistant's app or in Itmaru, then try again.",
+  "assistant_not_registered": "Paused: the current key can't use this assistant. Tell your administrator.",
   "assistant_context_gone": "The assistant no longer has this conversation, so this wasn't sent. Send it again to start a new one.",
   "call_name_taken": "Another assistant uses that name.",
   "bad_call_name": "Up to 5 names, each up to 20 letters or digits.",

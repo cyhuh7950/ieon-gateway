@@ -14,23 +14,26 @@ export async function until(fn, ms = 6000) {
 }
 const TIMING = { tickMs: 20, pairMs: 20, stepMs: 20, pollMs: 20, pollMaxMs: 60, retryMs: 20, retryMaxMs: 100, healthMs: 60_000, misses: 3 };
 
-export async function world(t, { fake: fakeOpts, timing, start = () => startFakeItmaru(fakeOpts) } = {}) {
+export async function world(t, { fake: fakeOpts, timing, members = [], start = () => startFakeItmaru(fakeOpts) } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'ieon-pa-'));
   const fake = await start();
   const config = { dbPath: join(dir, 'pilot.db'), itmaruUrl: fake.url, assistantTiming: { ...TIMING, ...timing }, schedulesOff: true,
-    users: [{ tokenSha256: sha('web'), userId: 'u_sinsan', appId: 'app_web' }, { tokenSha256: sha('msg'), userId: 'u_sinsan', appId: 'app_messenger' }],
+    users: [{ tokenSha256: sha('web'), userId: 'u_sinsan', appId: 'app_web' }, { tokenSha256: sha('msg'), userId: 'u_sinsan', appId: 'app_messenger' },
+      ...members.map((u) => ({ tokenSha256: sha(`web:${u}`), userId: u, appId: 'app_web' }))],
     devices: [{ tokenSha256: sha('dev'), hostId: 'h_sinsan' }],
     bindings: [{ conversationId: 'c_codex', ownerUserId: 'u_sinsan', appIds: ['app_web', 'app_messenger'], hostId: 'h_sinsan', engine: 'codex_thread', sessionRef: 'ref-codex' }] };
   let app; let base;
   const boot = async () => { app = createApp(config); base = `http://127.0.0.1:${await app.listen(0)}`; };
   await boot();
+  for (const u of members) { app.store.addUser(u, `${u}@example.com`, 'x'); app.store.setUserStatus(u, 'approved'); } // 승인된 가입자
   t.after(async () => { await app.close(); await fake.close(); rmSync(dir, { recursive: true, force: true }); });
   const call = async (token, method, path, body, headers = {}) => {
     const r = await fetch(base + path, { method, headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json', ...headers }, body: body === undefined ? undefined : JSON.stringify(body) });
     return { status: r.status, body: r.status === 204 ? null : await r.json() };
   };
   const w = {
-    dir, fake, call, web: (...a) => call('web', ...a),
+    dir, fake, call, web: (...a) => call('web', ...a), as: (u) => (...a) => call(`web:${u}`, ...a),
+    adopt: (token) => w.web('PUT', '/v1/assistants/account/key', { token }),
     get app() { return app; }, get base() { return base; },
     restart: async () => { await app.close(); await boot(); },
     assistant: async (id) => (await w.web('GET', '/v1/assistants')).body.assistants.find((a) => a.assistant === id),

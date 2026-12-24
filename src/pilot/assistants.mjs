@@ -39,7 +39,26 @@ export function createAssistants({ store, secrets, url: defaultUrl = DEFAULT_ITM
   const plain = (task, c) => !has(c, 'lookup') || (task?.kind === 'collaboration' && !has(c, 'collaborations'));
   const dedupes = (l, c) => !std(c) || l.path === 'itmaru_a2a'; // 같은 messageId를 한 번만 실행한다고 보장하는 상대(잇마루)
   const paired = (userId) => A.account(userId)?.state === 'paired' && Boolean(cred(userId));
-  const available = (l) => Boolean(l) && l.state === 'ready' && paired(l.userId) && Boolean(secrets.get(linkKey(l.linkId)));
+  // 표준 길의 열쇠는 사람마다 하나라 언제나 계정에서 읽는다. 전용 API 길만 연결마다 열쇠가 있다.
+  const tokenOf = (l) => { const c = cred(l.userId); return std(c) ? c.token : secrets.get(linkKey(l.linkId)); };
+  const available = (l) => Boolean(l) && l.state === 'ready' && paired(l.userId) && Boolean(tokenOf(l));
+  // 열쇠를 쓰는 호출은 모두 여기를 지난다. 기다리는 사이 열쇠가 바뀌어 옛 열쇠가 거절된 것이면(실행 전 거절) 새 열쇠로 같은 요청을 다시 한다.
+  const inflight = new Map(); // 열쇠 → 그 열쇠로 나가 있는 요청들
+  async function withToken(userId, fn, pick = (c) => c.token) {
+    for (;;) {
+      const c = cred(userId); const token = c ? pick(c) : null;
+      if (!token) throw new ItmaruError('itmaru_unauthorized', { definite: true });
+      const p = fn(c, token); const set = inflight.get(token) ?? new Set(); inflight.set(token, set.add(p));
+      try { return await p; } catch (e) {
+        if (e?.code !== 'itmaru_unauthorized') throw e;
+        const now = cred(userId);
+        if (std(c) && std(now) && now.token !== token) continue;
+        e.token = token; throw e; // 어느 열쇠가 거절됐는지
+      } finally { set.delete(p); if (!set.size) inflight.delete(token); }
+    }
+  }
+  const forLink = (l, fn) => withToken(l.userId, fn, () => tokenOf(l));
+  async function idle(token) { while (inflight.get(token)?.size) await Promise.allSettled([...inflight.get(token)]); }
   const alive = () => { if (closed) throw new Superseded(); };
   const backoff = (tries) => Math.min(T.retryMs * 2 ** Math.min(tries, 10), T.retryMaxMs);
   const callNames = (l) => l.callName.split(',').filter(Boolean);
@@ -67,7 +86,8 @@ export function createAssistants({ store, secrets, url: defaultUrl = DEFAULT_ITM
   };
 
   // --- 잇마루 짝맺기 ---
-  const revoked = (userId) => { A.saveAccount(userId, { state: 'revoked', error: 'itmaru_unauthorized' }); secrets.drop(acctKey(userId)); log({ event: 'itmaru_account', state: 'revoked' }); };
+  // 거절된 열쇠가 지금 열쇠일 때만 끊는다(늦게 온 옛 열쇠의 거절이 새 열쇠를 지우지 않게)
+  const revoked = (userId, used) => { if (!used || cred(userId)?.token !== used) return; A.saveAccount(userId, { state: 'revoked', error: 'itmaru_unauthorized' }); secrets.drop(acctKey(userId)); log({ event: 'itmaru_account', state: 'revoked' }); };
   const starting = new Map(); // 비서 둘을 연달아 연결해도 허용 창은 하나
   function startAccount(userId) {
     if (!starting.has(userId)) starting.set(userId, openPairing(userId).finally(() => starting.delete(userId)));
@@ -88,12 +108,20 @@ export function createAssistants({ store, secrets, url: defaultUrl = DEFAULT_ITM
       return A.saveAccount(userId, { state: 'failed', error: e.code, approveUrl: null, userCode: null, pairingId: null });
     }
   }
-  // 짝이 끊겼다 다시 맺어지면 이전 연결 열쇠는 무효다 → 새로 받고 다시 확인한다
+  // 전용 API: 짝이 끊겼다 다시 맺어지면 이전 연결 열쇠는 무효다 → 새로 받고 다시 확인한다
   function reconnect(userId, step) {
     for (const l of A.links(userId)) if (l.state === 'ready' || l.state === 'checking') A.saveLink(l.linkId, { state: 'connecting', step, seq: l.seq + 1, verifyId: null, verifyTask: null, verifyContext: null, nextAt: 0, tries: 0 }); else A.saveLink(l.linkId, { nextAt: 0 });
   }
+  // 표준 길에서 열쇠를 바꿈: 같은 카드가 있으면 연결·대화를 그대로 두고(확인 의뢰 없음), 없는 카드의 연결만 멈춘다
+  function keepLinks(userId, list) {
+    for (const l of A.links(userId)) {
+      if (l.state === 'removing' || !l.connectionId) { A.saveLink(l.linkId, { nextAt: 0 }); continue; }
+      if (!list.some((x) => x.cardUrl === l.connectionId)) { A.saveLink(l.linkId, { state: 'failed', error: 'assistant_not_registered', nextAt: 0, tries: 0 }); log({ event: 'assistant_link', assistant: l.assistant, state: 'failed', error: 'assistant_not_registered' }); } else if (l.state === 'failed' && l.error === 'assistant_not_registered' && l.verifiedAt) A.saveLink(l.linkId, { state: 'ready', step: 'ready', error: null, nextAt: 0, tries: 0 });
+      else A.saveLink(l.linkId, { nextAt: 0 });
+    }
+  }
   // A2A 표준 길: 잇마루에서 받은 호출 열쇠 하나로. 열쇠로 카드 목록을 실제로 읽어 본 뒤에만 저장한다.
-  async function useKey(userId, raw) {
+  async function useKey(userId, raw, { credentialId = null } = {}) {
     const token = String(raw ?? '').trim().replace(/^Bearer\s+/i, '');
     if (!/^[\x21-\x7e]{8,4000}$/.test(token)) return { http: 400, code: 'a2a_bad_key' };
     if (cred(userId) && !std(cred(userId))) return { http: 409, code: 'itmaru_already_paired' };
@@ -104,10 +132,11 @@ export function createAssistants({ store, secrets, url: defaultUrl = DEFAULT_ITM
     }
     alive();
     secrets.set(acctKey(userId), { base, token, mode: 'a2a' }); secrets.drop(pairKey(userId));
-    A.saveAccount(userId, { state: 'paired', mode: 'a2a', organization: null, account: null, error: null, approveUrl: null, userCode: null, pairingId: null });
-    catalogs.set(userId, { at: Date.now(), list: identify(list), error: null });
+    A.saveAccount(userId, { state: 'paired', mode: 'a2a', credentialId, organization: null, account: null, error: null, approveUrl: null, userCode: null, pairingId: null });
+    const items = identify(list);
+    catalogs.set(userId, { at: Date.now(), list: items, error: null });
     log({ event: 'itmaru_account', state: 'paired', mode: 'a2a' });
-    reconnect(userId, 'account');
+    keepLinks(userId, items);
     setImmediate(tick);
     return { http: 200, count: list.length };
   }
@@ -145,15 +174,16 @@ export function createAssistants({ store, secrets, url: defaultUrl = DEFAULT_ITM
     }
   }
   async function loadCatalog(userId) {
-    const c = cred(userId);
-    if (!c) return null;
+    if (!cred(userId)) return null;
     try {
-      const list = std(c) ? identify(await client.standard.catalog(c.base, c.token)) : await client.catalog(c.base, c.token);
+      let used; const raw = await withToken(userId, (c, token) => { used = c; return via(c).catalog(c.base, token); });
+      if (cred(userId)?.token !== used.token) return catalogs.get(userId)?.list ?? null; // 그사이 열쇠가 바뀜 → 새 열쇠로 읽은 목록을 쓴다
+      const list = std(used) ? identify(raw) : raw;
       catalogs.set(userId, { at: Date.now(), list, error: null });
       return list;
     } catch (e) {
       if (!(e instanceof ItmaruError)) throw e;
-      if (e.code === 'itmaru_unauthorized') revoked(userId);
+      if (e.code === 'itmaru_unauthorized') revoked(userId, e.token);
       catalogs.set(userId, { at: Date.now(), list: catalogs.get(userId)?.list ?? null, error: e.code });
       return null;
     }
@@ -189,13 +219,15 @@ export function createAssistants({ store, secrets, url: defaultUrl = DEFAULT_ITM
     }
     if (!c || (std(c) && !l.connectionId)) return save(l, { step: 'account', nextAt: 0 });
     if (l.step === 'register') {
-      return applyConnection(l, l.connectionId ? await via(c).connection(c.base, c.token, l.connectionId)
+      return applyConnection(l, l.connectionId ? await withToken(l.userId, (x, token) => via(x).connection(x.base, token, l.connectionId))
         : await client.connect(c.base, c.token, { assistant: l.assistant, externalRef: l.linkId, settings: l.remoteSettings, idem: `${l.linkId}_r${l.seq}` }));
     }
     if (l.step === 'credential') {
-      const token = await via(c).credential(c.base, c.token, l.connectionId, `${l.linkId}_c${l.seq}`);
-      save(l, {}); // 그사이 해제됐으면 열쇠를 남기지 않는다
-      secrets.set(linkKey(l.linkId), token);
+      if (!std(c)) {
+        const token = await client.credential(c.base, c.token, l.connectionId, `${l.linkId}_c${l.seq}`);
+        save(l, {}); // 그사이 해제됐으면 열쇠를 남기지 않는다
+        secrets.set(linkKey(l.linkId), token);
+      }
       return save(l, { step: 'verify', verifyId: null, verifyTask: null, verifyContext: null, nextAt: 0 });
     }
     return verify(l, c);
@@ -210,17 +242,16 @@ export function createAssistants({ store, secrets, url: defaultUrl = DEFAULT_ITM
   // 등록됐다는 말만 믿지 않고 실제 A2A로 표식을 보내 답을 받는다.
   // 표준 길은 이어지는 대화가 되는지도 알 수 없으므로, 같은 대화로 한 번 더 물어 표식을 기억하는지 본다(안 되면 새 글마다 대화 번호 없이 보낸다).
   async function verify(l, c) {
-    const token = secrets.get(linkKey(l.linkId));
-    if (!token) return save(l, { step: 'credential', seq: l.seq + 1, nextAt: 0 });
+    if (!tokenOf(l)) return save(l, { step: 'credential', seq: l.seq + 1, nextAt: 0 });
     if (!l.verifyId) l = save(l, { verifyId: `chk_${randomUUID()}`, verifyNonce: `IEON-${randomBytes(6).toString('hex')}`, verifyTask: null, verifySince: Date.now() });
     const again = Boolean(l.verifyContext);
     if (Date.now() - l.verifySince > T.verifyMs) return again ? ready(l, 'unsupported') : failLink(l, 'assistant_check_timeout');
     let v;
-    if (l.verifyTask) v = await via(c).getTask(l, token, l.verifyTask);
+    if (l.verifyTask) v = await forLink(l, (x, token) => via(x).getTask(l, token, l.verifyTask));
     else {
       try {
-        v = await via(c).sendMessage(l, token, again ? { messageId: l.verifyId, text: t('assistants.check_again'), contextId: l.verifyContext }
-          : { messageId: l.verifyId, text: t('assistants.check_text', { code: l.verifyNonce }), ...(std(c) ? {} : { metadata: { 'itmaru.purpose': 'connection_check' } }) });
+        v = await forLink(l, (x, token) => via(x).sendMessage(l, token, again ? { messageId: l.verifyId, text: t('assistants.check_again'), contextId: l.verifyContext }
+          : { messageId: l.verifyId, text: t('assistants.check_text', { code: l.verifyNonce }), ...(std(c) ? {} : { metadata: { 'itmaru.purpose': 'connection_check' } }) }));
       } catch (e) {
         if (again && e.definite && !TRANSIENT.has(e.code) && e.code !== 'itmaru_unauthorized') return ready(l, 'unsupported');
         if (!(e instanceof ItmaruError) || e.definite) throw e;
@@ -246,7 +277,7 @@ export function createAssistants({ store, secrets, url: defaultUrl = DEFAULT_ITM
   async function health(l) {
     const c = cred(l.userId);
     if (!c) return save(l, { nextAt: Date.now() + T.healthMs });
-    const r = await via(c).connection(c.base, c.token, l.connectionId);
+    const r = await withToken(l.userId, (x, token) => via(x).connection(x.base, token, l.connectionId));
     if (r.state !== 'ready') return applyConnection(l, r);
     return save(l, { a2aUrl: r.a2aUrl, capabilities: std(c) ? l.capabilities : r.capabilities, remoteSettings: r.settings, error: null, tries: 0, nextAt: Date.now() + T.healthMs });
   }
@@ -265,6 +296,7 @@ export function createAssistants({ store, secrets, url: defaultUrl = DEFAULT_ITM
   async function advance(id) {
     const l = A.link(id);
     if (!l) return;
+    const c0 = cred(l.userId);
     try {
       if (l.state === 'removing') await removeRemote(l);
       else if (l.state === 'ready') await health(l);
@@ -278,7 +310,7 @@ export function createAssistants({ store, secrets, url: defaultUrl = DEFAULT_ITM
       if (e.code === 'itmaru_unauthorized') {
         // 확인 단계의 401은 연결 열쇠, 그 밖은 짝맺기 열쇠의 문제다. 짝이 끊기면 다시 맺을 때까지 기다린다.
         if (cur.step === 'verify' && cur.state === 'checking' && cur.tries < 3 && !std(cred(cur.userId))) return void save(cur, { step: 'credential', seq: cur.seq + 1, verifyId: null, verifyTask: null, tries: cur.tries + 1, nextAt: Date.now() + T.stepMs });
-        revoked(cur.userId);
+        revoked(cur.userId, std(c0) ? e.token : c0?.token);
         return void save(cur, { nextAt: cur.state === 'removing' ? 0 : Date.now() + T.stepMs });
       }
       if (cur.state === 'removing' || TRANSIENT.has(e.code)) return void save(cur, { error: e.code, tries: cur.tries + 1, nextAt: Date.now() + (e.retryAfter ? e.retryAfter * 1000 : backoff(cur.tries)) });
@@ -302,15 +334,15 @@ export function createAssistants({ store, secrets, url: defaultUrl = DEFAULT_ITM
       : v.steps.filter((s) => s.from && s.to).map((s) => t('assistants.collab_step', { from: linkByConnection(l.userId, s.from), to: linkByConnection(l.userId, s.to), state: stateWord(s.state) }));
     return (v.text || t('assistants.empty_answer')) + (steps.length ? '\n\n' + t('assistants.collab_steps', { steps: steps.join(', ') }) : '');
   };
-  const get = (l, task, c) => (isCollab(task, c) ? client.getCollab(c.base, c.token, task.remoteId) : via(c).getTask(l, secrets.get(linkKey(l.linkId)), task.remoteId));
+  const get = (l, task, c) => (isCollab(task, c) ? withToken(l.userId, (x, token) => client.getCollab(x.base, token, task.remoteId)) : forLink(l, (x, token) => via(x).getTask(l, token, task.remoteId)));
 
   async function runJob(l, job) {
     const { requestId } = job;
     const conversationId = store.requestConversation(requestId);
     const conv = A.conv(conversationId);
     let task = A.task(requestId) ?? A.addTask({ requestId, linkId: l.linkId, conversationId });
-    const c = cred(l.userId); const token = secrets.get(linkKey(l.linkId));
-    if (!c || !token) return failed(l, requestId, 'assistant_not_ready');
+    const c = cred(l.userId);
+    if (!c || !tokenOf(l)) return failed(l, requestId, 'assistant_not_ready');
     let v;
     try {
       if (plain(task, c)) {
@@ -320,13 +352,13 @@ export function createAssistants({ store, secrets, url: defaultUrl = DEFAULT_ITM
       } else if (task.kind === 'collaboration') {
         const others = task.participants.map((id) => A.link(id)).filter(available).map((x) => x.connectionId);
         if (others.length !== task.participants.length) return failed(l, requestId, 'assistant_not_ready');
-        v = await client.collaborate(c.base, c.token, { messageId: requestId, initiatorConnectionId: l.connectionId, participantConnectionIds: others, message: job.question, ...(conv.contextId ? { contextId: conv.contextId } : {}), maxSteps: l.settings.maxSteps });
-      } else v = await client.sendMessage(l, token, { messageId: requestId, text: job.question, contextId: conv.contextId, taskId: conv.pendingTask });
+        v = await withToken(l.userId, (x, token) => client.collaborate(x.base, token, { messageId: requestId, initiatorConnectionId: l.connectionId, participantConnectionIds: others, message: job.question, ...(conv.contextId ? { contextId: conv.contextId } : {}), maxSteps: l.settings.maxSteps }));
+      } else v = await forLink(l, (_, token) => client.sendMessage(l, token, { messageId: requestId, text: job.question, contextId: conv.contextId, taskId: conv.pendingTask }));
     } catch (e) {
       if (!(e instanceof ItmaruError)) throw e;
       alive();
       if (!e.definite) return recover(requestId);
-      if (e.code === 'itmaru_unauthorized') badCredential(l, task);
+      if (e.code === 'itmaru_unauthorized') badCredential(l, task, e.token);
       return failed(l, requestId, refused(conversationId, e.code, c));
     }
     alive();
@@ -360,7 +392,7 @@ export function createAssistants({ store, secrets, url: defaultUrl = DEFAULT_ITM
       A.setSent(requestId, sent); task = A.task(requestId);
     }
     const { text, contextId, taskId } = task.sent;
-    return via(cred(l.userId)).sendMessage(l, secrets.get(linkKey(l.linkId)), { messageId: requestId, text, contextId, taskId });
+    return forLink(l, (c, token) => via(c).sendMessage(l, token, { messageId: requestId, text, contextId, taskId }));
   }
   async function gather(l, requestId) {
     const task = A.task(requestId);
@@ -371,18 +403,18 @@ export function createAssistants({ store, secrets, url: defaultUrl = DEFAULT_ITM
     await Promise.all(steps.map(async (s, i) => {
       let wait = T.pollMs; let misses = 0;
       while (!DONE.has(s.state)) {
-        const p = A.link(s.linkId); const token = secrets.get(linkKey(s.linkId));
-        if (!p || !available(p) || !token) { s.state = s.remoteId ? 'unknown' : 'failed'; break; }
-        if (stopped()) { if (s.remoteId) await via(cred(l.userId)).cancelTask(p, token, s.remoteId).catch(() => {}); s.state = 'canceled'; break; }
+        const p = A.link(s.linkId);
+        if (!available(p)) { s.state = s.remoteId ? 'unknown' : 'failed'; break; }
+        if (stopped()) { if (s.remoteId) await forLink(p, (c, token) => via(c).cancelTask(p, token, s.remoteId)).catch(() => {}); s.state = 'canceled'; break; }
         try {
-          const v = s.remoteId ? await via(cred(l.userId)).getTask(p, token, s.remoteId)
-            : await via(cred(l.userId)).sendMessage(p, token, { messageId: `${requestId}_p${i + 1}`, text: t('assistants.collab_ask', { name: l.name, question: task.sent.question }) });
+          const v = s.remoteId ? await forLink(p, (c, token) => via(c).getTask(p, token, s.remoteId))
+            : await forLink(p, (c, token) => via(c).sendMessage(p, token, { messageId: `${requestId}_p${i + 1}`, text: t('assistants.collab_ask', { name: l.name, question: task.sent.question }) }));
           misses = 0; s.remoteId = v.remoteId ?? s.remoteId; s.state = v.state;
           if (DONE.has(v.state)) s.text = v.text;
         } catch (e) {
           if (!(e instanceof ItmaruError)) throw e;
           misses += 1;
-          if (e.code === 'itmaru_unauthorized') { badCredential(p, null); s.state = s.remoteId ? 'unknown' : 'failed'; } else if (e.definite && !TRANSIENT.has(e.code)) s.state = s.remoteId ? 'unknown' : 'failed';
+          if (e.code === 'itmaru_unauthorized') { badCredential(p, null, e.token); s.state = s.remoteId ? 'unknown' : 'failed'; } else if (e.definite && !TRANSIENT.has(e.code)) s.state = s.remoteId ? 'unknown' : 'failed';
           else if (misses >= T.misses || (!s.remoteId && !dedupes(p, cred(l.userId)) && !e.definite)) s.state = 'unknown'; // 한 번 실행을 보장하지 않는 상대에게는 다시 보내지 않는다
           if (e.retryAfter) wait = Math.max(wait, Math.min(e.retryAfter * 1000, 60_000));
         }
@@ -397,11 +429,12 @@ export function createAssistants({ store, secrets, url: defaultUrl = DEFAULT_ITM
     return true;
   }
   // 열쇠가 거절됨: 협업은 짝맺기 열쇠, 업무는 연결 열쇠
-  const badCredential = (l, task) => {
+  const badCredential = (l, task, used) => {
     const c = cred(l.userId);
-    if (std(c) || isCollab(task, c)) return revoked(l.userId);
+    if (!c) return;
+    if (std(c) || isCollab(task, c)) return revoked(l.userId, used);
     const cur = A.link(l.linkId);
-    if (cur?.state === 'ready') A.saveLink(l.linkId, { state: 'checking', step: 'credential', seq: cur.seq + 1, nextAt: 0, tries: 0 });
+    if (tokenOf(l) === used && cur?.state === 'ready') A.saveLink(l.linkId, { state: 'checking', step: 'credential', seq: cur.seq + 1, nextAt: 0, tries: 0 });
   };
 
   // 보낸 응답을 잃었거나 다시 켰을 때: 다시 보내지 않고 그 번호의 업무가 있는지 묻는다
@@ -435,7 +468,7 @@ export function createAssistants({ store, secrets, url: defaultUrl = DEFAULT_ITM
     } catch (e) {
       if (!(e instanceof ItmaruError)) throw e;
       alive();
-      if (e.code === 'itmaru_unauthorized') { if (task.remoteId) badCredential(l, task); else revoked(l.userId); }
+      if (e.code === 'itmaru_unauthorized') { if (task.remoteId) badCredential(l, task, e.token); else revoked(l.userId, e.token ?? c.token); }
       nextReconcile.set(requestId, { at: Date.now() + backoff(nextReconcile.get(requestId)?.n ?? 0), n: (nextReconcile.get(requestId)?.n ?? 0) + 1 });
       const st = A.request(requestId);
       const gone = ['assistant_task_gone', 'assistant_outcome_unknown'].includes(e.code);
@@ -466,7 +499,7 @@ export function createAssistants({ store, secrets, url: defaultUrl = DEFAULT_ITM
       if (st.stopRequested && !cancelled && task.remoteId && c) {
         cancelled = true;
         try {
-          v = isCollab(task, c) ? await client.cancelCollab(c.base, c.token, task.remoteId) : await via(c).cancelTask(l, secrets.get(linkKey(l.linkId)), task.remoteId);
+          v = isCollab(task, c) ? await client.cancelCollab(c.base, c.token, task.remoteId) : await forLink(l, (x, token) => via(x).cancelTask(l, token, task.remoteId));
           continue;
         } catch (e) { if (!(e instanceof ItmaruError)) throw e; if (notYet(e)) cancelled = false; } // 멈출 수 없다고 하면 끝까지 지켜본다
       }
@@ -479,7 +512,7 @@ export function createAssistants({ store, secrets, url: defaultUrl = DEFAULT_ITM
       try { v = await get(l, task, c2); misses = 0; } catch (e) {
         if (!(e instanceof ItmaruError)) throw e;
         alive(); v = null;
-        if (e.code === 'itmaru_unauthorized') { badCredential(l, task); return unknown(l, requestId, 'itmaru_unreachable'); }
+        if (e.code === 'itmaru_unauthorized') { badCredential(l, task, e.token); return unknown(l, requestId, 'itmaru_unreachable'); }
         if (e.definite && e.code !== 'itmaru_busy') return unknown(l, requestId, e.code);
         if (e.retryAfter) wait = Math.max(wait, e.retryAfter * 1000);
         misses += 1;
@@ -534,7 +567,7 @@ export function createAssistants({ store, secrets, url: defaultUrl = DEFAULT_ITM
       if (l.state !== 'failed' && l.nextAt <= now) once(`link:${l.linkId}`, () => advance(l.linkId));
       if (l.state === 'removing' || !cred(l.userId)) continue;
       if (available(l)) for (let job = store.claim(l.hostId); job; job = store.claim(l.hostId)) { const j = job; once(`req:${j.requestId}`, () => runJob(l, j)); }
-      if (secrets.get(linkKey(l.linkId))) for (const id of A.toReconcile(l.linkId)) if ((nextReconcile.get(id)?.at ?? 0) <= now) once(`req:${id}`, () => recover(id));
+      if (tokenOf(l)) for (const id of A.toReconcile(l.linkId)) if ((nextReconcile.get(id)?.at ?? 0) <= now) once(`req:${id}`, () => recover(id));
     }
     // 짝을 끊을 때 잇마루에 닿지 않았던 열쇠: 닿을 때까지 무효로 만들기를 다시 한다
     for (const o of orphans.list()) if (o.at <= now) once(`orphan:${o.id}`, () => dropOrphan(o));
@@ -549,11 +582,12 @@ export function createAssistants({ store, secrets, url: defaultUrl = DEFAULT_ITM
     alive();
     orphans.save(done ? orphans.list().filter((x) => x.id !== o.id) : orphans.list().map((x) => (x.id === o.id ? { ...x, n: x.n + 1, at: Date.now() + backoff(x.n) } : x)));
   }
+  for (const l of A.links()) if (std(cred(l.userId))) secrets.drop(linkKey(l.linkId)); // 예전 판이 연결마다 남긴 사본
   const timer = setInterval(tick, T.tickMs); timer.unref?.();
   const own = (userId, linkId) => { const l = A.link(linkId); return l && l.userId === userId ? l : null; };
 
   return {
-    tick, poke, pokeAll, available: (hostId) => available(A.link(String(hostId).slice(HOST_PREFIX.length))), isAssistantHost, startAccount, useKey, baseUrl,
+    tick, poke, pokeAll, available: (hostId) => available(A.link(String(hostId).slice(HOST_PREFIX.length))), isAssistantHost, startAccount, useKey, idle, baseUrl,
     // 이 대화를 이 메신저 방에서 볼 때 붙는 정보(부르는 이름·방 종류)
     roomView(principal, conversationId) {
       const g = principal.room ? A.roomGrant(principal.room, conversationId) : null; const l = g && A.link(g.linkId);
