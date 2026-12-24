@@ -14,7 +14,7 @@ import { ASSISTANT_ENGINE, HOST_PREFIX, isAssistantHost } from './assistant-stor
 export const ASSISTANTS = Object.freeze(['dots', 'duet', 'pickle', 'muse', 'bird']);
 export const DEFAULT_ITMARU_URL = 'https://itmaru.sinsan.kr';
 export const isAssistant = (c) => c?.engine === ASSISTANT_ENGINE;
-const TIMING = { tickMs: 2000, pairMs: 3000, stepMs: 3000, pollMs: 1000, quickMs: 180_000, pollMaxMs: 15_000, askMaxMs: 300_000, livePollMs: 15_000, subIdleMs: 45_000, subGoodMs: 30_000, fileMaxMs: 300_000, retryMs: 5000, retryMaxMs: 300_000, sweepMs: 60_000, healthMs: 300_000, verifyMs: 300_000, catalogMs: 60_000, misses: 5, resendMs: 300_000, abandonMs: 6 * 86_400_000, slowAfterMs: 600_000, slowPollMs: 60_000 }; // abandonMs: 연결기·잇마루의 7일 기한보다 먼저 닫는다
+const TIMING = { tickMs: 2000, pairMs: 3000, stepMs: 3000, pollMs: 1000, quickMs: 180_000, pollMaxMs: 15_000, askMaxMs: 300_000, livePollMs: 15_000, subIdleMs: 45_000, subGoodMs: 30_000, fileMaxMs: 300_000, retryMs: 5000, retryMaxMs: 300_000, sweepMs: 60_000, fileBusyMs: 120_000, healthMs: 300_000, verifyMs: 300_000, catalogMs: 60_000, misses: 5, resendMs: 300_000, abandonMs: 6 * 86_400_000, slowAfterMs: 600_000, slowPollMs: 60_000 }; // abandonMs: 연결기·잇마루의 7일 기한보다 먼저 닫는다
 const TRANSIENT = new Set(['itmaru_unreachable', 'itmaru_busy', 'itmaru_bad_response']);
 const DONE = new Set(['completed', 'failed', 'rejected', 'canceled', 'unknown', 'input_required']); // 더 기다릴 것이 없는 상태. auth_required는 비서 앱의 승인을 기다리는 중(F52)
 // 결정·멈추기를 아직 전하지 못한 것(닿지 않음·바쁨·열쇠 문제) → 다음 차례에 다시 전한다
@@ -517,7 +517,17 @@ export function createAssistants({ store, secrets, url: defaultUrl = DEFAULT_ITM
       A.setSent(requestId, sent); task = A.task(requestId);
     }
     const { text, contextId, taskId } = task.sent; const files = filesFor(requestId);
-    const send = (ctx) => forLink(l, (c, token) => via(c).sendMessage(l, token, { messageId: requestId, text, files, contextId: ctx, taskId }));
+    const once1 = (ctx) => forLink(l, (c, token) => via(c).sendMessage(l, token, { messageId: requestId, text, files, contextId: ctx, taskId }));
+    // 잇마루는 큰 요청을 동시에 몇 건만 받는다. 429는 받지 않았다는 답이므로, 파일이 있으면 잠시 기다렸다 같은 번호로 이어 보낸다
+    const send = async (ctx) => {
+      for (const until = Date.now() + T.fileBusyMs; ;) {
+        try { return await once1(ctx); } catch (e) {
+          const wait = Math.min(Math.max((e.retryAfter ?? 1) * 1000, T.pollMs), 30_000);
+          if (!files.length || !(e instanceof ItmaruError) || e.code !== 'itmaru_busy' || Date.now() + wait > until || A.request(requestId)?.stopRequested) throw e;
+          await new Promise((r) => setTimeout(r, wait)); alive();
+        }
+      }
+    };
     try { return await send(contextId); } catch (e) {
       // 이어지는 대화를 받지 않는 비서(실행 전에 분명히 거절): 그렇게 적어 두고 새 대화로 한 번 보낸다
       if (!(e instanceof ItmaruError) || !e.definite || e.code !== 'assistant_unsupported_op' || !contextId || taskId || !std(cred(l.userId))) throw e;

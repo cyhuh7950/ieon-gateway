@@ -121,6 +121,7 @@ export async function startFakeA2a({ agents = { dots: 'Dots', duet: '듀엣 비�
       f.tokens.delete(token); f.prints.delete(token.slice(4, 40)); f.prints.set(body.id, body.digest);
       return fault === 'after' ? req.socket.destroy() : typeof fault === 'number' ? send(fault, {}) : send(200, { id: body.id, expiresAt: new Date(Date.now() + 8760 * 3600_000).toISOString(), movedTasks: f.moved });
     }
+    if (fault === 'limit') return send(200, { jsonrpc: '2.0', id: body.id, error: { code: -32602, message: 'Invalid params', data: [{ '@type': 'type.googleapis.com/google.rpc.ErrorInfo', reason: 'FILE_LIMIT_EXCEEDED', metadata: { maxBytes: '1000', maxFiles: '1' } }] } });
     if (fault === 413) return send(413, { error: 'too_large' });
     if (fault === 429) return send(429, { jsonrpc: '2.0', id: body.id, error: { code: -32603, message: 'RATE_LIMIT_EXCEEDED' } }, { 'retry-after': '1' });
     const got = path.match(/^\/a2a\/([0-9a-f-]{36})\/files\/([0-9a-f-]{36})$/);

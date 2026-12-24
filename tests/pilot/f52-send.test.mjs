@@ -85,7 +85,18 @@ test('응답을 잃으면 같은 번호·같은 파일로 되묻고 한 번만 �
 
 test('잇마루의 거절(413·종류)은 실행 안 됨으로 끝나고 다시 보내지 않으며 내용도 지운다', async (t) => {
   const s = await setup(t); s.w.fake.fault = (name) => (name === 'SendMessage' ? 413 : null); assert.match((await s.say('a', [PDF()]))[0], /20MB/); await until(async () => { s.w.app.store.assistants.sweepUploads(0); return s.left() === 0; });
+  s.w.fake.fault = (name) => (name === 'SendMessage' ? 'limit' : null); assert.match((await s.say('a2', [PDF()]))[0], /너무 크거나 많아/); assert.deepEqual(s.ran(), []);
   s.w.fake.fault = null; s.w.fake.modes = { dots: ['text/plain'] }; assert.match((await s.say('b', [PDF()]))[0], /종류/); assert.deepEqual(s.ran(), []);
+});
+
+test('잇마루가 바쁘다고 하면(429) 파일을 버리지 않고 기다렸다 한 번만 맡긴다. 글만 보낼 때는 전처럼 바로 알린다', async (t) => {
+  const s = await setup(t, { timing: { fileBusyMs: 20_000 } }); let n = 0; s.w.fake.fault = (name) => (name === 'SendMessage' && n++ < 1 ? 429 : null);
+  await s.say('요약', [PDF()]); assert.equal(s.w.fake.used.filter((x) => x.name === 'SendMessage' && x.body.params.message.parts.some((p) => p.raw)).length, 2); assert.equal(s.ran().length, 1); assert.equal(s.left(), 0);
+  n = 0; await s.say('글만'); assert.equal(n, 1); assert.equal(s.ran().length, 1);
+});
+test('계속 바쁘면 정한 시간 뒤 실행 안 됨으로 끝낸다', async (t) => {
+  const s = await setup(t, { timing: { fileBusyMs: 50 } }); s.w.fake.fault = (name) => (name === 'SendMessage' ? 429 : null); await s.say('요약', [PDF()]); assert.deepEqual(s.ran(), []);
+  assert.equal(s.sql("SELECT status FROM requests ORDER BY rowid DESC LIMIT 1")[0].status, 'failed');
 });
 
 test('웹: 올린 사람·대화가 다르거나 이미 쓴 파일은 쓸 수 없고, 같은 메시지가 다시 와도 한 번만', async (t) => {

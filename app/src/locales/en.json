@@ -107,6 +107,7 @@
   "errors.compat_unverified_engine": "Not sent: Antigravity compatible-endpoint accounts are on hold. Choose a different default Antigravity account in Settings → Accounts.",
   "errors.assistant_no_files": "This assistant can't receive files yet.",
   "errors.assistant_file_type": "Not sent. This assistant can't receive this kind of file.",
+  "errors.assistant_files_limit": "Itmaru didn't accept the files: too large or too many.",
   "errors.assistant_files_big": "You can send up to 20 MB of files at a time.",
   "errors.assistant_files_many": "You can send up to 10 files at a time.",
   "errors.files_gone": "Not sent. The uploaded file is no longer available. Choose it again and send.",

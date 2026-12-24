@@ -127,6 +127,7 @@ export function createItmaruClient({ timeoutMs = 30_000, fetchFn = fetch } = {})
       if (r.status === 413) throw new ItmaruError('assistant_files_big', { definite: true });
       if (r.status === 429) throw new ItmaruError('itmaru_busy', { definite: true, retryAfter: r.retryAfter }); // 받지 않았다는 답이 먼저다(본문의 오류 번호는 내부 오류 -32603으로 온다)
       if (err.code === -32603 || /DELIVERY_OUTCOME_UNKNOWN|WAIT_DEADLINE_EXCEEDED/.test(reason)) throw new ItmaruError('itmaru_unreachable'); // 결과 모름 → 조회
+      if (/FILE_LIMIT_EXCEEDED/.test(reason)) throw new ItmaruError('assistant_files_limit', { definite: true });
       throw new ItmaruError(RPC[err.code] ?? 'itmaru_rejected', { definite: true });
     }
     const body = check(r);
