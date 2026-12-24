@@ -5,11 +5,11 @@ import type { Client, PendingApproval, Task, TaskDetail } from "../lib/api";
 import { codeOf, type OnEvent } from "./common";
 import { errText } from "../lib/texts";
 
-export const TSTATE: Record<string, string> = { queued: t('app.tasks.21'), dispatching: t('app.tasks.22'), running: t('app.tasks.23'), completed: t('app.tasks.24'), failed: t('app.tasks.25'), cancelled: t('app.tasks.26'), unknown: t('app.list.14'), approval_required: t('app.tasks.27') };
+export const TSTATE: Record<string, string> = { queued: t('app.tasks.21'), dispatching: t('app.tasks.22'), running: t('app.tasks.23'), completed: t('app.tasks.24'), failed: t('app.tasks.25'), cancelled: t('app.tasks.26'), unknown: t('app.list.14'), abandoned: t('common.wait.state'), approval_required: t('app.tasks.27') };
 export const ASTATE: Record<string, string> = { handoff: t('app.tasks.28'), handoff_done: t('app.tasks.29'), handoff_dropped: t('app.tasks.30'), pending: t('app.tasks.31'), approved: t('app.tasks.32'), running: t('app.tasks.23'), completed: t('app.tasks.33'), failed: t('app.tasks.34'), unknown: t('app.tasks.35'), denied: t('app.tasks.36'), expired: t('app.tasks.37'), turn_ended: t('app.tasks.38') };
 const AKIND: Record<string, string> = { command: t('app.tasks.39'), file: t('app.tasks.40'), permissions: t('app.tasks.41') };
 const when = (s: string | null) => (s ? new Date(s).toLocaleString("ko-KR", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" }) : "");
-export const taskState = (tv: Pick<Task, "status" | "stopRequested">) => (tv.stopRequested && ["dispatching", "running"].includes(tv.status) ? t('app.tasks.42') : TSTATE[tv.status] ?? tv.status);
+export const taskState = (tv: Pick<Task, "status" | "stopRequested" | "waiting" | "canStopWaiting">) => (tv.waiting === "approval" ? t('common.wait.approval_short') : tv.stopRequested && !tv.canStopWaiting && ["dispatching", "running"].includes(tv.status) ? t('app.tasks.42') : TSTATE[tv.status] ?? tv.status);
 
 export function TasksScreen({ api, onBack, onOpenConv, onEvent, onLost }: { api: Client; onBack: () => void; onOpenConv: (conversationId: string) => void; onEvent: OnEvent; onLost: () => void }) {
   const [aps, setAps] = useState<PendingApproval[] | null>(null);
@@ -38,6 +38,7 @@ export function TasksScreen({ api, onBack, onOpenConv, onEvent, onLost }: { api:
     try { await api.stop(id); } catch (x) { const c = codeOf(x); setNote(c === "stop_unsupported" ? t('app.chat.14') : c === "not_running" ? t('app.chat.15') : errText(c)); }
     load();
   };
+  const quit = async (id: string) => { if (!confirm(t('common.wait.ask'))) return; try { await api.stopWaiting(id); } catch (x) { fail(x); } load(); }; // F52
   const row = (tv: Task) => (
     <li key={tv.requestId} className="task">
       <p className="t1"><b>{tv.label}</b> <span className="chip">{taskState(tv)}</span> <small className="muted">{when(tv.createdAt)}</small>
@@ -46,12 +47,13 @@ export function TasksScreen({ api, onBack, onOpenConv, onEvent, onLost }: { api:
       <p className="acts">
         <button className="link" onClick={() => show(tv.requestId)} aria-expanded={open === tv.requestId}>{t('app.tasks.5')}</button>
         {tv.canStop && <button className="link" onClick={() => stop(tv.requestId)}>{t('app.chat.4')}</button>}
+        {tv.canStopWaiting && <button className="link" onClick={() => quit(tv.requestId)}>{t('common.wait.stop')}</button>}
         <button className="link" onClick={() => onOpenConv(tv.conversationId)}>{t('app.tasks.6')}</button>
       </p>
       {open === tv.requestId && (detail?.requestId === tv.requestId ? (
         <dl className="more">
           <dt>{t('app.tasks.7')}</dt><dd>{detail.question}</dd>
-          <dt>{t('app.tasks.8')}</dt><dd>{taskState(detail)}{detail.errorCode ? ` (${errText(detail.errorCode)})` : ""}</dd>
+          <dt>{t('app.tasks.8')}</dt><dd>{taskState(detail)}{detail.errorCode ? ` (${errText(detail.errorCode)})` : ""}{detail.waiting === "approval" ? " — " + t('common.wait.approval') : ""}{detail.reason ? " " + t('common.wait.reason', { reason: detail.reason }) : ""}</dd>
           {detail.approvals.map((a) => (
             <div key={a.approvalId}><dt>{t('app.tasks.9', { v: a.n ?? "" })}</dt><dd>{AKIND[a.kind] ?? a.kind} — {a.summary} → {ASTATE[a.state] ?? a.state}{a.state === "failed" && Number.isInteger(a.exitCode) ? t('app.tasks.1', { exit_code: a.exitCode }) : ""}</dd></div>
           ))}

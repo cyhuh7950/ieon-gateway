@@ -57,7 +57,7 @@ export function createBridge(opts) {
   const t = botT(opts.lang);
   // 서버가 글과 키를 같이 보낸 이름표는 봇 언어로 다시 바꾼다(키가 없으면 글 그대로)
   const accLabel = (a) => (a.labelKey ? t(a.labelKey, a.labelVars) : a.label);
-  const al = () => Object.fromEntries(['allow', 'deny', 'done', 'drop', 'stop', 'confirm'].map((k) => [k, t(`messenger.alias.${k}`)]));
+  const al = () => Object.fromEntries(['allow', 'deny', 'done', 'drop', 'stop', 'giveup', 'confirm'].map((k) => [k, t(`messenger.alias.${k}`)]));
   const ERR = (code, fallback = 'messenger.fail.send') => errText(t, code, { surface: 'messenger', fallback });
   const STATE = (s) => (t.has(`messenger.ns_state.${s}`) ? t(`messenger.ns_state.${s}`) : s);
   const KIND = (k, other = 'other') => t(`messenger.approval.kind.${['command', 'file', 'permissions'].includes(k) ? k : other}`);
@@ -136,6 +136,15 @@ export function createBridge(opts) {
     await mark(requestId, r.ok ? 'delivered' : r.sent ? 'unknown' : 'failed');
     return r.ok;
   }
+  // F52: 비서 앱의 승인을 기다린다는 안내를 한 번만(기다리던 메신저와 겹쳐도). 하나도 못 보냈으면 다음에 다시
+  async function noticeOnce(requestId, names, send) {
+    if ((await mark(requestId, 'notice_sending')).status !== 200) return false;
+    let ok = true; try { await send(t('messenger.assistant.approval', { label: names.join(', ') })); } catch { ok = false; }
+    await mark(requestId, ok ? 'notice_sent' : 'notice_pending'); return ok;
+  }
+  // 실패 글: 비서가 알린 이유가 있으면 함께
+  const failText = (label, code, reason) => t('messenger.ask.failed', { label, err: ERR(code, 'messenger.fail.run') }) + (reason ? '\n' + t('messenger.assistant.reason', { reason }) : '');
+  const waitText = (s) => (s < 120 ? t('messenger.wait.seconds', { n: s }) : s < 7200 ? t('messenger.wait.minutes', { n: Math.ceil(s / 60) }) : t('messenger.wait.hours', { n: Math.ceil(s / 3600) }));
   // 글 앞에서 부른 비서들: "도츠, …" · "도츠 듀엣, …" · "도츠랑 듀엣 …"
   function calledAssistants(text, list) {
     const found = []; let rest = String(text ?? '').trim();
@@ -174,7 +183,31 @@ export function createBridge(opts) {
 
   async function sessions() {
     const r = await opts.api({ method: 'GET', path: '/v1/conversations' });
-    return r.status === 200 ? r.body.conversations : [];
+    return r.status === 200 ? r.body.conversations : null;
+  }
+  // F52: 이 방에 더한 비서 가운데 보낸 사람이 볼 수 없는 것들. 읽지 못하면 null
+  async function hiddenAssistants(m, visible) {
+    const name = String(m.userName ?? m.name ?? '').slice(0, 100).toWellFormed(); // 잘린 이모지가 있어도 글을 놓치지 않게
+    const r = visible && await opts.api({ method: 'GET', path: '/v1/assistant-rooms/reserved', ...(name ? { headers: { 'x-ieon-sender-name': encodeURIComponent(name) } } : {}) }).catch(() => null);
+    return r?.status === 200 && Array.isArray(r.body?.assistants) ? r.body.assistants.filter((a) => !visible.some((c) => a.conversationIds.includes(c.conversationId))) : null;
+  }
+  // 볼 수 없는 비서를 부른 글, 그 비서에 묶인 방의 글, 그 비서가 받은 마지막 의뢰를 건드리는 명령은 답 없이 버린다(비서가 있다는 것도 알리지 않는다).
+  function notForSender(m, text, called, visible, hidden) {
+    const owns = (id) => hidden.some((a) => a.conversationIds.includes(id));
+    if (!hidden.length) return false;
+    if (owns(roomConv(m))) return true;
+    const first = calledAssistants(text, [...visible.filter((c) => c.assistant), ...hidden.map((a) => ({ hidden: true, assistant: a }))]).found[0];
+    if (first?.hidden) return true;
+    if (/^\//.test(text)) return isLastCommand(text) && owns(lastAnswer.get(roomKey(m))?.conversationId);
+    return m.isGroup && !called && !roomConv(m) && !visible.some((c) => c.assistant); // 부르지 않은 단체방 글에는 끼어들지 않는다
+  }
+  const isCommand = (text, ...names) => new RegExp(`^/(${names.map((x) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})(\\s|$)`, 'i').test(text);
+  const isLastCommand = (text) => isCommand(text, 'last', 'stop', 'giveup', al().stop, al().giveup);
+  // 이 방의 마지막 의뢰. PA: 메신저를 다시 켠 뒤에도 비서의 것은 서버 장부에서 찾는다
+  async function lastAsked(m) {
+    const la = lastAnswer.get(roomKey(m)); if (la) return la;
+    const r = await opts.api({ method: 'GET', path: '/v1/assistant-deliveries/last' });
+    return r.status === 200 ? { requestId: r.body.requestId, label: r.body.name ?? '', assistant: true } : null;
   }
   const lastSend = new Map(); // 대화방 → 마지막으로 쓴 send(보관 예고를 그 방에 보내기 위해)
   // 이번에 받은 메시지의 send가 없으면(메신저를 다시 켬) 저장한 보낼 곳으로 먼저 보낸다 — 메신저가 지원할 때만(카카오는 받은 메시지에만 답할 수 있음)
@@ -204,10 +237,11 @@ export function createBridge(opts) {
     if (r.status !== 202) return safeSend(m, send, `[${conv.label}] ${ERR(r.body?.error)}`);
     lastAnswer.set(roomKey(m), { requestId: r.body.requestId, label: conv.label, delivered: null, askedBy: String(m.userId), conversationId: conv.conversationId, assistant: asst });
     // RC3: 작업 열기 링크(서버가 공개 웹 주소를 알 때만 — 열면 로그인·권한을 먼저 확인)
-    await safeSend(m, send, t('messenger.ask.received', { label: [conv, ...together].map((c) => c.label).join(' + ') }) + (conv.workMode ? t('messenger.ask.work_mode') : '') + (r.body.taskUrl ? t('messenger.ask.task_url', { url: r.body.taskUrl }) : ''));
+    await safeSend(m, send, (asst && r.body.expectedWaitSeconds ? t('messenger.assistant.received', { name: r.body.assistantName, wait: waitText(r.body.expectedWaitSeconds) }) : t('messenger.ask.received', { label: [conv, ...together].map((c) => c.label).join(' + ') })) + (conv.workMode ? t('messenger.ask.work_mode') : '') + (r.body.taskUrl ? t('messenger.ask.task_url', { url: r.body.taskUrl }) : ''));
     const started = Date.now();
     const announced = new Set();
     const told = new Set(); // 실행 결과를 알린 승인(RC1)
+    let noticed = false; let offered = false; // F52: 비서가 취소를 거절해 그만 기다릴지 물었나
     // 작업 모드는 승인을 기다리는 동안(최대 15분) 더 오래 기다린다
     const limit = asst ? opts.assistantWaitMs ?? 2 * 3600_000 : conv.workMode ? Math.max(waitMs, 20 * 60_000) : waitMs;
     while (Date.now() - started < limit) {
@@ -235,6 +269,9 @@ export function createBridge(opts) {
           await safeSend(m, send, t('messenger.approval.result', { label: conv.label, n: k.n, word: t(`messenger.exec.${k.state}`), exit: k.state === 'failed' && Number.isInteger(k.exitCode) ? t('messenger.exec.exit_code', { code: k.exitCode }) : '' }));
         }
       }
+      if (s.waiting === 'approval' && !noticed && (opts.canPush?.() ?? true) && m.platform !== 'kakao') noticed = await noticeOnce(requestId, s.waitingNames ?? [conv.label], send); // 카카오는 받은 글에만 답할 수 있어 /last에서
+      if (s.stopRequested && s.canStopWaiting && ['running', 'dispatching'].includes(s.status) && !offered) { offered = true; await safeSend(m, send, t('messenger.stop.offer', { label: conv.label, giveup: al().giveup })); }
+      if (s.status === 'abandoned') return s.errorCode === 'assistant_wait_expired' ? finish(t('messenger.assistant.expired', { label: conv.label })) : null; // 사람이 그만둔 것은 그 명령에 이미 답했다
       if (s.status === 'completed' && asst) {
         const ok = await deliverOnce(requestId, () => sendParts(m.platform, send, s.answer ?? t('messenger.no_answer_kept')));
         lastAnswer.set(roomKey(m), { ...lastAnswer.get(roomKey(m)), requestId, label: conv.label, delivered: ok });
@@ -245,8 +282,8 @@ export function createBridge(opts) {
       if (s.status === 'failed' && s.errorCode === 'usage_limit') {
         return safeSend(m, send, t('messenger.ask.usage_limit', { label: conv.label, err: ERR('usage_limit'), account: conv.account?.label ? accLabel(conv.account) : t('messenger.unknown') }));
       }
-      if (s.status === 'failed') return finish(t('messenger.ask.failed', { label: conv.label, err: ERR(s.errorCode, 'messenger.fail.run') }));
-      if (s.status === 'unknown' && asst) return safeSend(m, send, t(s.errorCode === 'itmaru_unreachable' || s.errorCode === 'server_restarted' ? 'messenger.assistant.checking' : 'messenger.assistant.unknown', { label: conv.label }));
+      if (s.status === 'failed') return finish(failText(conv.label, s.errorCode, s.reason));
+      if (s.status === 'unknown' && asst) return safeSend(m, send, t(s.errorCode === 'itmaru_unreachable' || s.errorCode === 'server_restarted' ? 'messenger.assistant.checking' : 'messenger.assistant.unknown', { label: conv.label, giveup: al().giveup }));
       if (s.status === 'unknown') {
         return safeSend(m, send, t('messenger.ask.unknown', { label: conv.label, joined: s.errorCode === 'turn_joined_by_other_input' ? t('messenger.ask.unknown_joined') : '' }));
       }
@@ -287,7 +324,7 @@ export function createBridge(opts) {
     if (m.isGroup && !m.called && !call.called && stripCallName(m.text, bot.otherCallNames ?? [], t('messenger.call_suffixes')).called) return;
     // 그룹·채널에서는 부른 봇만 답한다. 부르지 않았어도 그 방에 연결된 우리 봇이 이 봇뿐(또는 아무도 없음)이면 받는다.
     // PA: 이 방에 더한 비서의 이름으로 불렀으면 이 봇이 받는다(허용된 사람일 때만 목록을 읽음).
-    let loaded = null; const load = async () => (loaded ??= await sessions());
+    let loaded; const visible = async () => (loaded === undefined ? (loaded = await sessions()) : loaded); const load = async () => (await visible()) ?? [];
     if (m.isGroup && !m.called && !call.called && otherBotConnected(m)
       && !(allowed(m) && calledAssistants(text, (await load()).filter((c) => c.assistant)).found.length)) return;
     if (/^\/whoami\b/.test(text)) {
@@ -296,6 +333,9 @@ export function createBridge(opts) {
         userId: m.userId, room: roomKey(m), allowed: t(allowed(m) ? 'messenger.whoami.allowed' : 'messenger.whoami.not_allowed') }));
     }
     if (!allowed(m)) return; // 허용되지 않은 발신자에게는 아무것도 하지 않는다.
+    // F52: 방 알림·자동 연결·명령보다 먼저. 단체방에서 확인하지 못하면 답하지 않는다(1:1은 아래의 안내대로).
+    const hidden = await hiddenAssistants(m, await visible());
+    if (hidden ? notForSender(m, text, m.called || call.called, await load(), hidden) : m.isGroup) return;
     lastSend.set(roomKey(m), send);
     { const k = roomKey(m); const addr = { chatId: String(m.chatId), ...(m.threadKey ? { threadKey: String(m.threadKey) } : {}), ...(routes[k]?.grants ? { grants: routes[k].grants } : {}), ...(routes[k]?.prev ? { prev: routes[k].prev } : {}) };
       if (JSON.stringify(routes[k]) !== JSON.stringify(addr)) { routes[k] = addr; saveRooms(); } }
@@ -379,31 +419,45 @@ export function createBridge(opts) {
       return send(r.body?.error === 'approval_closed' ? t('messenger.decide.closed', { n: item.n, status: t.has(`messenger.decide.status.${r.body.status}`) ? t(`messenger.decide.status.${r.body.status}`, al()) : r.body.status }) : t('messenger.decide.failed', { error: r.body?.error }));
     }
     // RC2: 이 대화방의 마지막 질문만 멈추기(/stop · /중지). 물어본 사람이나 주인만. 다른 대화방·다른 질문은 그대로.
-    if (new RegExp(`^/(stop|${al().stop.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')})(\\s|$)`, 'i').test(text)) {
-      const la = lastAnswer.get(roomKey(m));
+    if (isCommand(text, 'stop', al().stop)) {
+      const la = here.length ? await lastAsked(m) : lastAnswer.get(roomKey(m));
       if (!la) return send(t('messenger.stop.none'));
-      if (la.askedBy !== String(m.userId) && !isOwner(m)) return send(t('messenger.stop.not_allowed'));
+      if (!la.assistant && la.askedBy !== String(m.userId) && !isOwner(m)) return send(t('messenger.stop.not_allowed')); // 비서의 일은 서버가 가린다
       const r = await opts.api({ method: 'POST', path: `/v1/requests/${la.requestId}/stop` });
+      if (la.assistant && r.status === 404) return send(t('messenger.stop.not_allowed'));
       if (r.status === 200) return send(t('messenger.stop.cancelled', { label: la.label }));
       if (r.status === 202) return send(t('messenger.stop.stopping', { label: la.label }));
+      if (r.body?.error === 'stop_waiting_offered') return send(t('messenger.stop.offer', { label: la.label, giveup: al().giveup }));
       if (r.body?.error === 'stop_unsupported') return send(t('messenger.stop.unsupported', { label: la.label }));
       const word = t.has(`messenger.stop.status.${r.body?.status}`) ? t(`messenger.stop.status.${r.body?.status}`) : null;
       return send(t('messenger.stop.failed', { label: la.label, word: word ?? r.body?.error ?? t('messenger.unknown') }));
     }
+    // F52: 멈출 수 없는 비서의 답을 그만 기다리기(/giveup · /그만두기). 이 방의 마지막 의뢰만
+    if (isCommand(text, 'giveup', al().giveup)) {
+      const la = await lastAsked(m);
+      if (!la?.assistant) return send(t('messenger.giveup.none'));
+      const r = await opts.api({ method: 'POST', path: `/v1/requests/${la.requestId}/stop-waiting` });
+      if (r.status === 200) return send(t('messenger.giveup.done', { label: la.label }));
+      if (r.status === 404) return send(t('messenger.giveup.none'));
+      const s = r.body?.status;
+      if (['queued', 'dispatching', 'running'].includes(s)) return send(t('messenger.giveup.stop_first', { label: la.label, stop: al().stop }));
+      return send(t('messenger.giveup.failed', { label: la.label, word: t.has(`messenger.stop.status.${s}`) ? t(`messenger.stop.status.${s}`) : r.body?.error ?? t('messenger.unknown') }));
+    }
     // 마지막 답 다시 받기 — 요청을 다시 읽어 전달만(엔진을 다시 돌리지 않음)
     if (/^\/last\b/.test(text)) {
-      let la = lastAnswer.get(roomKey(m));
-      // PA: 메신저를 다시 켠 뒤에도 비서의 마지막 답은 서버 장부에서 찾는다
-      if (!la && here.length) { const r = await opts.api({ method: 'GET', path: '/v1/assistant-deliveries/last' }); if (r.status === 200) la = { requestId: r.body.requestId, label: r.body.name ?? '', assistant: true }; }
+      const la = here.length ? await lastAsked(m) : lastAnswer.get(roomKey(m));
       if (!la) return send(t('messenger.last.none'));
-      const s = (await opts.api({ method: 'GET', path: `/v1/requests/${la.requestId}` })).body ?? {};
+      const got = await opts.api({ method: 'GET', path: `/v1/requests/${la.requestId}` }); const s = got.body ?? {};
+      if (la.assistant && got.status === 404) return send(t('messenger.last.none')); // F52: 이 방에서 남이 부른 비서의 답
       if (s.status === 'completed' && la.assistant) {
-        const got = (await mark(la.requestId, 'sending')).status === 200; // 아직 안 보낸 답이면 장부도 끝낸다(늦은 답이 또 오지 않게)
+        const held = (await mark(la.requestId, 'sending')).status === 200; // 아직 안 보낸 답이면 장부도 끝낸다(늦은 답이 또 오지 않게)
         const ok = await deliver(m, send, { label: la.label }, la.requestId, s.answer);
-        if (got) await mark(la.requestId, ok ? 'delivered' : 'failed');
+        if (held) await mark(la.requestId, ok ? 'delivered' : 'failed');
         return ok;
       }
       if (s.status === 'completed') return deliver(m, send, { label: la.label }, la.requestId, s.answer);
+      if (s.waiting === 'approval') return send(t('messenger.assistant.approval', { label: (s.waitingNames ?? [la.label]).join(', ') }));
+      if (s.status === 'failed' && s.reason) return send(failText(la.label, s.errorCode, s.reason));
       const word = t.has(`messenger.req.status.${s.status}`) ? t(`messenger.req.status.${s.status}`) : null;
       return send(t('messenger.last.pending', { label: la.label, word: word ?? s.status ?? t('messenger.unknown') }));
     }
@@ -480,7 +534,7 @@ export function createBridge(opts) {
       const when = n.whenKey === 'server.sched.once' && n.whenAt ? t(n.whenKey, { at: new Date(n.whenAt).toLocaleString(t('common.intl_locale'), { timeZone: n.whenTz || undefined }) }) : n.whenKey ? t(n.whenKey, n.whenVars) : n.when;
       const head = t('messenger.sched.head', { label: n.label, when });
       const text = n.status === 'completed' ? t('messenger.sched.completed', { head, answer: n.answer ?? t('messenger.no_answer_kept') })
-        : ['unknown', 'cancelled', 'approval_required'].includes(n.status) ? t(`messenger.sched.${n.status}`, { head })
+        : ['unknown', 'cancelled', 'abandoned', 'approval_required'].includes(n.status) ? t(`messenger.sched.${n.status}`, { head })
         : t('messenger.sched.failed', { head, err: ERR(n.errorCode, 'messenger.fail.run') });
       for (const [k, v] of Object.entries(rooms)) {
         const send = v === n.conversationId && senderFor(k);
@@ -498,13 +552,15 @@ export function createBridge(opts) {
     const r = await opts.api({ method: 'GET', path: `/v1/assistant-deliveries?lease=${opts.leaseMs ?? 60_000}` }).catch(() => null);
     if (r?.status !== 200) return 0;
     let n = 0;
+    const routeOf = (d) => (routes[d.roomKey] ? d.roomKey : Object.keys(routes).find((x) => x.startsWith(`${d.roomKey}:`)));
+    for (const d of r.body.notices ?? []) { const k = routeOf(d); const send = k && senderFor(k); if (send) await noticeOnce(d.requestId, d.names, send); }
     for (const d of r.body.deliveries) {
-      const k = routes[d.roomKey] ? d.roomKey : Object.keys(routes).find((x) => x.startsWith(`${d.roomKey}:`));
+      const k = routeOf(d);
       const send = k && senderFor(k);
       if (!send) continue;
       const label = d.name ?? '';
       const text = d.status === 'completed' ? t('messenger.assistant.late', { label, answer: d.answer ?? t('messenger.no_answer_kept') })
-        : d.status === 'cancelled' ? t('messenger.ask.cancelled', { label }) : t('messenger.ask.failed', { label, err: ERR(d.errorCode, 'messenger.fail.run') });
+        : d.status === 'abandoned' ? t('messenger.assistant.expired', { label }) : d.status === 'cancelled' ? t('messenger.ask.cancelled', { label }) : failText(label, d.errorCode, d.reason);
       if (await deliverOnce(d.requestId, () => sendParts(k.split(':')[0], send, text))) n += 1;
     }
     return n;

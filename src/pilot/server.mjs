@@ -12,6 +12,8 @@ import { openStore } from './store.mjs';
 import { loadNewSessionsConfig, removeWorkspace } from './new-sessions.mjs';
 import { botAppId, botApps, tokenEnvNames } from './bots.mjs';
 import { createAssistants, isAssistant } from './assistants.mjs';
+import { createHandover } from './assistant-handover.mjs';
+import { createAssistantAccess } from './assistant-access.mjs';
 import { createAssistantRoutes, roomOf } from './assistants-http.mjs';
 import { createAssistantSecrets } from './assistant-secrets.mjs';
 import { isAssistantHost } from './assistant-store.mjs';
@@ -175,7 +177,7 @@ export function createApp(config) {
   const sendToMember = (principal, room, c, question, key, extraPrefix = '', participants = []) => {
     const prefix = (room.guide ? i18nT('server.room_guide', { name: room.name, guide: room.guide }) : '') + extraPrefix;
     let code = null; let r = null;
-    if (!online(c.hostId)) code = isAssistant(c) ? 'assistant_not_ready' : 'device_unavailable';
+    if (!online(c.hostId)) code = isAssistant(c) ? assistants.notReady(c.hostId) : 'device_unavailable';
     else if (engineReady(c) === false) code = c.engine === 'claude_channel' ? 'session_not_running' : 'shared_server_down';
     else { r = store.submit(principal, c.conversationId, key, { question }, { prefix: prefix || null, roomId: room.roomId }); if (r.http !== 202) code = r.code; }
     if (code) store.addRoomPost(room.roomId, { kind: 'busy', conversationId: c.conversationId, code, text: question });
@@ -261,6 +263,9 @@ export function createApp(config) {
   // PA: 개인비서(잇마루) 연결·질문 실행. 열쇠는 DB 옆 비밀 파일에만.
   const assistants = createAssistants({ store, secrets: createAssistantSecrets(config.itmaruSecretsFile ?? join(dirname(config.dbPath), 'itmaru-credentials.json')),
     url: config.itmaruUrl, timing: config.assistantTiming, notify, approvalTtl: () => approvalTtl(), log: (e) => process.stderr.write(JSON.stringify({ ch: 'server', ...e }) + '\n') });
+  // F52: 잇마루 운영자 명령이 보호 폴더로 넘기는 가입자 열쇠(설정이 있을 때만)
+  const handover = config.itmaruHandoverDir ? createHandover({ dir: config.itmaruHandoverDir, assistants, pollMs: config.assistantTiming?.handoverMs, log: (e) => process.stderr.write(JSON.stringify({ ch: 'server', ...e }) + '\n'),
+    resolveUser: (u) => (u === 'admin' ? adminUserId : store.user(u)?.status === 'approved' ? u : null) }) : null;
   // AP-4b 휴대폰 알림: 웹 설정에 서비스 계정 키가 있으면 같은 새 소식으로 그 대화 주인의 앱 기기에 원문 없는 알림을 보낸다.
   const pusher = config.pusher ?? createPusher({ log: (x) => process.stderr.write(JSON.stringify({ ch: 'server', ...x }) + '\n') });
   // 웹 알림(탭을 닫아도): 키는 처음 쓸 때 허브가 스스로 만든다
@@ -446,6 +451,11 @@ export function createApp(config) {
     try { if (config.messengerConfigPath && existsSync(config.messengerConfigPath)) cfg = (JSON.parse(readFileSync(config.messengerConfigPath, 'utf8')).allowedUsers?.[platform] ?? []).map(String); } catch { cfg = []; }
     return [...cfg, ...((store.getSetting('messenger_owners')?.value ?? {})[platform] ?? []).map(String)];
   };
+  // F52: 비서의 주인이 될 수 있는 사람 — 지금 쓰는 공통 허용 사용자(웹에서 정한 값이 있으면 그것)와 숫자로 주인 등록한 사람
+  const assistantAccess = createAssistantAccess({ store, adminUserId, ownerCandidates: (platform) => {
+    const web = store.getSetting('messenger.allowedUsers')?.value;
+    return web ? [...(web[platform] ?? []), ...((store.getSetting('messenger_owners')?.value ?? {})[platform] ?? [])] : messengerOwners(platform);
+  } });
   const hasOthers = (platform, bot) => {
     const extra = (bot.extraUsers ?? []).map(String);
     const owners = messengerOwners(platform);
@@ -494,7 +504,7 @@ export function createApp(config) {
     else if (!online(c.hostId)) cards.push({ kind: isAssistant(c) ? 'assistant_offline' : 'device_offline' });
     else if (engineReady(c) === false) cards.push({ kind: 'engine_off', engine: c.engine });
     // RC4: 확인 필요 카드에 그때 세션과 지금 세션이 같은지(사람이 원래 앱에서 확인할 때 참고)
-    if (c.heldBy) { const rc = store.resumeCheck(c.heldBy.requestId); cards.push({ kind: 'held', requestId: c.heldBy.requestId, status: c.heldBy.status, errorCode: c.heldBy.errorCode ?? null,
+    if (c.heldBy) { const rc = store.resumeCheck(c.heldBy.requestId); cards.push({ kind: 'held', requestId: c.heldBy.requestId, status: c.heldBy.status, errorCode: c.heldBy.errorCode ?? null, ...(isAssistant(c) ? { canStopWaiting: true } : {}),
       ...(rc?.known ? { resume: { verdict: rc.verdict, sameSession: rc.sameSession, historyKept: rc.historyKept } } : {}) }); }
     if (access && c.newSession && c.engine === 'codex_thread' && hubCodex.loggedIn === false) cards.push({ kind: 'hub_codex_login' });
     if (c.newSession?.state === 'archived') cards.push({ kind: 'archived' });
@@ -512,7 +522,7 @@ export function createApp(config) {
   const kstDayStart = (now = Date.now()) => new Date(Math.floor((now + 9 * 3600_000) / 86400_000) * 86400_000 - 9 * 3600_000).toISOString();
   const askConversation = (principal, conv, key, question, { with: together } = {}) => {
     if (hubModeOn()) return { status: 409, body: { error: 'hub_mode' } };
-    if (!online(conv.hostId)) return { status: 503, body: { error: isAssistant(conv) ? 'assistant_not_ready' : 'device_unavailable' } };
+    if (!online(conv.hostId)) return { status: 503, body: { error: isAssistant(conv) ? assistants.notReady(conv.hostId) : 'device_unavailable' } };
     // PA: 함께 부른 비서들(이 자리에서 볼 수 있고 쓸 수 있는 비서만)
     const participants = together === undefined ? [] : isAssistant(conv) ? assistants.participants(principal, conv.conversationId, together) : null;
     if (!participants) return { status: 409, body: { error: 'assistant_not_ready' } };
@@ -524,10 +534,10 @@ export function createApp(config) {
     const over = accountOver(conv);
     if (over) { process.stderr.write(JSON.stringify({ ch: 'server', event: 'account_limit', reason: over.reason }) + '\n'); return { status: 429, body: { error: 'account_limit_reached', reason: over.reason, usage: over.usage, limit: over.limit } }; }
     const r = store.submit(principal, conv.conversationId, key, { question, ...(participants.length ? { with: participants } : {}) }, { accountKey: accountKeyOf(conv) });
-    if (r.http === 202 && isAssistant(conv)) assistants.accepted(r.requestId, conv.conversationId, { participants, room: principal.room ?? null });
+    if (r.http === 202 && isAssistant(conv)) assistants.accepted(r.requestId, conv.conversationId, { participants, room: principal.room ?? null, askedBy: conv.guest ? principal.sender : null });
     if (r.http === 202) notify(conv.conversationId, { type: 'request', requestId: r.requestId, status: 'queued' });
     const web = config.publicUrl ?? store.getSetting('web_url')?.value ?? null; // RC3: 작업 열기 링크(공개 주소를 알 때만)
-    return r.http === 202 ? { status: 202, body: { requestId: r.requestId, ...(web ? { taskUrl: `${web}/#task=${r.requestId}` } : {}) } } : { status: r.http, body: { error: r.code } };
+    return r.http === 202 ? { status: 202, body: { requestId: r.requestId, ...(isAssistant(conv) && !participants.length ? assistants.expected(conv.hostId) : {}), ...(web ? { taskUrl: `${web}/#task=${r.requestId}` } : {}) } } : { status: r.http, body: { error: r.code } };
   };
   // W3 예약 작업 실행기(설계 WORK_AND_VOICE A4): 때가 된 예약을 주인 이름(웹 앱)으로 보낸다. 같은 회차는 같은 접수 키라 서버를 다시 켜도 두 번 가지 않음.
   // 결과 불명·권한 확인 대기가 남아 있으면 멈춤(사람이 다시 켜야 함), 작업 모드 대화·하루 한도·보낼 수 없는 상태는 그 회차를 건너뜀(자동 재전송 없음).
@@ -553,7 +563,7 @@ export function createApp(config) {
   };
   const scheduleTimer = config.schedulesOff ? null : setInterval(() => { try { runSchedules(); } catch (e) { process.stderr.write(JSON.stringify({ ch: 'server', event: 'schedule_error', error: String(e?.message ?? e).slice(0, 80) }) + '\n'); } }, config.scheduleTickMs ?? 30_000);
   scheduleTimer?.unref?.();
-  const assistantRoutes = createAssistantRoutes({ assistants, store, json, readJson });
+  const assistantRoutes = createAssistantRoutes({ assistants, access: assistantAccess, store, json, readJson });
   const server = createServer(async (req, res) => {
     try {
       const url = new URL(req.url, 'http://127.0.0.1');
@@ -832,6 +842,8 @@ export function createApp(config) {
         if (!principal.viaMessenger) Object.assign(principal, botApps(bot)); // M3: 연결된 가입자는 자기 대화(app_web) 기준
         principal.bot = { platform, botId };
         principal.room = roomOf(req, principal.bot); // PA: 개인비서는 이 방에 더했을 때만 보임
+        principal.sender = req.headers['x-ieon-sender'] ? String(req.headers['x-ieon-sender']).slice(0, 128) : null;
+        principal.assistantRole = (binding) => assistantAccess.role(principal, binding); // F52: 그것도 주인이 보낸 글일 때만
       }
 
       if (appDevice && path.startsWith('/v1/admin/')) return json(res, 403, { error: 'app_not_allowed' }); // 설정은 웹 화면에서만
@@ -1610,13 +1622,13 @@ export function createApp(config) {
         const hostNames = access ? new Map(store.listDevices().map((d) => [d.hostId, d.name])) : null;
         if (access) refreshHubCodex();
         // hubMode: 이 PC가 허브에 연결돼 있어 여기서는 질문을 받지 않음(목록·상단 상태가 카드와 같은 말을 하도록).
-        return json(res, 200, { ...(hubModeOn() ? { hubMode: true } : {}), ...(modePath ? { mode: mode() } : {}), conversations: store.conversations(principal).map((c) => ({
+        return json(res, 200, { ...(hubModeOn() ? { hubMode: true } : {}), ...(modePath ? { mode: mode() } : {}), conversations: [...store.conversations(principal), ...store.guestConversations(principal)].map((c) => ({
           conversationId: c.conversationId, label: labelOf(c), engine: c.engine,
           deviceOnline: online(c.hostId), busy: c.busy, ...(c.connectMode ? { connectMode: c.connectMode } : {}),
           ...(c.heldBy ? { heldBy: c.heldBy } : {}),
           ...(c.newSession ? { newSession: c.newSession } : {}),
           ...(engineReady(c) === undefined ? {} : { engineReady: engineReady(c) }),
-          attention: cardsFor(c, live, principal).length,
+          attention: c.guest ? 0 : cardsFor(c, live, principal).length,
           account: accountOf(c),
           ...(isAssistant(c) && principal.room ? { assistant: assistants.roomView(principal, c.conversationId) } : {}), // PA: 이 방에서 부르는 이름
           staff: staffView(c), // AP-1: AI 직원 이름·역할·아이콘(이름이 없으면 대화 이름)
@@ -1828,8 +1840,8 @@ export function createApp(config) {
         const body = await readJson(req);
         const question = typeof body.question === 'string' ? body.question.trim() : '';
         if (!key || !/^[\w-]{8,64}$/.test(key) || !question || question.length > MAX_QUESTION) return json(res, 400, { error: 'bad_request' });
-        const conv = store.conversations(principal).find((c) => c.conversationId === m[1]);
-        if (!conv) return json(res, 404, { error: 'not_found' });
+        const conv = [...store.conversations(principal), ...store.guestConversations(principal)].find((c) => c.conversationId === m[1]);
+        if (!conv || (conv.guest && body.with !== undefined)) return json(res, 404, { error: 'not_found' }); // F52: 더 허용된 사람은 다른 비서와 함께 부르지 못한다
         // 허브 연결 중(U2)·PC 끊김·엔진 꺼짐·서비스용(SV3)·계정 한도(SV3-b)·동시 질문 수 검사는 askConversation 한 곳에서
         const r = askConversation(principal, conv, key, question, { with: body.with });
         return json(res, r.status, r.body);
@@ -1906,6 +1918,16 @@ export function createApp(config) {
         }
         return json(res, r.http, { error: r.code, ...(r.status ? { status: r.status } : {}) });
       }
+      // F52: 비서의 답을 그만 기다리기(대화를 다시 연다)
+      m = path.match(/^\/v1\/requests\/([\w-]+)\/stop-waiting$/);
+      if (req.method === 'POST' && m) {
+        const r = store.stopWaiting(principal, m[1]);
+        if (r.http !== 200) return json(res, r.http, { error: r.code, ...(r.status ? { status: r.status } : {}) });
+        process.stderr.write(JSON.stringify({ ch: 'server', event: 'request_stop_waiting', status: r.status }) + '\n');
+        assistants.poke(m[1]);
+        notify(store.requestConversation(m[1]), { type: 'request', requestId: m[1], status: r.status });
+        return json(res, 200, { requestId: m[1], status: r.status });
+      }
       m = path.match(/^\/v1\/requests\/([\w-]+)\/review$/);
       if (req.method === 'POST' && m) {
         const r = store.resolveByReview(principal, m[1], (await readJson(req)).executed);
@@ -1916,7 +1938,7 @@ export function createApp(config) {
       if (req.method === 'GET' && m) {
         const r = store.getRequest(principal, m[1]);
         if (r && principal.room) store.assistants.touchDelivery(m[1], principal.room); // PA: 메신저가 아직 기다리는 중
-        return r ? json(res, 200, { requestId: r.requestId, status: r.status, errorCode: r.errorCode, answer: r.answer, usage: r.usage, stopRequested: r.stopRequested })
+        return r ? json(res, 200, { requestId: r.requestId, status: r.status, errorCode: r.errorCode, answer: r.answer, usage: r.usage, stopRequested: r.stopRequested, canStopWaiting: r.canStopWaiting, waiting: r.waiting, ...(r.waitingNames ? { waitingNames: r.waitingNames } : {}), reason: r.reason })
           : json(res, 404, { error: 'not_found' });
       }
       m = path.match(/^\/v1\/conversations\/([\w-]+)\/messages$/);
@@ -1973,7 +1995,7 @@ export function createApp(config) {
     listen: (port) => new Promise((r) => server.listen(port, '127.0.0.1', () => r(server.address().port))),
     hubLink, localConnector, mode,
     runSchedules, // 시험용(시계를 넘겨 바로 실행)
-    close: () => new Promise((r) => { clearInterval(cleanupTimer); if (scheduleTimer) clearInterval(scheduleTimer); assistants.close(); relay?.close(); hubLink?.close(); localConnector?.stop(); extra.forEach((s2) => s2.close()); server.close(() => { store.close(); r(); }); }),
+    close: () => new Promise((r) => { clearInterval(cleanupTimer); if (scheduleTimer) clearInterval(scheduleTimer); handover?.close(); assistants.close(); relay?.close(); hubLink?.close(); localConnector?.stop(); extra.forEach((s2) => s2.close()); server.close(() => { store.close(); r(); }); }),
   };
 }
 

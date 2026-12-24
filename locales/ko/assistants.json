@@ -101,5 +101,15 @@
   "cap.approvals": "승인 묻기",
   "cap.cancel": "멈추기",
   "cap.files": "파일",
-  "cap.collaboration": "비서끼리 협업"
+  "cap.collaboration": "비서끼리 협업",
+  "ui.owner": "비서를 부를 내 계정",
+  "ui.owner_tip": "비서는 이 계정에서 보낸 글에만 답해요. 봇을 함께 쓰는 다른 사람의 글에는 답하지 않아요.",
+  "ui.owner_pick": "고르세요",
+  "ui.ask_admin": "관리자에게 연결 준비를 요청하세요.",
+  "ui.guests": "이 방에서 함께 쓸 사람",
+  "ui.guests_tip": "고른 사람은 이 방에서만 비서에게 일을 맡기고 답을 받아요. 비서 앱의 대화나 다른 방은 볼 수 없어요.",
+  "ui.guests_none": "이 방에서 한 번 말한 사람이 여기에 나타나요.",
+  "ui.guest_added": "이 방에서 쓸 수 있게 했어요",
+  "ui.guest_removed": "이 방에서 쓸 수 없게 했어요",
+  "ui.checks": "확인을 위해 의뢰가 {n}번 나갑니다"
 }

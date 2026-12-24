@@ -101,5 +101,15 @@
   "cap.approvals": "approvals",
   "cap.cancel": "stopping",
   "cap.files": "files",
-  "cap.collaboration": "collaboration"
+  "cap.collaboration": "collaboration",
+  "ui.owner": "My account for assistants",
+  "ui.owner_tip": "Assistants only answer messages sent from this account, not from other people who use the bot.",
+  "ui.owner_pick": "Choose one",
+  "ui.ask_admin": "Ask your administrator to set up the connection.",
+  "ui.guests": "People who can use it in this room",
+  "ui.guests_tip": "They can give the assistant work and get answers in this room only. They can't see the conversation in the assistant's app or in other rooms.",
+  "ui.guests_none": "People appear here after they speak once in this room.",
+  "ui.guest_added": "They can now use it in this room",
+  "ui.guest_removed": "They can no longer use it in this room",
+  "ui.checks": "Sends {n} test request(s) to check the connection"
 }

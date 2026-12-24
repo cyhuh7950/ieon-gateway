@@ -26,7 +26,7 @@ export function approvalResultText(state: string, exitCode?: number | null): [st
   return m[state] ?? ["info", state];
 }
 
-export function CardView({ c, decide, review, who }: { c: Card; decide: (id: string, d: "allow" | "deny" | "done" | "drop") => void; review?: (id: string, executed: boolean) => void; who?: string }) {
+export function CardView({ c, decide, review, quit, who }: { quit?: (id: string) => void; c: Card; decide: (id: string, d: "allow" | "deny" | "done" | "drop") => void; review?: (id: string, executed: boolean) => void; who?: string }) {
   if (c.kind === "approval" && c.approvalId) {
     return (
       <div className="card warn">
@@ -67,7 +67,7 @@ export function CardView({ c, decide, review, who }: { c: Card; decide: (id: str
         <b>{t('app.common.9')}</b>
         <p>{c.status === "unknown" ? t('app.common.24') : t('app.common.25')}</p>
         {c.resume && <p className="muted small">{c.resume.sameSession ? t('app.common.26') : t('app.common.27')}{c.resume.historyKept ? "" : t('app.common.28')}</p>}
-        {c.status === "unknown" && <div className="acts"><button onClick={() => review(c.requestId!, true)}>{t('app.common.10')}</button><button onClick={() => review(c.requestId!, false)}>{t('app.common.11')}</button></div>}
+        {c.status === "unknown" && <div className="acts"><button onClick={() => review(c.requestId!, true)}>{t('app.common.10')}</button><button onClick={() => review(c.requestId!, false)}>{t('app.common.11')}</button>{c.canStopWaiting && quit && <button onClick={() => quit(c.requestId!)}>{t('common.wait.stop')}</button>}</div>}
       </div>
     );
   }

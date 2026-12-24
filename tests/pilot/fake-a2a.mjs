@@ -13,18 +13,22 @@ const CODE = { gone: -32001, notCancelable: -32002, unsupported: -32004, malform
 
 export async function startFakeA2a({ agents = { dots: 'Dots', duet: '듀엣 비서', travel: '여행 도우미' }, cards = true, multiTurn = true } = {}) {
   const f = {
-    tokens: new Set(['itm_test.caller-1']), agents: new Map(), tasks: new Map(), byMessage: new Map(), contexts: new Map(), calls: [], requests: [], executed: [],
+    tokens: new Set(['itm_test.caller-1']), agents: new Map(), tasks: new Map(), byMessage: new Map(), contexts: new Map(), calls: [], requests: [], executed: [], used: [], gate: null, // used: 어느 열쇠로 왔는지, gate: 붙잡아 두기(열쇠 검사 전)
+    grades: {}, brokenCards: new Set(), // grades: 비서 → 카드의 등급 확장 값, brokenCards: 읽히지 않는 카드
+    hold: null, // hold(비서, 글): 참이면 비서 앱의 승인을 기다린다
+    refuseCancel: false, reasons: {}, // refuseCancel: 취소를 거절, reasons: 상태 → 비서가 붙인 상태 글
     cards, multiTurn, down: false, fault: null, cardUrl: null, // cardUrl: 카드가 가리키는 주소를 바꿔 본다
   };
   for (const [id, name] of Object.entries(agents)) f.agents.set(randomUUID(), { id, name });
   const rpcError = (kind, message = kind) => Object.assign(new Error(message), { kind });
-  const view = (t) => ({ id: t.id, contextId: t.contextId, status: { state: `TASK_STATE_${t.state}`, timestamp: new Date().toISOString() }, metadata: { deliveryState: t.state === 'UNSPECIFIED' ? 'unknown' : 'delivered', cancelState: 'none' },
+  const view = (t) => ({ id: t.id, contextId: t.contextId, status: { state: `TASK_STATE_${t.state}`, timestamp: new Date().toISOString(), ...(f.reasons[t.state] ? { message: { messageId: `s-${t.id}`, role: 'ROLE_AGENT', parts: [{ text: f.reasons[t.state] }] } } : {}) }, metadata: { deliveryState: t.state === 'UNSPECIFIED' ? 'unknown' : 'delivered', cancelState: 'none' },
     ...(t.answer ? { artifacts: [{ artifactId: 'a1', parts: [{ text: t.answer }] }] } : {}) });
   function work(t, text) {
     const agent = f.agents.get(t.skill); const log = f.contexts.get(t.contextId) ?? []; log.push(text); f.contexts.set(t.contextId, log);
     f.executed.push({ assistant: agent.id, text, contextId: t.contextId });
     const done = (answer) => { t.state = 'COMPLETED'; t.answer = answer; };
     const ask = text.split('\n\n함께 부른')[0]; // 협업에서 붙은 다른 비서의 답은 낱말로 읽지 않는다
+    if (f.hold) { t.state = f.hold(agent.id, text) ? 'AUTH_REQUIRED' : 'WORKING'; return; }
     if (/표식/.test(text)) return done(/IEON-\w+/.exec(log.join('\n'))?.[0] ?? '몰라요');
     if (/느리게/.test(ask)) t.state = 'WORKING';
     else if (/되물음/.test(ask)) t.state = 'INPUT_REQUIRED';
@@ -50,7 +54,7 @@ export async function startFakeA2a({ agents = { dots: 'Dots', duet: '듀엣 비�
       return view(t);
     }
     const t = f.tasks.get(params.id); if (!t || t.skill !== skill) throw rpcError('gone');
-    if (method === 'CancelTask') { if (!['WORKING', 'INPUT_REQUIRED'].includes(t.state)) throw rpcError('notCancelable'); t.state = 'CANCELED'; }
+    if (method === 'CancelTask') { if (f.refuseCancel || !['WORKING', 'INPUT_REQUIRED'].includes(t.state)) throw rpcError('notCancelable'); t.state = 'CANCELED'; }
     return view(t);
   }
   async function answer(skill, rpc) {
@@ -65,7 +69,7 @@ export async function startFakeA2a({ agents = { dots: 'Dots', duet: '듀엣 비�
     const task = out.result?.task ?? out.result; if (task?.status && !task.status.state) task.status.state = 'TASK_STATE_UNSPECIFIED'; // 잇마루의 includeUnspecifiedTaskState
     return out;
   }
-  const card = (skill) => ({ name: f.agents.get(skill).name, description: '', version: '1.0.0', capabilities: {}, supportedInterfaces: [{ url: f.cardUrl ?? `${f.url}/a2a/${skill}`, protocolBinding: 'JSONRPC', protocolVersion: '1.0' }], defaultInputModes: ['text/plain'], defaultOutputModes: ['text/plain'], skills: [] });
+  const card = (skill) => ({ name: f.agents.get(skill).name, description: '', version: '1.0.0', capabilities: f.agents.get(skill).id in f.grades ? { extensions: [{ uri: 'https://itmaru.sinsan.kr/a2a/extensions/assistant-grade/v1', required: false, params: f.grades[f.agents.get(skill).id] }] } : {}, supportedInterfaces: [{ url: f.cardUrl ?? `${f.url}/a2a/${skill}`, protocolBinding: 'JSONRPC', protocolVersion: '1.0' }], defaultInputModes: ['text/plain'], defaultOutputModes: ['text/plain'], skills: [] });
   const server = createServer(async (req, res) => {
     let raw = ''; for await (const c of req) raw += c;
     const path = new URL(req.url, 'http://x').pathname; const body = raw ? JSON.parse(raw) : null; const name = body?.method ?? `${req.method} ${path}`;
@@ -73,7 +77,10 @@ export async function startFakeA2a({ agents = { dots: 'Dots', duet: '듀엣 비�
     f.calls.push(name);
     if (f.down) return req.socket.destroy();
     if (path.startsWith('/api/')) return send(404, { error: 'not_found' });
-    if (!f.tokens.has(String(req.headers.authorization ?? '').replace(/^Bearer /, ''))) return send(401, { error: 'caller_required' });
+    const token = String(req.headers.authorization ?? '').replace(/^Bearer /, '');
+    f.used.push({ name, token, body });
+    await f.gate?.(name, body, token);
+    if (!f.tokens.has(token)) return send(401, { error: 'caller_required' });
     const fault = f.fault?.(name, body);
     if (fault === 'before') return req.socket.destroy();
     if (fault === 429) return send(429, { jsonrpc: '2.0', id: body.id, error: { code: -32603, message: 'RATE_LIMIT_EXCEEDED' } }, { 'retry-after': '1' });
@@ -82,7 +89,7 @@ export async function startFakeA2a({ agents = { dots: 'Dots', duet: '듀엣 비�
     if (path === '/.well-known/agent-card.json') return ids.length === 1 ? send(200, card(ids[0])) : send(ids.length ? 409 : 404, { error: 'card_selection_required' });
     const m = path.match(/^\/a2a\/([0-9a-f-]{36})(\/agent-card\.json)?$/);
     if (!m || !f.agents.has(m[1])) return send(404, { error: 'not_found' });
-    if (m[2]) return send(200, card(m[1]));
+    if (m[2]) return f.brokenCards.has(f.agents.get(m[1]).id) ? send(500, { error: 'internal' }) : send(200, card(m[1]));
     if (req.headers['a2a-version'] !== '1.0') return send(200, { jsonrpc: '2.0', id: body.id, error: { code: -32009, message: 'version' } });
     f.requests.push(body);
     const out = await answer(m[1], body);
@@ -91,7 +98,9 @@ export async function startFakeA2a({ agents = { dots: 'Dots', duet: '듀엣 비�
   });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   f.url = `http://127.0.0.1:${server.address().port}`;
+  f.cardUrlOf = (id) => `${f.url}/a2a/${[...f.agents].find(([, v]) => v.id === id)[0]}/agent-card.json`;
   f.finish = (word, answerText) => { for (const t of f.tasks.values()) if (t.state === 'WORKING' && f.executed.some((e) => e.contextId === t.contextId && e.text.includes(word))) { t.state = 'COMPLETED'; t.answer = answerText; } };
+  f.move = (word, state, answer) => { for (const t of f.tasks.values()) if (f.executed.some((e) => e.contextId === t.contextId && e.text.includes(word))) { t.state = state; if (answer) t.answer = answer; } }; // 비서 앱에서 승인함 등
   f.close = () => { server.closeAllConnections(); return new Promise((r) => server.close(r)); };
   return f;
 }

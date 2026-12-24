@@ -5,5 +5,16 @@
   "lang_name": "English",
   "language": "Language",
   "intl_locale": "en-US",
-  "speech_lang": "en-US"
+  "speech_lang": "en-US",
+  "wait.approval": "Waiting for approval. Please approve in the assistant's app and it will continue.",
+  "wait.approval_short": "Waiting for approval",
+  "wait.reason": "Reason given by the assistant: {reason}",
+  "wait.stop": "Stop waiting",
+  "wait.ask": "Stop waiting? The assistant may keep working on this, and you won't be told about a late answer.",
+  "wait.stopped": "You stopped waiting. The assistant may still have done this.",
+  "wait.state": "Not waiting",
+  "wait.expected": "Sent. It usually answers within {wait}.",
+  "wait.seconds": "{n} seconds",
+  "wait.minutes": "{n} minutes",
+  "wait.hours": "{n} hours"
 }

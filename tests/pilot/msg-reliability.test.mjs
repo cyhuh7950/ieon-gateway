@@ -19,6 +19,7 @@ function setup(t, { conversations = [conv('c1', '세션 하나'), conv('c2', '�
   let n = 0;
   const api = async (req) => {
     calls.push(req);
+    if (req.path === '/v1/assistant-rooms/reserved') return { status: 200, body: { assistants: [] } }; // 이 방에 더한 비서 없음
     if (req.method === 'GET' && req.path === '/v1/conversations') return { status: 200, body: { conversations } };
     if (req.method === 'POST' && req.path.endsWith('/requests')) { n += 1; return { status: 202, body: { requestId: 'req_' + n } }; }
     if (req.method === 'GET' && req.path.startsWith('/v1/requests/')) return { status: 200, body: { status: 'completed', answer: `${answer}(${req.path.split('/').pop()})` } };

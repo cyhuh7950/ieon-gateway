@@ -10,6 +10,7 @@ function fakeApi(state) {
   const calls = [];
   const api = async (req) => {
     calls.push(req);
+    if (req.path === '/v1/assistant-rooms/reserved') return { status: 200, body: { assistants: [] } }; // 이 방에 더한 비서 없음
     if (req.method === 'GET' && req.path === '/v1/conversations') return { status: 200, body: { conversations: state.conversations } };
     if (req.method === 'POST' && req.path.endsWith('/requests')) return state.submit ?? { status: 202, body: { requestId: 'req_1' } };
     if (req.method === 'GET' && req.path === '/v1/requests/req_1') return { status: 200, body: state.result };
