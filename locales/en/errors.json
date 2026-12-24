@@ -124,7 +124,6 @@
   "stopped_waiting": "You stopped waiting. The assistant may still have done this.",
   "assistant_wait_expired": "Couldn't get an answer. The assistant may have done this, so check in its app.",
   "itmaru_key_revoked": "The Itmaru connection was lost. Please tell your administrator.",
-  "assistant_waiting_approval": "Please approve in the assistant's app.",
   "owner_not_allowed": "Choose someone this bot allows. An account linked to a member can't be chosen.",
   "assistant_not_registered": "Paused: the current key can't use this assistant. Tell your administrator.",
   "assistant_context_gone": "The assistant no longer has this conversation, so this wasn't sent. Send it again to start a new one.",

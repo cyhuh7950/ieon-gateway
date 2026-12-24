@@ -17,7 +17,7 @@ const work = (w) => w.fake.executed.filter((e) => !/표식/.test(e.text));
 const last = (l) => l[l.length - 1];
 const view = async (w) => (await w.web('GET', '/v1/assistants')).body;
 
-test('전용 API가 없는 잇마루: 열쇠를 한 번 넣으면 쓸 수 있는 비서가 저절로 나오고, 실제로 답을 받아야 연결됨', async (t) => {
+test('전용 API가 없는 잇마루: 열쇠를 한 번 넣으면 쓸 수 있는 비서가 저절로 나오고, 카드를 읽으면 의뢰 없이 연결됨', async (t) => {
   const w = await a2a(t, { key: null });
   await w.web('POST', '/v1/assistants', { assistant: 'dots' }); // 열쇠보다 먼저 눌러도
   assert.equal((await view(w)).account.error, 'itmaru_not_supported');
@@ -30,8 +30,8 @@ test('전용 API가 없는 잇마루: 열쇠를 한 번 넣으면 쓸 수 있는
   assert.equal(by('Duet').status, 'available'); // 카드 이름 "듀엣 비서"로 알아봄
   assert.match(by('여행 도우미').assistant, /^x_[0-9a-f]{12}$/);
   assert.equal(by('Muse').status, 'unsupported'); assert.ok(by('Muse').reason);
-  const dots = by('Dots');
-  assert.equal(dots.capabilities.multiTurn, 'verified'); assert.equal(dots.capabilities.approvals, 'unverified'); assert.equal(dots.link.originalConversation, false);
+  const dots = by('Dots'); assert.equal(w.fake.executed.length, 0); // 연결하면서 비서에게 일을 시키지 않음
+  assert.equal(dots.capabilities.multiTurn, 'unverified'); assert.equal(dots.capabilities.approvals, 'unverified'); assert.equal(dots.link.originalConversation, false);
   const a = await w.ask(dots.link.conversationId, '안녕'); const b = await w.ask(dots.link.conversationId, '이어서');
   assert.deepEqual([a.answer, b.answer], ['Dots#1: 안녕', 'Dots#2: 이어서']); // 확인 글과 섞이지 않은 새 대화, 두 번째는 이어짐
   assert.ok(!w.fake.requests.some((q) => q.params.message?.metadata)); // 표준에 없는 것을 보내지 않음
@@ -73,8 +73,11 @@ test('카드 목록이 없는 일반 A2A 서버는 표준 위치의 카드 하�
 
 test('이어지는 대화가 안 되는 비서: 안 된다고 표시하고 새 글마다 따로 묻는다', async (t) => {
   const w = await a2a(t, { opts: { multiTurn: false } }); await w.connect('dots');
-  const a = await w.assistant('dots'); assert.equal(a.capabilities.multiTurn, 'unsupported');
-  await w.ask(a.link.conversationId, '하나'); assert.equal((await w.ask(a.link.conversationId, '둘')).answer, 'Dots#1: 둘');
+  const a = await w.assistant('dots'); assert.equal(a.capabilities.multiTurn, 'unverified');
+  await w.ask(a.link.conversationId, '하나'); assert.equal((await w.ask(a.link.conversationId, '둘')).answer, 'Dots#1: 둘'); // 처음 거절되면 적어 두고 따로 보낸다
+  assert.equal((await w.assistant('dots')).capabilities.multiTurn, 'unsupported'); const n = w.fake.requests.filter((q) => q.method === 'SendMessage').length;
+  assert.equal((await w.ask(a.link.conversationId, '셋')).answer, 'Dots#1: 셋'); assert.equal(w.fake.requests.filter((q) => q.method === 'SendMessage').length, n + 1);
+  assert.deepEqual(w.fake.executed.map((e) => e.text), ['하나', '둘', '셋']);
 });
 
 test('잇마루: 접수 응답을 잃으면 같은 번호로 되물어 결과를 받고, 비서는 한 번만 일한다', async (t) => {

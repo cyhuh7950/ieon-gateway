@@ -7,8 +7,8 @@ import { loadDict } from '../../src/i18n/index.mjs';
 const KO = loadDict('ko'); const APP = koView('app.html'); const SET = koView('settings.html');
 const has = (page, ...parts) => { for (const p of parts) assert.ok(page.includes(p), p); };
 
-test('설정: 관리자는 내 계정을 고르고, 열쇠 칸은 관리자의 잇마루 연결 안에만 있다', () => {
-  has(SET, "asDo('/owner', { method: 'PUT', body: { platform: o.platform, senderId: s.value } }", '비서를 부를 내 계정', "$('asOwners').hidden = !owners.length");
+test('설정: 메신저마다 상대와 내 계정을 한 줄에서 바꾸고, 비서 탭에는 계정 번호가 없다. 열쇠 칸은 관리자의 잇마루 연결 안에만 있다', () => {
+  has(SET, 'saveTalk(x, { assistant: w.value }, w)', 'saveTalk(x, { senderId: m.value }, m)', '이야기', '맞아요'); assert.ok(!SET.includes('asOwners'));
   const fold = SET.slice(SET.indexOf('id="asSrvFold"')); assert.ok(fold.slice(0, fold.indexOf('</details>')).includes('id="asKeyForm"'));
   has(SET, "$('asKeyForm').hidden = !asData.keyEntry || (!needKey && !asKeyOpen)", "$('asKeyShow').hidden = !asData.keyEntry ||", "asData.keyEntry ? 'assistants.ui.callkey_need' : 'assistants.ui.ask_admin'"); assert.equal(KO['assistants.ui.ask_admin'], '관리자에게 연결 준비를 요청하세요.');
 });
@@ -17,8 +17,8 @@ test('설정: 방마다 더 허용할 사람은 확인된 비서의 따로 쓰�
   has(SET, "asDo('/' + l.linkId + '/guests', { method: 'PUT', body: { roomKey: g.roomKey, senderId: id, on: c.checked } }", "f.id === 'others' && f.state === 'confirmed'", "l.groupContext === 'shared' ||", '이 방에서 함께 쓸 사람');
 });
 
-test('설정: 확인 의뢰가 몇 번 나가는지와 승인 대기를 보인다', () => {
-  has(SET, "'확인을 위해 의뢰가 ' + a.checkRequests + '번 나갑니다'", "l.waiting === 'approval'", "errOf('assistant_waiting_approval')");
+test('설정: 읽어 온 비서를 골라 둔 채 보이고 단추 하나로 모두 연결한다', () => {
+  has(SET, "body: { assistants: pick, skip:", "asPick.get(a.assistant) ?? a.picked", '개 모두 연결');
 });
 
 test('대화: 승인 대기·이유·예상 시간·기다리기 그만두기', () => {

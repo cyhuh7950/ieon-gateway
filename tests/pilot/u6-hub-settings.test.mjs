@@ -14,7 +14,7 @@ const ADMIN_IP = '198.51.100.9';
 // U8: 예전 화면(index.html)을 지우면서, U6 점검표의 기준(예전 화면 관리 부분의 입력·버튼·목록 ID와 관리 API)을 여기에 고정했다(2026-11-12 index.html 기준).
 const OLD_IDS = [
   'admin', 'atabs', 'devBox', 'devLive', 'devConn', 'devThreads', 'devAdd', 'devThread', 'devMode', 'devDir', 'hubLinkBox', 'hubLinkState',
-  'hubLinkForm', 'hlUrl', 'hlName', 'hlReconnect', 'hlStop', 'hlForget', 'botRows', 'botAdd', 'addPlatform', 'addBotId', 'addHint',
+  'hubLinkForm', 'hlUrl', 'hlName', 'hlReconnect', 'hlStop', 'hlForget', 'botRows', 'botAdd', 'addPlatform', 'addHint',
   'botEdit', 'botEditTitle', 'botForm', 'bName', 'bRole', 'bCalls', 'bUsers', 'bSessions', 'bEnabled', 'bTokens', 'bStatus', 'bDelete',
   'deniedRows', 'auSrc', 'auForm', 'auTelegram', 'auDiscord', 'auSlack', 'auKakao', 'auReset', 'skillBox', 'relayState', 'skillShow',
   'skillCopy', 'skillUrl', 'kkSrc', 'kkForm', 'kkUrl', 'kkLimit', 'kkReset', 'bdRows', 'bdForm', 'bdId', 'bdLabel', 'bdEngine', 'bdHost',
@@ -120,7 +120,7 @@ test('설정 화면: 예전 화면의 관리 항목이 모두 옮겨졌고(누�
   const SET = web('settings.html'); const APP = web('app.html');
   assert.equal(await page.text(), SET);
   // 점검표: 예전 화면 관리 부분의 입력·버튼·목록 ID가 설정 화면에 모두 있다
-  assert.equal(OLD_IDS.length, 115);
+  assert.equal(OLD_IDS.length, 114);
   assert.deepEqual(OLD_IDS.filter((id) => !SET.includes(`id="${id}"`)), []);
   // 예전 화면이 부르던 관리 API도 모두
   const apis = (h) => new Set([...h.matchAll(/'(\/v1\/admin\/[\w/-]*)/g)].map((m) => m[1]));

@@ -33,7 +33,7 @@ test('후보가 둘이거나 없으면 관리자가 고르기 전까지 관리�
   for (const list of [[], ['1', '2']]) { s.owners('telegram', list); for (const who of ['1', '2', '5']) { assert.deepEqual(await s.names(s.from(who)), []); assert.equal(await s.ask(s.from(who), s.primary), 404); } }
   assert.deepEqual(s.saved(), {}); assert.equal(executed(s), 0);
   const view = (await s.w.web('GET', '/v1/assistants')).body.owners.find((o) => o.platform === 'telegram');
-  assert.deepEqual(view, { platform: 'telegram', senderId: null, choices: ['1', '2', '5', '6'] });
+  assert.deepEqual(view, { platform: 'telegram', senderId: null, choices: ['1', '2', '5', '6'].map((senderId) => ({ senderId, name: null })) });
   const pick = (senderId, who = s.w.web, platform = 'telegram') => who('PUT', '/v1/assistants/owner', { platform, senderId });
   assert.equal((await pick('1', s.w.as('u_mem'))).status, 403); assert.equal((await pick('1', s.from('1'))).status, 403);
   for (const [id, platform] of [['9', 'telegram'], ['', 'telegram'], ['1', 'nowhere']]) assert.equal((await pick(id, s.w.web, platform)).status, 400, id + platform);
@@ -91,4 +91,12 @@ test('방을 비서에 더할 수 있는지는 메신저의 말이 아니라 서
   await s.from('2', GROUP)('POST', '/v1/assistant-rooms/seen', { kind: 'group', owner: true }); await s.from(null, GROUP)('POST', '/v1/assistant-rooms/seen', { kind: 'group', owner: true });
   assert.deepEqual(await rooms(), []); assert.equal((await s.w.room('dots', GROUP)).body.error, 'unknown_room');
   await s.from('1', GROUP)('POST', '/v1/assistant-rooms/seen', { kind: 'group', owner: false }); assert.deepEqual(await rooms(), [GROUP]);
+});
+
+test('고를 계정은 번호 대신 본 적 있는 이름으로 알린다', async (t) => {
+  const s = await setup(t); s.owners('telegram', ['1', '2']); s.owners('discord', ['1', '2']);
+  assert.equal((await s.from('1')('POST', '/v1/assistant-rooms/seen', { roomKey: 'telegram:default:1', kind: 'dm', title: '신산' })).status, 204);
+  const of = async (p) => (await s.w.web('GET', '/v1/assistants')).body.owners.find((o) => o.platform === p)?.choices;
+  assert.deepEqual(await of('telegram'), [{ senderId: '1', name: '신산' }, { senderId: '2', name: null }]);
+  assert.equal(s.S.assistants.senderName('discord', '1'), null); // 다른 메신저의 같은 번호는 다른 사람
 });

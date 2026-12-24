@@ -9,21 +9,24 @@ export const guestRoom = (A, grant) => grant.kind === 'group' && A.conv(grant.co
 
 import { DEFAULT_BOT } from './bots.mjs';
 
-export function createAssistantAccess({ store, adminUserId, ownerCandidates }) {
+export function createAssistantAccess({ store, adminUserId, ownerCandidates, strangers = () => [], admit = () => ({ http: 404, code: 'not_found' }) }) {
   const saved = () => store.getSetting('assistant.owners')?.value ?? {};
-  const save = (platform, senderId) => store.setSetting('assistant.owners', { ...saved(), [platform]: senderId });
+  // 메신저마다 하나가 기본이고, 봇마다 따로 정했으면(같은 메신저 계정이 둘) 그것이 먼저다
+  const save = (at, senderId) => store.setSetting('assistant.owners', { ...saved(), [at]: senderId });
   const unlinked = (platform, list) => [...new Set(list.map(String))].filter((id) => id && !store.linkedUser(platform, id));
   const choices = (platform) => unlinked(platform, [...ownerCandidates(platform), ...store.listBots().filter((b) => b.platform === platform).flatMap((b) => b.extraUsers ?? [])]);
 
-  function ownerSender(platform) {
-    const id = saved()[platform]; if (id) return id;
+  function ownerSender(platform, botId) {
+    const id = saved()[`${platform}:${botId}`] ?? saved()[platform]; if (id) return id;
     const common = unlinked(platform, ownerCandidates(platform)); const list = common.length ? common : unlinked(platform, store.bot(platform, DEFAULT_BOT)?.extraUsers ?? []); if (list.length !== 1) return null;
     save(platform, list[0]); return list[0];
   }
+  // 번호 대신 보일 이름: 봇이 그 사람과 나눈 1:1 방의 이름이나 단체방에서 본 이름
+  const nameOf = (platform, id) => store.assistants.senderName(platform, id);
   // 주인은 자기 봇을 따로 허용하지 않아도 쓴다. 허용 목록에서 모두 빠졌으면(계정을 바꿈) 더는 아니다
-  const ownerAllowed = (platform) => { const id = ownerSender(platform); return id && choices(platform).includes(id) ? [id] : []; };
-  const allowed = (platform, botId) => [...new Set([...ownerAllowed(platform), ...ownerCandidates(platform), ...(store.linkedSenders()[platform] ?? []), ...(store.bot(platform, botId)?.extraUsers ?? [])].map(String))]; // 그 봇이 받는 사람
-  const isSelf = (userId, platform, senderId) => (userId === adminUserId ? ownerSender(platform) === senderId : store.linkedUser(platform, senderId) === userId);
+  const ownerAllowed = (platform, botId) => { const id = ownerSender(platform, botId); return id && choices(platform).includes(id) ? [id] : []; };
+  const allowed = (platform, botId) => [...new Set([...ownerAllowed(platform, botId), ...ownerCandidates(platform), ...(store.linkedSenders()[platform] ?? []), ...(store.bot(platform, botId)?.extraUsers ?? [])].map(String))]; // 그 봇이 받는 사람
+  const isSelf = (userId, platform, botId, senderId) => (userId === adminUserId ? ownerSender(platform, botId) === senderId : store.linkedUser(platform, senderId) === userId);
   const splitRoom = (roomKey) => roomKey.split(':', 2);
   function isGuest(principal, binding) {
     const { bot, room, sender } = principal; const A = store.assistants; const g = bot && room && sender ? A.roomGrant(room, binding.conversationId) : null;
@@ -31,15 +34,26 @@ export function createAssistantAccess({ store, adminUserId, ownerCandidates }) {
     const l = A.link(g.linkId); return l?.state === 'ready' && !l.grade?.unread && featureOf(l, 'others') === 'confirmed' && A.guests(room, g.linkId).includes(sender) && allowed(bot.platform, bot.botId).includes(sender);
   }
   // 이 메신저 요청을 보낸 사람이 자기 비서의 주인인가(가입자에 연결된 계정이면 서버가 이미 그 가입자로 바꿔 두었다)
-  const isOwner = (principal) => Boolean(principal.bot && principal.sender) && (principal.viaMessenger === true || (principal.userId === adminUserId && ownerSender(principal.bot.platform) === principal.sender));
+  const isOwner = (principal) => Boolean(principal.bot && principal.sender) && (principal.viaMessenger === true || (principal.userId === adminUserId && ownerSender(principal.bot.platform, principal.bot.botId) === principal.sender));
   return {
     ownerSender, ownerAllowed, isOwner,
     role: (principal, binding) => (binding.ownerUserId === principal.userId && isOwner(principal) ? 'owner' : isGuest(principal, binding) ? 'guest' : null),
     // 그 방에서 더 허용할 수 있는 사람: 봇이 받는 사람 가운데 주인이 아닌 사람. 목록으로는 그 방에서 본 사람만 보인다(봇의 다른 사용자를 알리지 않음)
-    canInvite: (userId, roomKey, senderId) => { const [platform, botId] = splitRoom(roomKey); return allowed(platform, botId).includes(senderId) && !isSelf(userId, platform, senderId); },
+    canInvite: (userId, roomKey, senderId) => { const [platform, botId] = splitRoom(roomKey); return allowed(platform, botId).includes(senderId) && !isSelf(userId, platform, botId, senderId); },
     people(userId, roomKey) { return store.assistants.people(roomKey).filter((id) => this.canInvite(userId, roomKey, id)); },
     sawPerson(principal, name) { const { bot, room, sender } = principal; if (sender && store.assistants.roomLinks(room).length && allowed(bot.platform, bot.botId).includes(sender)) store.assistants.sawPerson(room, sender, name); },
-    view: () => [...new Set(store.listBots().filter((b) => b.enabled).map((b) => b.platform))].map((platform) => ({ platform, senderId: ownerSender(platform), choices: choices(platform) })),
+    view: () => [...new Set(store.listBots().filter((b) => b.enabled).map((b) => b.platform))].map((platform) => ({ platform, senderId: ownerSender(platform), choices: choices(platform).map((id) => ({ senderId: id, name: nameOf(platform, id) })) })),
+    // 이 봇의 내 계정과 바꿀 수 있는 계정. 이 봇에 글을 보냈지만 아직 허용하지 않은 사람도 고를 수 있다(고르면 허용까지 한 번에)
+    botAccounts(platform, botId) {
+      const known = choices(platform).map((id) => ({ senderId: id, name: nameOf(platform, id) })); const fresh = strangers(platform, botId).filter((x) => unlinked(platform, [x.senderId]).length && !known.some((k) => k.senderId === x.senderId));
+      return { senderId: ownerSender(platform, botId), accounts: [...known, ...fresh.map((x) => ({ senderId: x.senderId, name: x.name ?? null, fresh: true }))] };
+    },
+    chooseBotOwner(platform, botId, senderId) {
+      const x = store.bot(platform, botId) && this.botAccounts(platform, botId).accounts.find((a) => a.senderId === senderId);
+      if (!x) return { http: 400, code: 'owner_not_allowed' };
+      if (x.fresh) { const r = admit(platform, botId, senderId); if (r.http !== 200) return r; }
+      save(`${platform}:${botId}`, senderId); return { http: 200 };
+    },
     chooseOwner(platform, senderId) {
       if (!choices(platform).includes(senderId)) return { http: 400, code: 'owner_not_allowed' };
       save(platform, senderId); return { http: 200 };

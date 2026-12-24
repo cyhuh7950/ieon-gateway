@@ -179,6 +179,7 @@ export function createAssistantStore(db, { tx }) {
         }
       });
     },
+    forgetDms(userId, platform, botId) { db.prepare("UPDATE messenger_rooms SET by_owner = 0 WHERE user_id = ? AND platform = ? AND bot_id = ? AND kind = 'dm'").run(userId, platform, botId); },
     knownRooms(userId) {
       return db.prepare('SELECT * FROM messenger_rooms WHERE user_id = ? ORDER BY last_at DESC LIMIT 100').all(userId)
         .map((r) => ({ roomKey: r.room_key, platform: r.platform, botId: r.bot_id, kind: r.kind, title: r.title, byOwner: r.by_owner === 1, lastAt: r.last_at }));
@@ -193,6 +194,12 @@ export function createAssistantStore(db, { tx }) {
       else db.prepare('DELETE FROM assistant_guests WHERE room_key = ? AND link_id = ? AND sender_id = ?').run(roomKey, linkId, senderId);
     },
     sawPerson(roomKey, senderId, name = null) { db.prepare('INSERT INTO assistant_room_people (room_key, sender_id, name, last_at) VALUES (?, ?, ?, ?) ON CONFLICT (room_key, sender_id) DO UPDATE SET name = COALESCE(excluded.name, name), last_at = excluded.last_at').run(roomKey, senderId, name, now()); },
+    // 이 메신저에서 본 그 사람의 이름. 번호의 뜻이 메신저마다 다르므로 같은 메신저 안에서만 찾는다
+    senderName(platform, senderId) {
+      const p = `${platform}:`; const mine = (k) => k.startsWith(p);
+      return db.prepare('SELECT room_key AS k, name FROM assistant_room_people WHERE sender_id = ? AND name IS NOT NULL ORDER BY last_at DESC').all(senderId).find((r) => mine(r.k))?.name
+        ?? db.prepare("SELECT title FROM messenger_rooms WHERE platform = ? AND kind = 'dm' AND title IS NOT NULL AND room_key = platform || ':' || bot_id || ':' || ? ORDER BY last_at DESC LIMIT 1").get(platform, senderId)?.title ?? null;
+    },
     personName(roomKey, senderId) { return db.prepare('SELECT name FROM assistant_room_people WHERE room_key = ? AND sender_id = ?').get(roomKey, senderId)?.name ?? null; },
     people(roomKey) { return db.prepare('SELECT sender_id FROM assistant_room_people WHERE room_key = ? ORDER BY last_at DESC LIMIT 50').all(roomKey).map((r) => r.sender_id); },
     convsOf(linkId) { return db.prepare('SELECT conversation_id FROM assistant_convs WHERE link_id = ?').all(linkId).map((r) => r.conversation_id); },

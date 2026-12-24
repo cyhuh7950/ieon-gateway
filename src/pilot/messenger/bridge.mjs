@@ -571,7 +571,7 @@ export function createBridge(opts) {
     return n;
   }
 
-  return { handle, roomKey, deliverNotices, deliverScheduled, deliverAssistants, allowed };
+  return { handle, forgetSeen: () => roomSeen.clear(), roomKey, deliverNotices, deliverScheduled, deliverAssistants, allowed };
 }
 
 // 이어온 서버 API 호출기. 토큰은 파일에서 읽고 출력하지 않는다.

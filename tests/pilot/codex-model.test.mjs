@@ -48,7 +48,7 @@ test('작업 모드 app-server: 모델이 있으면 -c model=… 로 띄움', ()
 
 test('화면: PC 설정에 "이어온이 쓸 Codex 모델" 칸과 저장', () => {
   const S = koView('settings.html');
-  assert.ok(S.includes('id="devModel"') && S.includes('id="devModelSave"') && S.includes("devRun('device.codex.model'"));
+  assert.ok(S.includes('id="devModel"') && S.includes("$('devModel').onchange") && S.includes("devRun('device.codex.model'"));
 });
 
 // 인수 시험(신산님 "답변이 오는 시간이 너무 걸리는데"): 질문마다 사용자 Codex의 MCP 서버 11개를 띄우느라 15초 — 질문 모드·새 세션에서는 끈다

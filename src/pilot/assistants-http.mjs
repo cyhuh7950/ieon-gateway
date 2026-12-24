@@ -48,7 +48,8 @@ export function createAssistantRoutes({ assistants, access, store, json, readJso
     const u = principal.userId;
     if (path === '/v1/assistants') {
       if (req.method === 'GET') { json(res, 200, { ...assistants.view(u, { people: (roomKey) => access.people(u, roomKey) }), keyEntry: isAdmin, ...(isAdmin ? { itmaruUrl: assistants.baseUrl(), owners: access.view() } : {}) }); return true; }
-      if (req.method === 'POST') { const r = await assistants.connect(u, String((await readJson(req)).assistant ?? '')); reply(res, r, r.link && { linkId: r.link.linkId }); return true; }
+      if (req.method === 'POST') { const b = await readJson(req); if (b.assistants !== undefined) { const all = await assistants.connectAll(u, b.assistants, b.skip); reply(res, all, { results: all.results }); return true; }
+        const r = await assistants.connect(u, String(b.assistant ?? '')); reply(res, r, r.link && { linkId: r.link.linkId }); return true; }
     }
     if (path === '/v1/assistants/account') {
       if (req.method === 'POST') { const a = await assistants.startAccount(u); assistants.tick(); json(res, 200, { state: a.state, approveUrl: a.approveUrl, userCode: a.userCode, error: a.error }); return true; }
@@ -58,6 +59,16 @@ export function createAssistantRoutes({ assistants, access, store, json, readJso
     if (path === '/v1/assistants/account/key' && req.method === 'PUT') { if (!isAdmin) { json(res, 403, { error: 'admin_only' }); return true; } const r = await assistants.useKey(u, (await readJson(req)).token); reply(res, r, { count: r.count }); return true; }
     // 메신저마다 관리자 본인의 계정(비서는 이 계정으로만 부를 수 있다)
     if (path === '/v1/assistants/owner' && req.method === 'PUT') { if (!isAdmin) { json(res, 403, { error: 'admin_only' }); return true; } const b = await readJson(req); reply(res, access.chooseOwner(String(b.platform ?? ''), String(b.senderId ?? ''))); return true; }
+    // 이 봇에서 누구와(비서 또는 빈 값 = 이어온 대화), 어느 내 계정으로 이야기하는지. 바꾸는 즉시 쓴다
+    if (path === '/v1/assistants/bot' && req.method === 'PUT') {
+      if (!isAdmin) { json(res, 403, { error: 'admin_only' }); return true; }
+      const b = await readJson(req); const bot = store.bot(String(b.platform ?? ''), String(b.botId ?? '')); if (!bot) { json(res, 404, { error: 'unknown_bot' }); return true; }
+      if (b.assistant !== undefined && !assistants.canTalk(u, String(b.assistant ?? ''))) { json(res, 404, { error: 'not_found' }); return true; }
+      const who = b.assistant !== undefined ? String(b.assistant ?? '') : assistants.botAssistant(u, bot);
+      const before = access.ownerSender(bot.platform, bot.botId);
+      if (b.senderId !== undefined) { const r = access.chooseBotOwner(bot.platform, bot.botId, String(b.senderId)); if (r.http !== 200) { reply(res, r); return true; } }
+      reply(res, who === '*' ? { http: 200 } : assistants.setBotAssistant(u, bot, who, before !== access.ownerSender(bot.platform, bot.botId))); return true;
+    }
     if (path === '/v1/assistants/server' && req.method === 'PUT') {
       if (!isAdmin) { json(res, 403, { error: 'admin_only' }); return true; }
       const v = String((await readJson(req)).url ?? '').trim();

@@ -30,7 +30,9 @@ async function setup(t) {
   const matches = async (id) => {
     const from = w.fake.used.length; assert.equal((await as('GET', '/v1/assistants')).body.account.state, 'paired');
     assert.equal((await as('POST', '/v1/assistants', { assistant: 'dots' })).status, 201);
-    await until(async () => (await as('GET', '/v1/assistants')).body.assistants.find((a) => a.assistant === 'dots').link?.state === 'ready');
+    const conv = await until(async () => { const l = (await as('GET', '/v1/assistants')).body.assistants.find((a) => a.assistant === 'dots').link; return l?.state === 'ready' && l.conversationId; });
+    const sent = await as('POST', `/v1/conversations/${conv}/requests`, { question: '안녕' }, { 'idempotency-key': randomUUID() }); assert.equal(sent.status, 202); // 실제 의뢰에도 같은 열쇠가 실린다
+    await until(async () => (await as('GET', `/v1/requests/${sent.body.requestId}`)).body.status === 'completed');
     const used = w.fake.used.slice(from).filter((x) => x.token.startsWith('itm_')); assert.ok(used.some((x) => x.name === 'SendMessage'));
     for (const x of used) { assert.equal(x.token.slice(4, 40), id); assert.equal(digestOf(x.token), w.fake.prints.get(id)); }
     const saved = JSON.parse(readFileSync(join(w.dir, 'itmaru-credentials.json'), 'utf8'));

@@ -37,8 +37,8 @@ test('카드의 등급 확장을 읽고, 모르는 값과 형식이 틀린 값�
 test('등급·예상 시간·기능표가 목록에 나오고, 읽히지 않는 카드가 있어도 다른 비서가 나온다', async (t) => {
   const s = await setup(t, { ...others('unsupported'), features: [{ id: 'multi-turn', name: '이어서 묻기', state: 'unsupported' }] }, { before: (f) => { f.brokenCards.add('duet'); f.grades.travel = 'x'; } });
   const list = (await s.w.web('GET', '/v1/assistants')).body.assistants; const by = (name) => list.find((a) => a.name === name);
-  assert.deepEqual([by('Dots').grade.grade, by('Dots').grade.expectedWaitSeconds, by('Dots').grade.features[0].state, by('Dots').checkRequests], ['delayed', 90, 'unsupported', 1]);
-  for (const a of [list.find((x) => x.assistant === 'duet'), by('여행 도우미')]) assert.deepEqual([a.status, a.grade, a.checkRequests], ['available', null, 2]);
+  assert.deepEqual([by('Dots').grade.grade, by('Dots').grade.expectedWaitSeconds, by('Dots').grade.features[0].state, by('Dots').checkRequests], ['delayed', 90, 'unsupported', 0]);
+  for (const a of [list.find((x) => x.assistant === 'duet'), by('여행 도우미')]) assert.deepEqual([a.status, a.grade, a.checkRequests], ['available', null, 0]);
 });
 
 test('확인된 비서: 허용한 단체방에서만 의뢰하고 자기 답만 받는다. 봇의 다른 대화는 새로 열리지 않는다', async (t) => {
