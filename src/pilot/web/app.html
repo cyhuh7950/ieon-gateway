@@ -613,7 +613,7 @@ async function startApp() {
   await Promise.all([load(), loadDevice(), loadDenied(), loadLimits()]).catch(() => {});
   startEvents();
   let done = false; try { done = localStorage.getItem('ieon_setup_done') === '1'; } catch { done = false; }
-  if (device && (location.hash === '#setup' || (!convs.length && !done && !hubMode))) openSetup(); // 허브에 연결된 PC는 대화가 허브에 있어 처음 설정(대화 고르기)을 띄우지 않음(2026-11-23 시험)
+  if (device && (location.hash === '#setup' || (!convs.length && !done && !hubMode))) { if (location.hash === '#setup' || !(await autoFirst())) openSetup(); } // 허브에 연결된 PC는 대화가 허브에 있어 처음 설정(대화 고르기)을 띄우지 않음(2026-11-23 시험)
   // RC3: 메신저의 "작업 보기" 링크(#task=<요청 ID>) — 로그인 뒤 그 작업을 펼쳐 보여 준다(권한은 서버가 확인)
   const tm = location.hash.match(/^#task=([\w-]+)$/); if (tm) openTasks(tm[1]).catch(() => {});
   const cm = location.hash.match(/^#conv=([\w-]+)$/); if (cm) { history.replaceState(null, '', location.pathname); if (convs.some((c) => c.conversationId === cm[1])) select(cm[1]).catch(() => {}); } // 웹 알림을 눌러 열었을 때
@@ -921,6 +921,14 @@ function setupStep(n) {
   $('sStep').textContent = n === 0 ? t('web.setup_step.1') : n + ' / 3';
 }
 function closeSetup() { $('setup').hidden = true; try { localStorage.setItem('ieon_setup_done', '1'); } catch { /* 저장 못 해도 동작 */ } if (location.hash === '#setup') history.replaceState(null, '', location.pathname); }
+// 처음 열면 가장 최근 대화를 저절로 이어 놓는다(2026-12-24 신산님 "기본값으로 바로"). 안 되면 처음 설정을 연다
+async function autoFirst() {
+  const md = await api('/v1/admin/local/mode').catch(() => null); if (md?.status === 200 && !md.body.mode) return false;
+  const e = await api('/v1/admin/local/engines').catch(() => null); if (e?.status !== 200 || !e.body.codex.loggedIn) return false;
+  const r = await threadsReq().catch(() => null); const th = r?.status === 200 && r.body.threads.find((x) => !x.connected); if (!th) return false;
+  const id = await connect({ threadId: th.threadId, label: th.title, workingDirectory: th.workingDirectory }, { open: false }); if (!id) return false;
+  closeSetup(); await load(); await select(id); toast('ok', t('web.auto_first', { name: th.title })); return true;
+}
 async function openSetup() {
   $('setup').hidden = false; setupConv = null;
   // M1: 사용 방식을 아직 고르지 않았으면 0단계부터

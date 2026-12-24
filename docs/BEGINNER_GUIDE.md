@@ -110,12 +110,22 @@
 | 허브에서 새 Codex 세션을 쓸 때 | ChatGPT 웹 **설정 → 보안**의 "Codex … 기기 코드 로그인 활성화"를 잠깐 켤 수 있는 권한(8절) |
 | 휴대폰 | 허브 주소를 열 휴대폰 브라우저(Android Chrome, iPhone Safari) |
 
-### 1-6. 이어온 받기
+### 1-6. 설치(가장 쉬운 길)
+
+쓰고 있는 AI(Claude Code·Codex)에게 **"이어온 설치해 줘. https://github.com/cyhuh7950/ieon-gateway"** 라고 말하면 끝입니다. 직접 하려면 PowerShell에 아래 한 줄을 붙여 넣습니다. 관리자 권한도, Node·PowerShell 7 준비도 필요 없습니다(없으면 이어온 폴더 안에만 받습니다). 묻는 것이 없고, 다시 실행하면 업데이트입니다.
+
+```powershell
+irm https://raw.githubusercontent.com/cyhuh7950/ieon-gateway/main/scripts/setup.ps1 | iex
+```
+
+설치 폴더는 `C:\Users\<내 이름>\ieon-gateway`입니다. 화면이 열리면 가장 최근 Codex 대화가 저절로 연결돼 있습니다. 아래 "직접 받기"와 1-7은 건너뛰고 1-8로 갑니다.
+
+**직접 받기(위 방법이 안 될 때만)**
 
 1. 이어온 파일을 받습니다. 관리자가 준 **압축 파일**이 있으면 그것을, 저장소 접근 권한이 있으면 저장소(`cyhuh7950/ieon-gateway`)의 **Code → Download ZIP**을 받습니다.
 2. **지우지 않을 폴더**에 풉니다. 예: `C:\ieon-gateway`. 이 폴더 안에 이어온의 설정과 기록(`.local` 폴더)이 생기므로, 나중에 이 폴더를 지우면 이어온 기록도 함께 지워집니다(11절).
 
-### 1-7. 설치
+### 1-7. 설치(직접 받았을 때)
 
 그 폴더에서 PowerShell 7을 엽니다(폴더에서 주소창에 `pwsh`를 입력하고 Enter). 그리고 **아래 한 줄**을 실행합니다.
 

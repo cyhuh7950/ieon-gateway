@@ -1,4 +1,5 @@
 {
+  "auto_first": "Your most recent conversation \"{name}\" is ready. Use + to pick another.",
   "html_top.1": "Ieon",
   "html_email.1": "Email (admin: leave blank)",
   "html_email.2": "Email",

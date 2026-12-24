@@ -6,6 +6,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { writeMode } from '../src/pilot/mode.mjs';
 import { readEnvFile, writeEnvValue } from '../src/pilot/secrets-file.mjs';
 
 export function initLocal(rootDir, { workspaceRoot = '~/ieon-workspaces', port = 28760, live = true } = {}) {
@@ -48,14 +49,19 @@ export function initLocal(rootDir, { workspaceRoot = '~/ieon-workspaces', port =
 // - 메신저: 메신저 사용자 토큰(.local/messenger/token)과 봇 토큰 파일(bots.env, 비어 있음)·설정을 만들고 서버에 해시만 등록.
 // - 서버 설정: 연결부 설정 경로·연결부와 메신저를 서버가 직접 띄우기·봇 토큰 파일(웹 입력용).
 // 토큰 값은 출력하지 않는다. 바뀐 항목 이름만 돌려준다.
-export function prepareWebFirst(rootDir, { live = true } = {}) {
+export function prepareWebFirst(rootDir, { live = true, port = 28760 } = {}) {
   const root = resolve(rootDir);
   const posix = root.replaceAll('\\', '/');
   const L = join(root, '.local');
   const changes = [];
-  if (!existsSync(join(L, 's2', 'server.json'))) changes.push(...initLocal(root, { live }).map((f) => 'created:' + f));
+  if (!existsSync(join(L, 's2', 'server.json'))) {
+    changes.push(...initLocal(root, { live, port }).map((f) => 'created:' + f));
+    // 처음 설치의 기준값: 이 PC에서만. 허브에 연결하려면 화면 설정에서 바꾼다
+    if (!existsSync(join(L, 'mode.json'))) { writeMode(join(L, 'mode.json'), 'pc'); changes.push('created:mode.json'); }
+  }
   const serverPath = join(L, 's2', 'server.json');
   const server = JSON.parse(readFileSync(serverPath, 'utf8'));
+  const channelPort = (server.port ?? 28760) + 2;
   const M = join(L, 'messenger');
   const mcfgPath = join(M, 'config.json');
   let mcfg = existsSync(mcfgPath) ? JSON.parse(readFileSync(mcfgPath, 'utf8')) : null;
@@ -93,14 +99,14 @@ export function prepareWebFirst(rootDir, { live = true } = {}) {
   const mcpPath = join(C1, '.mcp.json');
   if (!existsSync(mcpPath)) {
     writeFileSync(mcpPath, JSON.stringify({ mcpServers: { ieon: { command: 'node', args: [`${posix}/src/pilot/ieon-channel.mjs`],
-      env: { IEON_CHANNEL_PORT: '28762', IEON_CHANNEL_TOKEN_FILE: `${posix}/.local/c1/token` } } } }, null, 2) + '\n', { flag: 'wx' });
+      env: { IEON_CHANNEL_PORT: String(channelPort), IEON_CHANNEL_TOKEN_FILE: `${posix}/.local/c1/token` } } } }, null, 2) + '\n', { flag: 'wx' });
     changes.push('created:c1/.mcp.json');
   }
   const connPath = join(L, 's2', 'connector.json');
   if (existsSync(connPath)) {
     const conn = JSON.parse(readFileSync(connPath, 'utf8'));
     if (!conn.claude) {
-      conn.claude = { baseUrl: 'http://127.0.0.1:28762', tokenFile: `${posix}/.local/c1/token` };
+      conn.claude = { baseUrl: `http://127.0.0.1:${channelPort}`, tokenFile: `${posix}/.local/c1/token` };
       writeFileSync(connPath, JSON.stringify(conn, null, 2) + '\n');
       changes.push('connector:claude');
     }
@@ -119,7 +125,7 @@ export function prepareWebFirst(rootDir, { live = true } = {}) {
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   if (process.argv[2] === '--web-first') {
-    const changes = prepareWebFirst(process.argv[3] ?? '.', { live: !process.argv.includes('--ai-off') });
+    const changes = prepareWebFirst(process.argv[3] ?? '.', { live: !process.argv.includes('--ai-off'), port: Number(process.argv.find((a) => a.startsWith('--port='))?.slice(7)) || undefined });
     console.log(`웹 중심 설정 준비(값은 출력하지 않음): ${changes.join(', ') || '바꿀 것 없음'}`);
     process.exit(0);
   }

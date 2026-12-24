@@ -43,7 +43,10 @@ if ! has IEON_INSTALL_KIND; then
   say "쓰임: 1) 서버 설치형 — 이 서버에서만 AI 엔진을 돌림(PC 연결 없음)   2) 허브형 — 이 서버 + 연결한 PC들"
   ask "고르세요" "1"; case "$REPLY" in 2) put IEON_INSTALL_KIND hub;; *) put IEON_INSTALL_KIND server;; esac
 fi
-if ! has IEON_PORT; then ask "웹 화면 포트" "28770"; put IEON_PORT "$REPLY"; fi
+if ! has IEON_PORT; then
+  P=28770; while command -v ss >/dev/null 2>&1 && ss -ltnH 2>/dev/null | awk '{print $4}' | grep -q ":$P\$" && [ "$P" -lt 28970 ]; do P=$((P + 10)); done
+  ask "웹 화면 포트" "$P"; put IEON_PORT "$REPLY"
+fi
 PORT=$(get IEON_PORT)
 if ! has IEON_WEB_ALLOW; then
   MYIP=$(printf '%s' "${SSH_CLIENT:-}" | awk '{print $1}')

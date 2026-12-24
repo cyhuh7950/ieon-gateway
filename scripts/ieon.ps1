@@ -22,6 +22,9 @@ $Root = Split-Path -Parent $PSScriptRoot
 $Local = Join-Path $Root '.local'
 $Run = Join-Path $Local 'run'
 $Codex = Join-Path $Root 'node_modules\@openai\codex-win32-x64\vendor\x86_64-pc-windows-msvc\bin\codex.exe'
+$Tools = @('node', 'pwsh') | ForEach-Object { Join-Path $Root ".tools\$_" } | Where-Object { Test-Path $_ }
+if ($Tools) { $env:PATH = (@($Tools) + $env:PATH) -join ';' }
+$Port = 28760; try { $Port = (Get-Content (Join-Path $Local 's2\server.json') -Raw | ConvertFrom-Json).port ?? 28760 } catch { $Port = 28760 }
 $TestThread = '01a18790-63c7-73e3-a60b-6ddb60fd5be8'
 $ConnectorConfig = Join-Path $Local 's2\connector.json'
 $HubToken = Join-Path $Local 'hub\device-token'
@@ -80,14 +83,14 @@ switch ($Command) {
     $managed = (Get-Content (Join-Path $Local 's2\server.json') -Raw | ConvertFrom-Json).manageLocalConnector -eq $true
     if (-not $managed) { Start-Owned 'connector' 'node' @('src/pilot/connector.mjs', '.local/s2/connector.json') }
     $liveNow = (Get-Content $ConnectorConfig -Raw | ConvertFrom-Json).live
-    Write-Output "실제 엔진 실행: $(if ($liveNow) { '켬' } else { '끔' }) · 웹: http://127.0.0.1:28760"
+    Write-Output "실제 엔진 실행: $(if ($liveNow) { '켬' } else { '끔' }) · 웹: http://127.0.0.1:$Port"
   }
   'connect' {
     if (-not $Hub) { throw '허브 주소가 필요합니다. 예: pwsh scripts/ieon.ps1 connect https://ieun-gateway.sinsan.kr' }
     Push-Location $Root
     try { $url = node --input-type=module -e "import { validateServerUrl } from './src/pilot/connector.mjs'; try { console.log(validateServerUrl(process.argv[1])) } catch { process.exit(3) }" $Hub } finally { Pop-Location }
     if ($LASTEXITCODE -ne 0) { throw '허브 주소가 올바르지 않습니다(https만, http는 127.0.0.1·localhost만).' }
-    if ((Test-Owned 'server') -or (Get-Listening 28760)) { throw '이 PC의 이어온 서버가 켜져 있습니다. stop으로 끈 뒤 connect 하세요(로컬 서버와 허브 연결을 동시에 쓰지 않음).' }
+    if ((Test-Owned 'server') -or (Get-Listening $Port)) { throw '이 PC의 이어온 서버가 켜져 있습니다. stop으로 끈 뒤 connect 하세요(로컬 서버와 허브 연결을 동시에 쓰지 않음).' }
     if (Test-Owned 'connector') { throw '연결부가 이미 실행 중입니다. stop 후 다시 하세요.' }
     if ($TokenFile) { $HubToken = if ([IO.Path]::IsPathRooted($TokenFile)) { $TokenFile } else { Join-Path $Root $TokenFile } }
     if (-not (Test-Path $HubToken)) { throw "기기 토큰 파일이 없습니다($HubToken). 허브 웹 설정 → 밖에서도 쓰기에서 받은 토큰을 직접 넣거나 -TokenFile로 지정하세요." }
@@ -105,16 +108,16 @@ switch ($Command) {
   'status' {
     $live = (Get-Content $ConnectorConfig -Raw | ConvertFrom-Json).live
     [pscustomobject]@{
-      '이어온 서버(28760)'   = Get-Listening 28760
+      "이어온 서버($Port)"   = Get-Listening $Port
       '공유 App Server(28761)' = Get-Listening 28761
-      'Claude 채널(28762)'    = Get-Listening 28762
+      "Claude 채널($($Port + 2))"    = Get-Listening ($Port + 2)
       '실제 엔진 실행'         = $live
       '연결부 접속 대상'       = $(if ((Test-Path $ModeFile) -and (Test-Owned 'connector')) { "허브 $(Get-Content $ModeFile)" } elseif (Test-Owned 'connector') { '이 PC 서버' } else { '꺼짐' })
       '시험 Codex 대화 잠금'   = (pwsh -NoProfile -File (Join-Path $Root 'src\pilot\lock-probe.ps1') -ThreadId $TestThread | ConvertFrom-Json).outcome
     } | Format-List
   }
   'messenger' {
-    if (-not (Get-Listening 28760)) { throw '이어온 서버가 꺼져 있습니다. start로 먼저 켜세요.' }
+    if (-not (Get-Listening $Port)) { throw '이어온 서버가 꺼져 있습니다. start로 먼저 켜세요.' }
     Start-Owned 'messenger' 'node' @('src/pilot/messenger/main.mjs', '.local/messenger/config.json')
     Start-Sleep -Seconds 3
     Get-Content (Join-Path $Run 'messenger.log') -Tail 3

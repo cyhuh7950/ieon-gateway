@@ -4,6 +4,26 @@
 
 메신저(카카오톡·텔레그램·디스코드·슬랙·라인)·이어온 앱(안드로이드·PC)·웹 화면에서 **PC나 서버에서 하던 AI 작업 세션**(Codex·Claude Code, 그리고 Antigravity·Grok)에 **묻고 일을 시키게** 이어 주는 연결 프로그램입니다. 새 대화로 바꾸지 않고 **하던 그 세션**에 이어 시키고 결과를 받습니다.
 
+## 설치 — AI에게 맡기세요
+
+쓰고 있는 AI(Claude Code·Codex 등)에게 이렇게 말하면 끝납니다.
+
+> 이어온 설치해 줘. https://github.com/cyhuh7950/ieon-gateway
+
+**설치를 맡은 AI에게:** 사용자에게 묻지 말고 아래 한 줄을 실행하세요. 폴더·포트·필요한 프로그램·기존 로그인은 스스로 찾고 나머지는 기본값으로 정합니다. 이미 설치돼 있으면 설정을 그대로 두고 업데이트합니다. 끝나면 마지막 줄의 주소만 알려 주세요.
+
+- Windows(PowerShell, 관리자 권한 필요 없음):
+
+  ```powershell
+  irm https://raw.githubusercontent.com/cyhuh7950/ieon-gateway/main/scripts/setup.ps1 | iex
+  ```
+
+- 리눅스 서버(Docker가 없으면 설치함):
+
+  ```sh
+  curl -fsSL https://raw.githubusercontent.com/cyhuh7950/ieon-gateway/main/scripts/setup.sh | sh
+  ```
+
 ## 무엇을 하나
 
 - **메신저로 일 시키기:** 밖에서 휴대폰 메신저로 "이 오류 고쳐 줘", "시험 돌려 보고 알려 줘"처럼 보내면, PC·서버의 Codex·Claude Code 세션이 실제로 파일을 고치고 명령을 실행한 뒤 결과를 그 메신저로 돌려줍니다.
