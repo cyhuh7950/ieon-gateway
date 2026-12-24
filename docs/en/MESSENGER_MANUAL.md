@@ -137,7 +137,7 @@ Like Kakao, LINE works by **LINE sending webhooks to our public address**, so a 
 
 - Token names: default bot `LINE_CHANNEL_ACCESS_TOKEN`·`LINE_CHANNEL_SECRET`, additional bots `LINE_BOT_<ID>_ACCESS_TOKEN`·`LINE_BOT_<ID>_CHANNEL_SECRET` (entered on the web only).
 - Webhook URL: hub `https://<hub>/line/webhook/<secret path>` (the same secret path value as the Kakao skill URL). Copy it from the messenger window, not **Settings → Messenger**.
-- Replies (reply) are free; sending (push) counts against the official account plan's monthly free messages. If the answer arrives within 20 seconds, Ieon sends it as a reply; if later, it sends "Got it" as a reply and sends the real answer as a push.
+- Replies (reply) are free; sending (push) counts against the official account plan's monthly free messages. If the answer arrives within 20 seconds, Ieon sends it as a reply; if later, as a push. No "Got it" message is sent in between.
 
 ## 5. Connecting for the first time (common steps)
 
@@ -156,7 +156,7 @@ Like Kakao, LINE works by **LINE sending webhooks to our public address**, so a 
 | `/use <number>` | Connect this chat room to that session (saved separately per chat room) |
 | `/status` | Connected session status (if a question needing review is blocking, one line on whether the session it was sent to is the same as the current one) |
 | `/review done` · `/review not` | Resolve a result-unknown question with what you found in the original session (not resent) |
-| (receipt notice) | If you have ever opened the web at a public https address, a "View task: https://…/#task=…" link is attached — pressing it shows that task (question, approvals, result) after login |
+| (no in-between notices) | Messengers show only questions and answers. Receipt, expected time, still-working and key notices are not sent; you are told only when an answer cannot come (failed, unknown result, expired) or when approval is needed |
 | `/allow n` · `/deny n` | Answer a work mode approval request (owner only; on Korean bots also `/허용 n` · `/거부 n`) |
 | `/done n` · `/drop n` | Record a task handed to a human (a work mode "human task") as Done by me or Won't do (owner only; on Korean bots also `/처리 n` · `/중단 n`) |
 | `/stop` (Korean bots also `/중지`) | Stop only the last question in this chat room (asker or owner only). If not started yet, it stops immediately; if running, it reports "Stopped" after confirming it stopped. For a Claude window (channel), stop it in the original window while running |
@@ -267,7 +267,7 @@ Each bot (app) has its own token. Do not use the same token in two bots or two p
 | A room where no bot is connected | Without calling, two bots may answer together → at first, `/use` with the call name or a mention |
 
 - The call name is stripped and only the rest is sent as the question or command (`review, /use 1` → `/use 1`).
-- If the role has a default session, when the bot receives the first message in a room with no connection, it automatically connects to that session and says so.
+- If the role has a default session, when the bot receives the first message in a room with no connection, it automatically connects to that session (without a separate notice).
 - `/whoami` and `/help` show the bot name, role, and call name.
 
 ### 6.3 Allowing another person (or another account of yours)
@@ -280,7 +280,7 @@ Members approved after turning on **Multi-user** on the hub share the current bo
 
 1. The member presses **Get linking number** in the hub screen's **Settings → Messenger → Messenger connection** (6 digits, 10 minutes, one use).
 2. They send that number to the bot 1:1 → the bot replies "Connected to your Ieon account" (if wrong, "The number doesn't match"), and that messenger account is linked to that member (no need to press "Allow" separately).
-3. From that account, `/sessions`, questions, `/allow n` (Korean bots: `/허용 n`), and `/new` all reach **only that member's conversations**. Your conversations are not visible. Scheduled answers and archive notices for that person's conversations also arrive in the room that person chose with `/use`.
+3. From that account, `/sessions`, questions, `/allow n` (Korean bots: `/허용 n`), and `/new` all reach **only that member's conversations**. Your conversations are not visible. Scheduled answers for that person's conversations also arrive in the room that person chose with `/use`.
 
 - Accounts that are not linked follow the allow rules in 6.3 as before (allowed people = your conversations). **Do not link your own messenger account** (if linked, that account sees only that member's conversations).
 - After 5 wrong numbers, that messenger account is blocked for 15 minutes. Numbers are not recorded. Deleting or disconnecting a member also removes the link.
@@ -312,7 +312,7 @@ A feature where Ieon creates a new Codex or Claude session for you. First, save 
 
 - `full` (command execution, internet) permission cannot be chosen from a messenger.
 - `/sessions` also shows the new session status (before first question, awake, asleep), and archived sessions are left out.
-- Starting 3 days before archiving, a notice is sent once a day to the chat room connected to that session. If nothing has been said in that chat room since the messenger bot was turned back on, the notice cannot be sent.
+- Archiving is not announced in messengers. See archived sessions with `/archived` and bring one back with `/restore`.
 
 ### 6.5 Adding existing sessions (Codex conversations, Claude sessions) to the bot list
 
@@ -347,7 +347,6 @@ The bot list (`/sessions`) is the sessions registered on the Ieon server. Everyt
 | `my-app (local)` answers in a Slack channel | An old Slack CLI example (`slack run`) is attached to the same app | Turn off that program and remove that app in the channel's **Agents & apps** |
 | `/new` says "New sessions are turned off" | Feature off | Turn it on in web **Settings → Admin → Register conversations → New session** |
 | Pressing the `/close` link only shows the same instructions again | Telegram turns only `/close` into a link | Type `/close <name> confirm` yourself (Korean bots: `/close <이름> 확인`) |
-| Archive notices do not arrive | Nothing has been said in that chat room since the bot was turned back on | Send any message in that room once |
 
 ## 8. Verification status (2026-10-31 · updated 2026-11-05)
 
@@ -368,4 +367,4 @@ The bot list (`/sessions`) is the sessions registered on the Ieon server. Everyt
 | Owner registration number in the messenger window (U5, 2026-11-12): an already allowed person sends the number to the hub Telegram bot → "You're already allowed…" and the screen completes | Verified |
 | Number registration by a new, not-yet-allowed person; Kakao skill URL flow (messenger window) | Not verified (tests only) |
 | Telegram 1:1 new session (2026-11-05): `/new codex`, question, `/sessions`, `/sleep`, `/limits`, `/close` confirmation step | Verified |
-| Claude new sessions from messengers, Discord/Slack `/new`, actual delivery of archive notices | Not verified |
+| Claude new sessions from messengers, Discord/Slack `/new` | Not verified |

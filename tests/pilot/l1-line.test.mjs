@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createApp } from '../../src/pilot/server.mjs';
 import { createRelay } from '../../src/relay/relay.mjs';
-import { lineSignatureOk, runLine, RECEIVED, ONLY_DIRECT } from '../../src/pilot/messenger/line.mjs';
+import { lineSignatureOk, runLine, ONLY_DIRECT } from '../../src/pilot/messenger/line.mjs';
 import { tokenEnvNames } from '../../src/pilot/bots.mjs';
 import { koView } from './web-page.mjs'; // I18N-a: 문구를 사전으로 옮긴 화면을 한국어 코드 모양으로 펼쳐 읽음
 
@@ -115,7 +115,7 @@ const item = (events, sig) => { const raw = body(events); return { id: 'l1', cha
 
 test('실행기: 빨리 온 답은 답장 표로(무료), 같은 이벤트는 한 번만, 기록에 질문·답·토큰 없음', async (t) => {
   const seen = [];
-  const h = harness(t, [item([textEv('안녕하세요'), textEv('안녕하세요', { id: 'ev1' })])], async (m, send) => { seen.push(m); await send('접수됨 — 답을 기다리는 중'); await send('답입니다'); });
+  const h = harness(t, [item([textEv('안녕하세요'), textEv('안녕하세요', { id: 'ev1' })])], async (m, send) => { seen.push(m); await send('답입니다'); });
   await h.until(() => h.calls.length >= 1);
   await new Promise((r) => setTimeout(r, 50));
   assert.equal(seen.length, 1, '같은 webhookEventId는 한 번만');
@@ -127,12 +127,10 @@ test('실행기: 빨리 온 답은 답장 표로(무료), 같은 이벤트는 �
   for (const s of ['안녕하세요', '답입니다', 'line-access-token-xyz', CH_SECRET]) assert.ok(!logText.includes(s), s);
 });
 
-test('실행기: 답이 늦으면 답장 표로 "받았어요"를 먼저 보내고, 실제 답은 보내기(push)로', async (t) => {
+test('실행기: 답이 늦으면 참고 글 없이 답만 보내기(push)로', async (t) => {
   const h = harness(t, [item([textEv('긴 질문', { id: 'ev2', token: 'rt2' })])], async (m, send) => { await new Promise((r) => setTimeout(r, 150)); await send('늦은 답'); }, { replyWaitMs: 40 });
-  await h.until(() => h.calls.length >= 2);
-  assert.deepEqual(h.calls.map((c) => c.path), ['/v2/bot/message/reply', '/v2/bot/message/push']);
-  assert.deepEqual(h.calls[0].body.messages, [{ type: 'text', text: RECEIVED }]);
-  assert.deepEqual(h.calls[1].body, { to: 'U1234', messages: [{ type: 'text', text: '늦은 답' }] });
+  await h.until(() => h.calls.length >= 1); await new Promise((r) => setTimeout(r, 50));
+  assert.deepEqual(h.calls.map((c) => [c.path, c.body]), [['/v2/bot/message/push', { to: 'U1234', messages: [{ type: 'text', text: '늦은 답' }] }]]);
 });
 
 test('실행기: 서명이 틀리면 버리고, 그룹·여러 사람 방은 안내만(1:1부터)', async (t) => {

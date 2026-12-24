@@ -199,12 +199,6 @@ export function createBotRunner(opts) {
   let chain = Promise.resolve();
   const syncOnce = () => (chain = chain.catch(() => {}).then(sync));
 
-  async function deliverNotices() {
-    let n = 0;
-    for (const e of running.values()) n += await e.bridge.deliverNotices().catch(() => 0);
-    return n;
-  }
-
   // W3: 예약 질문의 답(1분마다)
   async function deliverScheduled() {
     let n = 0;
@@ -217,5 +211,5 @@ export function createBotRunner(opts) {
     for (const e of running.values()) n += await e.bridge.deliverAssistants().catch(() => 0);
     return n;
   }
-  return { sync: syncOnce, watch, deliverNotices, deliverScheduled, deliverAssistants, running, stopAll: () => [...running.keys()].forEach(stop), roomStore };
+  return { sync: syncOnce, watch, deliverScheduled, deliverAssistants, running, stopAll: () => [...running.keys()].forEach(stop), roomStore };
 }

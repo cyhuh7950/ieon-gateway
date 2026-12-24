@@ -267,6 +267,13 @@ export function createApp(config) {
   // AP-2: 새 소식(SSE)용 알림. 질문·답·승인 내용은 싣지 않고 대화·요청 번호와 상태만 — 앱은 그걸 보고 필요한 것을 다시 불러온다.
   const events = new EventEmitter(); events.setMaxListeners(200);
   const notify = (conversationId, e) => { if (conversationId) events.emit('e', { conversationId, at: new Date().toISOString(), ...e }); };
+  // 메신저가 답을 기다리는 동안 붙들어 둔다: 이 질문이나 이 대화의 승인이 바뀌면 그 순간, 아니면 정한 시간 뒤에 놓는다
+  const holds = new Set(); let closing = false;
+  const changed = (requestId, conversationId, ms, res) => (closing ? null : new Promise((ok) => {
+    const done = () => { clearTimeout(timer); events.off('e', on); holds.delete(done); res.off('close', done); ok(); };
+    const on = (e) => { if (e.requestId === requestId || (e.type === 'approval' && e.conversationId === conversationId)) done(); };
+    const timer = setTimeout(done, ms); events.on('e', on); holds.add(done); res.once('close', done);
+  }));
   // PA: 개인비서(잇마루) 연결·질문 실행. 열쇠는 DB 옆 비밀 파일에만.
   const assistants = createAssistants({ store, secrets: createAssistantSecrets(config.itmaruSecretsFile ?? join(dirname(config.dbPath), 'itmaru-credentials.json')),
     url: config.itmaruUrl, timing: config.assistantTiming, notify, approvalTtl: () => approvalTtl(), log: (e) => process.stderr.write(JSON.stringify({ ch: 'server', ...e }) + '\n') });
@@ -1952,9 +1959,14 @@ export function createApp(config) {
       }
       m = path.match(/^\/v1\/requests\/([\w-]+)$/);
       if (req.method === 'GET' && m) {
-        const r = store.getRequest(principal, m[1]);
+        let r = store.getRequest(principal, m[1]); let waited = false;
         if (r && principal.room) store.assistants.touchDelivery(m[1], principal.room); // PA: 메신저가 아직 기다리는 중
-        return r ? json(res, 200, { requestId: r.requestId, status: r.status, errorCode: r.errorCode, answer: r.answer, usage: r.usage, stopRequested: r.stopRequested, canStopWaiting: r.canStopWaiting, waiting: r.waiting, ...(r.waitingNames ? { waitingNames: r.waitingNames } : {}), reason: r.reason })
+        const hold = Math.min(Number(/^wait=(\d+(?:\.\d+)?)$/.exec(req.headers.prefer ?? '')?.[1] ?? 0) * 1000, 25_000); // Prefer: wait=<초> — 끝나는 순간 답한다
+        if (hold > 0 && ['queued', 'dispatching', 'running'].includes(r?.status) && !closing) {
+          await changed(m[1], store.requestConversation(m[1]), hold, res); if (res.destroyed) return;
+          waited = !closing; if (closing) res.setHeader('connection', 'close'); r = store.getRequest(principal, m[1]);
+        }
+        return r ? json(res, 200, { ...(waited ? { waited } : {}), requestId: r.requestId, status: r.status, errorCode: r.errorCode, answer: r.answer, usage: r.usage, stopRequested: r.stopRequested, canStopWaiting: r.canStopWaiting, waiting: r.waiting, ...(r.waitingNames ? { waitingNames: r.waitingNames } : {}), reason: r.reason })
           : json(res, 404, { error: 'not_found' });
       }
       m = path.match(/^\/v1\/conversations\/([\w-]+)\/messages$/);
@@ -2011,7 +2023,7 @@ export function createApp(config) {
     listen: (port) => new Promise((r) => server.listen(port, '127.0.0.1', () => r(server.address().port))),
     hubLink, localConnector, mode,
     runSchedules, // 시험용(시계를 넘겨 바로 실행)
-    close: () => new Promise((r) => { botsSignal.close(); statusSignal.close(); clearInterval(cleanupTimer); if (scheduleTimer) clearInterval(scheduleTimer); handover?.close(); assistants.close(); relay?.close(); hubLink?.close(); localConnector?.stop(); extra.forEach((s2) => s2.close()); server.close(() => { store.close(); r(); }); }),
+    close: () => new Promise((r) => { closing = true; for (const go of [...holds]) go(); botsSignal.close(); statusSignal.close(); clearInterval(cleanupTimer); if (scheduleTimer) clearInterval(scheduleTimer); handover?.close(); assistants.close(); relay?.close(); hubLink?.close(); localConnector?.stop(); extra.forEach((s2) => s2.close()); server.close(() => { store.close(); r(); }); }),
   };
 }
 

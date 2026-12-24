@@ -317,7 +317,7 @@ Select a conversation in the list on the left, type a question in the input box 
 - **Tasks screen (☰ Tasks at the bottom left):** Collects the questions from all conversations, one by one. The number is the total of awaiting approval and in progress / needs review.
   - **Awaiting approval:** **Allow (this time only)** or **Deny** approvals waiting in several conversations, all in one place.
   - **In progress · needs review / Recent:** AI staff name, status (Waiting → Sending (PC picked it up) → Running (AI started) → Completed, plus Stopping, Failed, Stopped, Needs review), received time, and the start of the question. Click **Details** to see the full question, approval requests and run results, and the answer; **Stop** to stop only that question; and **To conversation** to open that conversation.
-  - When you ask from a messenger, the received notice includes a **"View task: https://…/#task=…"** link (once you've opened the web screen at a public https address, as with a hub). Clicking it opens that task after you log in — the link alone shows nothing, and only the logged-in owner can see it.
+  - Messengers show only questions and answers. See progress in the task list on the Ieon screen.
   - In the Ieon App, it's **☰ Tasks** at the top of the list.
 
 Once this works, **getting your first answer on the web is done**.
@@ -433,7 +433,7 @@ Like KakaoTalk, LINE works by **LINE sending messages to our public address**, s
 7. **Connect:** Click **Connect** in the Ieon messenger window; after the bot connects, a **6-digit number** appears. In LINE on your phone, **add** that official account **as a friend** (QR code on the Messaging API tab) and send the number in a **1:1 chat** to register as the owner.
 8. **Ask:** `/sessions` → `/use 1` → question. AI replies from Section 4 must be on for it to answer.
 
-- **How answers arrive:** If the answer comes quickly, it's sent as a LINE "reply" (free); if it takes long, "Received. Working on the answer." is sent first as a reply and **the real answer is sent as a "push"**. Push messages count toward the **monthly free message quota** of the official account plan (varies by plan and country; check the official information).
+- **How answers arrive:** If the answer comes quickly, it's sent as a LINE "reply" (free); if it takes long, it is sent as a **"push"**. No in-between notice is sent. Push messages count toward the **monthly free message quota** of the official account plan (varies by plan and country; check the official information).
 - Don't use the same LINE Official Account for another program's webhook (there's only one Webhook URL — whichever was entered last receives).
 - Menu names may differ slightly as LINE redesigns its screens.
 

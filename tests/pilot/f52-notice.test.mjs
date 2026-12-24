@@ -98,12 +98,10 @@ test('연결하면서 의뢰를 보내지 않고, 이어 묻기는 카드에 적
   for (const [grade, n, cap] of [[f('unsupported'), 0, 'unsupported'], [f('confirmed'), 0, 'verified'], [null, 0, 'unverified']]) { const { w } = await setup(t, { grade }); assert.equal(w.fake.executed.length, n); assert.equal((await w.assistant('dots')).capabilities.multiTurn, cap); }
 });
 
-test('접수 안내에 예상 시간을 넣고, 넘겨도 실패로 바꾸지 않는다', async (t) => {
+test('메신저에는 답만 온다. 예상 시간을 넘겨도 실패로 바꾸지 않는다', async (t) => {
   const s = await setup(t, { grade: { grade: 'delayed', expectedWaitSeconds: 1 } }); const { w } = s; const b = await s.room();
-  assert.equal((await b.say(1, '안녕'))[0], 'Dots에 맡겼습니다. 보통 1초 안에 답합니다.');
+  assert.deepEqual(await b.say(1, '안녕'), ['Dots#1: 안녕']);
   const slow = await w.send(s.conv, '느리게 하나'); await still(1200); assert.equal((await s.get(slow)).status, 'running'); w.fake.finish('하나', '끝'); await w.status(slow, 'completed');
-  for (const [sec, text] of [[90, '90초'], [600, '10분'], [7200, '2시간']]) { w.app.store.assistants.saveLink((await w.assistant('dots')).link.linkId, { grade: { grade: 'delayed', expectedWaitSeconds: sec, features: [] } }); assert.equal((await b.say(1, '안녕'))[0], `Dots에 맡겼습니다. 보통 ${text} 안에 답합니다.`); }
-  const plain = await setup(t); const b2 = await plain.room(); assert.equal((await b2.say(1, '안녕'))[0], '[Dots] 접수됨 — 답을 기다리는 중');
 });
 
 test('열쇠가 끊긴 계정에는 관리자에게 알리라고 한다', async (t) => {

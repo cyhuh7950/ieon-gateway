@@ -6,14 +6,13 @@
 // - 처음에는 1:1 대화만(그룹·여러 사람 방은 안내만). 같은 이벤트가 다시 오면 한 번만 처리(webhookEventId).
 // - 토큰·채널 비밀 값·질문·답 원문은 기록하지 않는다(이벤트 종류만).
 import { createHmac, timingSafeEqual } from 'node:crypto';
-import { splitText, waitNotice, botT } from './bridge.mjs';
+import { splitText, botT } from './bridge.mjs';
 import { t } from '../../i18n/index.mjs';
 
 const API = 'https://api.line.me';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 export const LINE_TEXT_MAX = 4800; // 라인 글 한 칸은 5000자까지
 const PER_CALL = 5; // 한 번에 보낼 수 있는 말풍선 수
-export const RECEIVED = t('messenger.line.received');
 export const ONLY_DIRECT = t('messenger.line.only_direct');
 
 // 라인 서명: base64(HMAC-SHA256(채널 비밀 값, 받은 본문 그대로)). 길이가 다르면 바로 거절, 같으면 시간 차이 없는 비교.
@@ -68,19 +67,16 @@ export function runLine(opts) {
     };
     const send = async (t) => {
       const s = String(t);
-      if (s.endsWith(waitNotice(T))) return;
       out.push(...splitText(s, LINE_TEXT_MAX));
       clearTimeout(timer); timer = setTimeout(flush, flushMs);
     };
-    // 답이 늦으면 답장 표가 지나기 전에 "받았어요"로 쓰고, 실제 답은 보내기로.
-    const late = setTimeout(() => { if (reply.token && !reply.used && !out.length) useReply([T('messenger.line.received')]); }, replyWait);
     try {
       await onMessage({ platform: 'line', userId: user, chatId: user, isGroup: false, called: true, text: ev.message.text, ...(id ? { msgId: `ln-${id}` } : {}) }, send);
     } catch (e) {
       log({ platform: 'line', event: 'handle_error', error: String(e.message).slice(0, 80) });
       out.push(T('messenger.handle_error'));
     } finally {
-      clearTimeout(late); clearTimeout(timer);
+      clearTimeout(timer);
       await flush();
     }
   }

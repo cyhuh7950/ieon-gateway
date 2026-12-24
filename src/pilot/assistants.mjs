@@ -13,7 +13,7 @@ import { ASSISTANT_ENGINE, HOST_PREFIX, isAssistantHost } from './assistant-stor
 export const ASSISTANTS = Object.freeze(['dots', 'duet', 'pickle', 'muse', 'bird']);
 export const DEFAULT_ITMARU_URL = 'https://itmaru.sinsan.kr';
 export const isAssistant = (c) => c?.engine === ASSISTANT_ENGINE;
-const TIMING = { tickMs: 2000, pairMs: 3000, stepMs: 3000, pollMs: 2000, pollMaxMs: 15_000, retryMs: 5000, retryMaxMs: 300_000, healthMs: 300_000, verifyMs: 300_000, catalogMs: 60_000, misses: 5, resendMs: 300_000, abandonMs: 6 * 86_400_000, slowAfterMs: 600_000, slowPollMs: 60_000 }; // abandonMs: 연결기·잇마루의 7일 기한보다 먼저 닫는다
+const TIMING = { tickMs: 2000, pairMs: 3000, stepMs: 3000, pollMs: 1000, quickMs: 180_000, pollMaxMs: 15_000, askMaxMs: 300_000, retryMs: 5000, retryMaxMs: 300_000, healthMs: 300_000, verifyMs: 300_000, catalogMs: 60_000, misses: 5, resendMs: 300_000, abandonMs: 6 * 86_400_000, slowAfterMs: 600_000, slowPollMs: 60_000 }; // abandonMs: 연결기·잇마루의 7일 기한보다 먼저 닫는다
 const TRANSIENT = new Set(['itmaru_unreachable', 'itmaru_busy', 'itmaru_bad_response']);
 const DONE = new Set(['completed', 'failed', 'rejected', 'canceled', 'unknown', 'input_required']); // 더 기다릴 것이 없는 상태. auth_required는 비서 앱의 승인을 기다리는 중(F52)
 // 결정·멈추기를 아직 전하지 못한 것(닿지 않음·바쁨·열쇠 문제) → 다음 차례에 다시 전한다
@@ -298,7 +298,7 @@ export function createAssistants({ store, secrets, url: defaultUrl = DEFAULT_ITM
   const talk = (userId) => store.getSetting('assistant.bots')?.value?.[userId] ?? {};
   const setTalk = (userId, bot, assistant) => { const { [botKey(bot)]: old, ...rest } = talk(userId); if (old !== assistant) store.setSetting('assistant.bots', { ...(store.getSetting('assistant.bots')?.value ?? {}), [userId]: assistant === undefined ? rest : { ...rest, [botKey(bot)]: assistant } }); };
   const linkNamed = (userId, assistant) => A.links(userId).find((l) => l.assistant === assistant && l.state !== 'removing');
-  const dmRooms = (userId, bot) => A.knownRooms(userId).filter((r) => r.byOwner && r.kind === 'dm' && r.platform === bot.platform && r.botId === bot.botId);
+  const dmRooms = (userId, bot) => A.ownDms(userId, bot.platform, bot.botId);
   function sameName(userId, bot) {
     if (bot.botId === DEFAULT_BOT) return null;
     const list = [bot.botId, bot.name, ...(bot.callNames ?? [])].filter(Boolean).map(normalizeCallName);
@@ -306,8 +306,8 @@ export function createAssistants({ store, secrets, url: defaultUrl = DEFAULT_ITM
   }
   function putRoom(userId, linkId, roomKey) {
     const l = A.link(linkId); if (l.state !== 'ready') return { http: 409, code: 'assistant_not_ready' };
-    const room = A.knownRooms(userId).find((r) => r.roomKey === roomKey && r.byOwner);
-    return room ? { http: 200, room: A.addRoom(l, room) } : { http: 404, code: 'unknown_room' };
+    const room = A.knownRoom(userId, roomKey);
+    return room?.byOwner ? { http: 200, room: A.addRoom(l, room) } : { http: 404, code: 'unknown_room' };
   }
   // 비서 탭에서 1:1 방을 직접 넣고 뺐으면 봇의 상대도 그것을 따른다(여럿이면 정하지 않은 것으로 둔다)
   function followRooms(userId, bot) { const now = [...new Set(dmRooms(userId, bot).flatMap((r) => A.roomLinks(r.roomKey)).filter((l) => l.userId === userId).map((l) => l.assistant))]; setTalk(userId, bot, now.length > 1 ? undefined : now[0] ?? ''); }
@@ -528,7 +528,7 @@ export function createAssistants({ store, secrets, url: defaultUrl = DEFAULT_ITM
     put();
     const stopped = () => { const r = A.request(requestId); return r?.stopRequested === true || r?.status === 'abandoned'; };
     await Promise.all(steps.map(async (s, i) => {
-      let wait = T.pollMs; let misses = 0;
+      const beat = pacer(requestId);
       while (!DONE.has(s.state)) {
         const p = A.link(s.linkId);
         if (!available(p)) { s.state = s.remoteId ? 'unknown' : 'failed'; break; }
@@ -536,18 +536,17 @@ export function createAssistants({ store, secrets, url: defaultUrl = DEFAULT_ITM
         try {
           const v = s.remoteId ? await forLink(p, (c, token) => via(c).getTask(p, token, s.remoteId))
             : await forLink(p, (c, token) => via(c).sendMessage(p, token, { messageId: `${requestId}_p${i + 1}`, text: t('assistants.collab_ask', { name: l.name, question: task.sent.question }) }));
-          misses = 0; s.remoteId = v.remoteId ?? s.remoteId; s.state = v.state;
+          beat.ok(); s.remoteId = v.remoteId ?? s.remoteId; s.state = v.state;
           if (DONE.has(v.state)) s.text = v.text;
           put(); waitingFor(task, steps.some((x) => x.state === 'auth_required'));
         } catch (e) {
           if (!(e instanceof ItmaruError)) throw e;
-          misses += 1;
+          const misses = beat.miss(e);
           if (e.code === 'itmaru_unauthorized') { badCredential(p, null, e.token); s.state = s.remoteId ? 'unknown' : 'failed'; } else if (e.definite && !TRANSIENT.has(e.code)) s.state = s.remoteId ? 'unknown' : 'failed';
           else if (misses >= T.misses || (!s.remoteId && !dedupes(p, cred(l.userId)) && !e.definite)) s.state = 'unknown'; // 한 번 실행을 보장하지 않는 상대에게는 다시 보내지 않는다
-          if (e.retryAfter) wait = Math.max(wait, Math.min(e.retryAfter * 1000, 60_000));
         }
         alive(); put();
-        if (!DONE.has(s.state)) { await sleep(`${requestId}:${i}`, pace(requestId, wait)); wait = Math.min(wait * 1.5, T.pollMaxMs); alive(); }
+        if (!DONE.has(s.state)) { await sleep(`${requestId}:${i}`, beat.next()); alive(); }
       }
     }));
     alive(); put(); waitingFor(task, false);
@@ -619,7 +618,7 @@ export function createAssistants({ store, secrets, url: defaultUrl = DEFAULT_ITM
   }
 
   async function follow(requestId, first) {
-    let v = first; let wait = T.pollMs; let misses = 0; let cancelled = false;
+    let v = first; const beat = pacer(requestId); let cancelled = false;
     for (;;) {
       alive();
       const task = A.task(requestId); const l = task && A.link(task.linkId); const st = A.request(requestId);
@@ -640,26 +639,40 @@ export function createAssistants({ store, secrets, url: defaultUrl = DEFAULT_ITM
         } catch (e) { if (!(e instanceof ItmaruError)) throw e; if (notYet(e)) cancelled = false; else refusedCancel(task); } // 멈출 수 없다고 하면 끝까지 지켜본다
       }
       const waiting = Object.values(A.task(requestId)?.approvals ?? {}).some((a) => !a.sent);
-      await sleep(requestId, waiting ? T.pollMs : pace(requestId, wait));
-      wait = Math.min(wait * 1.5, T.pollMaxMs);
+      await sleep(requestId, beat.next(waiting));
       alive();
       const c2 = cred(l.userId);
       if (!c2) return unknown(l, requestId, 'itmaru_unreachable');
-      try { v = await get(l, task, c2); misses = 0; } catch (e) {
+      try { v = await get(l, task, c2); beat.ok(); } catch (e) {
         if (!(e instanceof ItmaruError)) throw e;
         alive(); v = null;
         if (e.code === 'itmaru_unauthorized') { badCredential(l, task, e.token); return unknown(l, requestId, 'itmaru_unreachable'); }
         if (e.definite && e.code !== 'itmaru_busy') return unknown(l, requestId, e.code);
-        if (e.retryAfter) wait = Math.max(wait, e.retryAfter * 1000);
-        misses += 1;
-        if (misses >= T.misses) return unknown(l, requestId, 'itmaru_unreachable'); // 닿으면 조회로 정리(toReconcile)
+        if (beat.miss(e) >= T.misses) return unknown(l, requestId, 'itmaru_unreachable'); // 닿으면 조회로 정리(toReconcile)
       }
     }
   }
   // 승인 대기 표시를 바꾸고 화면에 알린다
   const waitingFor = ({ requestId, conversationId }, on) => { if (A.setWaiting(requestId, on ? 'approval' : null)) notify(conversationId, { type: 'request', requestId, status: A.request(requestId)?.status }); };
-  // 처음 보낸 지 오래된 일은 드물게 묻는다(다시 켜도 처음 보낸 시각부터)
-  const pace = (requestId, wait) => { const at = Date.parse(A.task(requestId)?.sentAt ?? ''); return Date.now() - at > T.slowAfterMs ? Math.max(wait, T.slowPollMs) : wait; };
+  // 얼마 뒤에 다시 물을지(2026-12-24 신산님 "답변 속도"): 처음 3분은 1초마다, 그 뒤 15초까지 늘리고, 10분이 지나면 1분마다(다시 켜도 처음 보낸 시각부터).
+  // 닿지 않거나 바쁘면 1초를 고집하지 않고 두 배씩 늘린다. 상대가 기다리라고 한 시간은 그대로 지킨다.
+  function pacer(requestId) {
+    let steady = T.pollMs; let misses = 0; let busy = 0; let asked = 0;
+    return {
+      ok() { misses = 0; },
+      miss(e) {
+        misses += 1; asked = Math.min((e.retryAfter ?? 0) * 1000, T.askMaxMs);
+        if (e.code === 'itmaru_busy') busy = Math.min(Math.max(busy, T.pollMs) * 2, T.pollMaxMs); // 바쁘다고 한 뒤로는 이 일이 끝날 때까지 천천히
+        return misses;
+      },
+      next(waiting = false) {
+        const age = Date.now() - Date.parse(A.task(requestId)?.sentAt ?? '');
+        if (age > T.quickMs) steady = Math.min(steady * 1.5, waiting ? T.pollMs * 2 : T.pollMaxMs);
+        const gap = Math.max(age > T.slowAfterMs && !waiting ? T.slowPollMs : steady, busy, misses ? Math.min(T.pollMs * 2 ** misses, T.pollMaxMs) : 0, asked);
+        asked = 0; return gap;
+      },
+    };
+  }
   // 비서가 취소를 거절함 → 기다리기를 그만둘 수 있게 한다
   const refusedCancel = ({ requestId, conversationId }) => { alive(); if (A.setCancelRefused(requestId)) notify(conversationId, { type: 'request', requestId, status: 'running' }); };
   // 끝난 상태면 결과를 남기고 true
@@ -840,27 +853,29 @@ export function createAssistants({ store, secrets, url: defaultUrl = DEFAULT_ITM
     },
     setBotAssistant(userId, bot, assistant, moved = false) {
       const l = assistant ? linkNamed(userId, assistant) : null; if (assistant && !l) return { http: 404, code: 'not_found' };
+      const rooms = dmRooms(userId, bot); const before = this.botAssistant(userId, bot);
       setTalk(userId, bot, assistant);
-      const rooms = dmRooms(userId, bot);
-      for (const r of rooms) for (const x of A.roomLinks(r.roomKey)) if (x.userId === userId && (moved || x.linkId !== l?.linkId)) A.removeRoom(x.linkId, r.roomKey);
+      if (l && assistant !== before) A.clearRoomOffs(userId, `${botKey(bot)}:`, l.assistant); // 상대를 직접 골랐으면 뺐던 방에도 다시 더한다. 같은 값을 다시 저장한 것은 고른 것이 아니다
+      for (const r of rooms) for (const x of A.roomLinks(r.roomKey)) if (x.userId === userId && (moved || x.linkId !== l?.linkId)) { A.removeRoom(x.linkId, r.roomKey); if (!moved) A.setRoomOff(userId, r.roomKey, x.assistant, true); }
       // 내 계정을 바꿨으면 전 계정의 1:1 방은 더는 내 방이 아니다. 새 계정의 방은 첫 글을 쓸 때 더한다(autoRoom)
       if (moved) { A.forgetDms(userId, bot.platform, bot.botId); return { http: 200 }; }
-      if (l?.state === 'ready') for (const r of rooms) if (!A.roomLinks(r.roomKey).some((x) => x.linkId === l.linkId)) A.addRoom(l, r);
+      if (l?.state === 'ready') for (const r of rooms) if (!A.roomLinks(r.roomKey).some((x) => x.linkId === l.linkId) && !A.roomOff(userId, r.roomKey, l.assistant)) A.addRoom(l, r);
       return { http: 200 };
     },
-    // 봇의 1:1 방은 주인이 처음 글을 쓸 때 저절로 더한다: 웹에서 고른 비서, 고르지 않았으면 비서 이름으로 만든 봇(봇 ID·이름·부르는 이름이 같음)의 그 비서. 웹에서 빼면 다시 더하지 않는다.
+    // 봇의 1:1 방은 주인이 처음 글을 쓸 때 저절로 더한다: 웹에서 고른 비서, 고르지 않았으면 비서 이름으로 만든 봇(봇 ID·이름·부르는 이름이 같음)의 그 비서. 웹에서 뺀 방은 직접 다시 더할 때까지 더하지 않는다(assistant_room_offs, 지워지지 않음).
     autoRoom(userId, roomKey, bot) {
       if (!bot) return false;
       const chosen = talk(userId)[botKey(bot)]; const has = A.roomLinks(roomKey);
-      if (chosen !== undefined) { const l = chosen && linkNamed(userId, chosen); return Boolean(l) && !has.some((x) => x.linkId === l.linkId) && putRoom(userId, l.linkId, roomKey).http === 200; }
-      const l = has.length ? null : sameName(userId, bot); return Boolean(l) && l.state === 'ready' && putRoom(userId, l.linkId, roomKey).http === 200;
+      const l = chosen !== undefined ? chosen && linkNamed(userId, chosen) : has.length ? null : sameName(userId, bot);
+      if (!l || has.some((x) => x.linkId === l.linkId) || A.roomOff(userId, roomKey, l.assistant)) return false;
+      return putRoom(userId, l.linkId, roomKey).http === 200;
     },
     setRoom(userId, linkId, roomKey, on) {
       const l = own(userId, linkId);
       if (!l || l.state === 'removing') return { http: 404, code: 'not_found' };
-      const [platform, botId] = roomKey.split(':'); const bot = { platform, botId }; const dm = A.knownRooms(userId).find((r) => r.roomKey === roomKey)?.kind === 'dm';
-      if (!on) { if (!A.removeRoom(linkId, roomKey)) return { http: 404, code: 'not_found' }; if (dm) followRooms(userId, bot); return { http: 200 }; }
-      const r = putRoom(userId, linkId, roomKey); if (r.http === 200 && dm) followRooms(userId, bot); return r;
+      const [platform, botId] = roomKey.split(':'); const bot = { platform, botId }; const dm = A.knownRoom(userId, roomKey)?.kind === 'dm';
+      if (!on) { if (!A.removeRoom(linkId, roomKey)) return { http: 404, code: 'not_found' }; A.setRoomOff(userId, roomKey, l.assistant, true); if (dm) followRooms(userId, bot); return { http: 200 }; }
+      const r = putRoom(userId, linkId, roomKey); if (r.http === 200) A.setRoomOff(userId, roomKey, l.assistant, false); if (r.http === 200 && dm) followRooms(userId, bot); return r;
     },
     // 이 방에서 더 허용할 사람(F52). 끄기는 언제나, 켜기는 카드가 "주인이 아닌 사람의 의뢰"를 확인했다고 밝힌 비서만
     setGuest(userId, linkId, roomKey, senderId, on, invitable) {

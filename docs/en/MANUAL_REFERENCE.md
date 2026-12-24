@@ -283,7 +283,7 @@ A question with an unknown result locks that session (to prevent the same questi
 - In Claude Code 2.1.314, the channel `reply` may run without a permission check (cause unconfirmed; `reply` can only reply on the channel).
 - New sessions: Claude new sessions run with `claude -p` for each question (no channel or terminal window needed). If a person asks while the same session is open in a terminal, it stops as result unknown (`session_forked`).
 - The new session `workspace` permission only writes files and blocks command execution and internet. `full` can run commands inside the work folder, but it does not block commands from touching things outside the folder at the operating system level. We decided not to do OS-level isolation (2026-11-19). Instead, approval cards, Claude path restrictions, and server engine cell containers block it.
-- New session archive notices go to the messenger chat room connected to that session. If nothing has been said in that room since the messenger bot was turned back on, it cannot send.
+- Archiving a new session is not announced in messengers (since 2026-12-24 messengers show only questions and answers). See archived sessions with `/archived` and bring one back with `/restore`.
 - Telegram turns `/close` in the instructions into a link. Pressing the link shows the same instructions again without confirming. To delete, you must type `/close <name> confirm` yourself (on Korean bots, `/close <이름> 확인`).
 - Even if a new session is "Asleep", the process was not turned off; it is a status display (when there are no questions, there is no process to begin with).
 - Each Codex run shows one "unrecognized configuration setting (`computer_use.windows.always_allowed_app_ids`)" warning. It does not affect running.
