@@ -174,7 +174,7 @@ export function createBotRunner(opts) {
       let cur = running.get(key);
       // 토큰이 바뀌었으면 그 봇만 다시 연결한다.
       if (cur && JSON.stringify(cur.def.tokens) !== JSON.stringify(b.tokens)) { stop(key); cur = null; }
-      if (cur) cur.def = b; // 이름·역할·부르는 이름·허용 사용자는 연결을 다시 열지 않고 바꾼다.
+      if (cur) { cur.def = b; cur.bridge.forgetSeen(); } /* 상대·내 계정을 바꿨으면 다음 글에서 그 방을 바로 다시 본다 */ // 이름·역할·부르는 이름·허용 사용자는 연결을 다시 열지 않고 바꾼다.
       else start(key, b);
       const e = running.get(key);
       statuses.push({ platform: b.platform, botId: b.botId, state: e ? e.state : 'platform_not_supported', missing: [],

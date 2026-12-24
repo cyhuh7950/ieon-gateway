@@ -201,7 +201,7 @@ export function createApp(config) {
   const secretNames = () => store.listBots().flatMap((b) => Object.values(tokenEnvNames(b.platform, b.botId) ?? {})
     .map((name) => ({ name, platform: b.platform, botId: b.botId, internal: internalSecret(name) })));
   // W2: 허용 목록에 없는 사람이 보낸 최근 메시지(메신저가 알려 줌). 웹의 "이 사람 허용" 버튼에 쓴다. 메시지 내용은 받지 않는다.
-  const denied = new Map();
+  const denied = new Map(); const DENIED_MS = 24 * 3600_000;
   // U5(UD3): 메신저 주인 등록 숫자. 봇마다 하나, 6자리·10분·1회용, 틀린 시도 5번이면 잠김. 숫자는 로그에 남기지 않는다.
   const noteOwner = (platform, userId) => { const all = store.getSetting('messenger_owners')?.value ?? {}; const list = new Set((all[platform] ?? []).map(String)); list.add(String(userId)); store.setSetting('messenger_owners', { ...all, [platform]: [...list] }); };
   // 봇·토큰·허용이 바뀌면 메신저가 기다리지 않고 바로 반영하게: 메신저가 걸어 둔 요청에 그 순간 답한다
@@ -210,7 +210,7 @@ export function createApp(config) {
       // 지금 번호와 같으면 바뀔 때까지 붙든다(중간 장비가 끊지 않게 25초마다 같은 번호로 답하고 다시 건다)
       wait: (seen, res) => (closed || String(rev) !== seen ? null : new Promise((ok) => { const done = () => { clearTimeout(timer); waiting.delete(done); ok(); }; const timer = setTimeout(done, 25_000); waiting.add(done); res.once('close', done); })) }; };
   const botsSignal = signalOf(); const statusSignal = signalOf(); // 웹에서 바꿈 → 메신저 / 메신저의 연결 상태 → 화면
-  const BOT_CHANGE = /^\/v1\/(?:admin\/(?:bots|roles|secrets|denied|settings|messenger)(?:\/|$)|assistants\/owner$)/;
+  const BOT_CHANGE = /^\/v1\/(?:admin\/(?:bots|roles|secrets|denied|settings|messenger)(?:\/|$)|assistants\/(?:owner|bot)$)/;
   const claims = new Map(); // "<메신저>:<봇ID>" → { code, expMs, tries, state: waiting|claimed|locked, name }
   // M3: 가입자의 메신저 연결 숫자(6자리·10분·한 번). 숫자 → { userId, expMs }. 틀린 시도는 메신저 계정마다 5번이면 15분 잠김
   const linkCodes = new Map(); const linkFails = new Map();
@@ -462,7 +462,15 @@ export function createApp(config) {
   const assistantAccess = createAssistantAccess({ store, adminUserId, ownerCandidates: (platform) => {
     const web = store.getSetting('messenger.allowedUsers')?.value;
     return web ? [...(web[platform] ?? []), ...((store.getSetting('messenger_owners')?.value ?? {})[platform] ?? [])] : messengerOwners(platform);
-  } });
+  }, strangers: (platform, botId) => [...denied.values()].filter((d) => d.platform === platform && d.botId === botId && d.atMs > Date.now() - DENIED_MS).map((d) => ({ senderId: d.userId, name: d.name })), admit: (...a) => admitDenied(...a) });
+  // 아직 허용하지 않은 사람을 그 봇에 더한다
+  function admitDenied(platform, botId, userId) {
+    const key = `${platform}:${botId}:${userId}`; const b = denied.has(key) ? store.bot(platform, botId) : null;
+    if (!b) return { http: 404, code: denied.has(key) ? 'unknown_bot' : 'not_found' };
+    const r = store.saveBot({ platform: b.platform, botId: b.botId, name: b.name, roleId: b.roleId, callNames: b.callNames, extraUsers: [...new Set([...(b.extraUsers ?? []), userId])], enabled: b.enabled });
+    if (r.http === 200) denied.delete(key);
+    return r;
+  }
   const hasOthers = (platform, bot) => {
     const extra = (bot.extraUsers ?? []).map(String);
     const owners = messengerOwners(platform);
@@ -957,7 +965,8 @@ export function createApp(config) {
           if (url.searchParams.has('after')) { await statusSignal.wait(url.searchParams.get('after'), res); if (res.destroyed) return; if (statusSignal.closed) res.setHeader('connection', 'close'); }
           return json(res, 200, { statusRev: statusSignal.rev, bots: store.listBots().map((b) => ({ ...b, appId: botAppId(b.platform, b.botId),
             sessions: store.botSessions(b.platform, b.botId), envNames: tokenEnvNames(b.platform, b.botId),
-            status: botStatus.get(`${b.platform}:${b.botId}`) ?? null })) });
+            status: botStatus.get(`${b.platform}:${b.botId}`) ?? null, me: assistantAccess.botAccounts(b.platform, b.botId), assistant: assistants.botAssistant(principal.userId, b) })),
+            assistants: assistants.names(principal.userId) });
         }
         // 봇 관리 화면에서 고를 기존 세션 목록(웹 사용자가 볼 수 있는 것 = 모든 등록 세션 중 소유자 것)
         if (req.method === 'GET' && path === '/v1/admin/sessions') {
@@ -1329,7 +1338,7 @@ export function createApp(config) {
         }
         // W2: 허용 목록에 없던 사람 → 그 봇의 추가 허용 사용자로 넣는다(ID를 옮겨 적지 않음).
         if (req.method === 'GET' && path === '/v1/admin/denied') {
-          const cut = Date.now() - 24 * 3600_000;
+          const cut = Date.now() - DENIED_MS;
           for (const [k, v] of denied) if (v.atMs < cut) denied.delete(k);
           return json(res, 200, { denied: [...denied.values()].map(({ atMs, ...v }) => v) });
         }
@@ -1365,15 +1374,8 @@ export function createApp(config) {
         }
         if (req.method === 'POST' && path === '/v1/admin/denied/allow') {
           const body = await readJson(req);
-          const key = `${body.platform}:${body.botId}:${body.userId}`;
-          const d = denied.get(key);
-          if (!d) return json(res, 404, { error: 'not_found' });
-          const b = store.bot(d.platform, d.botId);
-          if (!b) return json(res, 404, { error: 'unknown_bot' });
-          const r = store.saveBot({ platform: b.platform, botId: b.botId, name: b.name, roleId: b.roleId, callNames: b.callNames,
-            extraUsers: [...new Set([...(b.extraUsers ?? []), d.userId])], enabled: b.enabled });
+          const r = admitDenied(String(body.platform), String(body.botId), String(body.userId));
           if (r.http !== 200) return json(res, r.http, { error: r.code });
-          denied.delete(key);
           return json(res, 200, { allowed: true });
         }
         // P1-c: 기기 목록·등록·재발급·폐기. 새 토큰은 응답에 한 번만 담고 서버에는 해시만 둔다.
@@ -1555,7 +1557,7 @@ export function createApp(config) {
           // M1: ② 내 허브면 이 PC의 봇(카카오 중계 포함)은 켜지 않는다 — 메신저가 1분 안에 모두 끈다(봇 설정은 지우지 않음)
           if (mode() === 'hub') return json(res, 200, { bots: [], mode: 'hub' });
           const roles = Object.fromEntries(store.listRoles().map((r) => [r.roleId, r]));
-          return json(res, 200, { bots: store.listBots().filter((b) => b.enabled).map((b) => ({ ...b, extraUsers: [...new Set([...(b.extraUsers ?? []), ...assistantAccess.ownerAllowed(b.platform)])], owner: assistantAccess.ownerAllowed(b.platform)[0] ?? null, role: roles[b.roleId] ?? null })) }); // 주인은 새 봇에서도 저절로 허용
+          return json(res, 200, { bots: store.listBots().filter((b) => b.enabled).map((b) => ({ ...b, extraUsers: [...new Set([...(b.extraUsers ?? []), ...assistantAccess.ownerAllowed(b.platform, b.botId)])], owner: assistantAccess.ownerAllowed(b.platform, b.botId)[0] ?? null, role: roles[b.roleId] ?? null })) }); // 주인은 새 봇에서도 저절로 허용
         }
         // W2: 허용 목록에 없는 사람이 보낸 메시지(사람 ID·이름만, 내용 없음)
         if (req.method === 'POST' && path === '/v1/messenger/denied') {

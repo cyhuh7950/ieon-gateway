@@ -1195,6 +1195,9 @@ export function openStore(path) {
     },
 
     deleteBot(platform, botId) {
+      // 그 봇에서 정한 상대·내 계정도 지운다(같은 ID로 다시 만들었을 때 되살아나지 않게)
+      const at = `${platform}:${botId}`; const less = (o) => Object.fromEntries(Object.entries(o ?? {}).filter(([k]) => k !== at)); const forget = (k, fn) => { const v = this.getSetting(k)?.value; if (v) this.setSetting(k, fn(v)); };
+      if (botId !== DEFAULT_BOT) { forget('assistant.owners', less); forget('assistant.bots', (v) => Object.fromEntries(Object.entries(v).map(([u, m]) => [u, less(m)]))); }
       if (botId === DEFAULT_BOT) return { http: 409, code: 'default_bot' };
       db.prepare('DELETE FROM bot_sessions WHERE platform = ? AND bot_id = ?').run(platform, botId);
       if (!db.prepare('DELETE FROM bots WHERE platform = ? AND bot_id = ?').run(platform, botId).changes) return { http: 404, code: 'not_found' };

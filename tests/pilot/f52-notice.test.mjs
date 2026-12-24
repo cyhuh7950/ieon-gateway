@@ -82,12 +82,6 @@ test('함께 부른 비서의 승인 대기도 기다리고, 어느 비서인지
   w.fake.move('듀엣 의견', 'COMPLETED', '마무리'); assert.match((await p).at(-1), /마무리/); assert.equal(count(b, NOTICE), 1);
 });
 
-test('연결 확인도 승인을 기다리며 그렇게 보인다', async (t) => {
-  const w = await world(t, { start: () => startFakeA2a() }); w.fake.hold = (_, text) => /표식/.test(text); await w.adopt(KEY); await w.web('POST', '/v1/assistants', { assistant: 'dots' });
-  await until(async () => (await w.assistant('dots')).link.waiting === 'approval'); assert.equal((await w.assistant('dots')).link.state, 'checking');
-  w.fake.hold = null; const nonce = /IEON-\w+/.exec(w.fake.executed[0].text)[0]; w.fake.move('표식', 'COMPLETED', nonce); await w.ready('dots'); assert.equal((await w.assistant('dots')).link.waiting, null);
-});
-
 test('실패 이유: 500자까지, 줄바꿈 말고 제어 문자 없이. 이유가 없으면 전 문구', async (t) => {
   const s = await setup(t); const { w } = s; const b = await s.room();
   assert.equal((await b.say(1, '실패')).at(-1), '[Dots] 비서가 일을 끝내지 못했어요.');
@@ -99,9 +93,9 @@ test('실패 이유: 500자까지, 줄바꿈 말고 제어 문자 없이. 이유
   const id = await s.post('실패'); await w.status(id, 'failed'); await still(150); const n = b.out.length; await b.bridge.deliverAssistants(); assert.match(b.out[n].text, /비서가 알린 이유/);
 });
 
-test('이어 묻기를 미지원으로 밝힌 비서는 연결 확인을 한 번만 한다', async (t) => {
+test('연결하면서 의뢰를 보내지 않고, 이어 묻기는 카드에 적힌 대로', async (t) => {
   const f = (state) => ({ grade: 'delayed', features: [{ id: 'multi-turn', name: '이어서 묻기', state }] });
-  for (const [grade, n, cap] of [[f('unsupported'), 1, 'unsupported'], [f('unverified'), 2, 'verified'], [null, 2, 'verified']]) { const { w } = await setup(t, { grade }); assert.equal(w.fake.executed.length, n); assert.equal((await w.assistant('dots')).capabilities.multiTurn, cap); }
+  for (const [grade, n, cap] of [[f('unsupported'), 0, 'unsupported'], [f('confirmed'), 0, 'verified'], [null, 0, 'unverified']]) { const { w } = await setup(t, { grade }); assert.equal(w.fake.executed.length, n); assert.equal((await w.assistant('dots')).capabilities.multiTurn, cap); }
 });
 
 test('접수 안내에 예상 시간을 넣고, 넘겨도 실패로 바꾸지 않는다', async (t) => {

@@ -293,6 +293,28 @@ export function createAssistants({ store, secrets, url: defaultUrl = DEFAULT_ITM
     return c?.list ?? null;
   };
 
+  // 봇마다 1:1에서 이야기하는 상대(assistant.bots: 사용자 → 봇 → 비서 또는 '')
+  const botKey = (b) => `${b.platform}:${b.botId}`;
+  const talk = (userId) => store.getSetting('assistant.bots')?.value?.[userId] ?? {};
+  const setTalk = (userId, bot, assistant) => { const { [botKey(bot)]: old, ...rest } = talk(userId); if (old !== assistant) store.setSetting('assistant.bots', { ...(store.getSetting('assistant.bots')?.value ?? {}), [userId]: assistant === undefined ? rest : { ...rest, [botKey(bot)]: assistant } }); };
+  const linkNamed = (userId, assistant) => A.links(userId).find((l) => l.assistant === assistant && l.state !== 'removing');
+  const dmRooms = (userId, bot) => A.knownRooms(userId).filter((r) => r.byOwner && r.kind === 'dm' && r.platform === bot.platform && r.botId === bot.botId);
+  function sameName(userId, bot) {
+    if (bot.botId === DEFAULT_BOT) return null;
+    const list = [bot.botId, bot.name, ...(bot.callNames ?? [])].filter(Boolean).map(normalizeCallName);
+    const hits = A.links(userId).filter((l) => l.state !== 'removing' && [l.assistant, l.name, ...callNames(l)].some((n) => list.includes(normalizeCallName(n)))); return hits.length === 1 ? hits[0] : null;
+  }
+  function putRoom(userId, linkId, roomKey) {
+    const l = A.link(linkId); if (l.state !== 'ready') return { http: 409, code: 'assistant_not_ready' };
+    const room = A.knownRooms(userId).find((r) => r.roomKey === roomKey && r.byOwner);
+    return room ? { http: 200, room: A.addRoom(l, room) } : { http: 404, code: 'unknown_room' };
+  }
+  // 비서 탭에서 1:1 방을 직접 넣고 뺐으면 봇의 상대도 그것을 따른다(여럿이면 정하지 않은 것으로 둔다)
+  function followRooms(userId, bot) { const now = [...new Set(dmRooms(userId, bot).flatMap((r) => A.roomLinks(r.roomKey)).filter((l) => l.userId === userId).map((l) => l.assistant))]; setTalk(userId, bot, now.length > 1 ? undefined : now[0] ?? ''); }
+
+  const skipped = (userId) => store.getSetting('assistants.skipped')?.value?.[userId] ?? [];
+  const setSkipped = (userId, list) => { const all = store.getSetting('assistants.skipped')?.value ?? {}; const next = [...new Set(list)].slice(-50); if (next.join() !== skipped(userId).join()) store.setSetting('assistants.skipped', { ...all, [userId]: next }); };
+
   // --- 연결 진행 ---
   const failLink = (l, error) => { log({ event: 'assistant_link', assistant: l.assistant, state: 'failed', error }); return save(l, { state: 'failed', error, nextAt: 0, tries: 0 }); };
   // 잇마루의 연결 상태를 이어온 단계로 옮긴다
@@ -328,52 +350,42 @@ export function createAssistants({ store, secrets, url: defaultUrl = DEFAULT_ITM
         save(l, {}); // 그사이 해제됐으면 열쇠를 남기지 않는다
         secrets.set(linkKey(l.linkId), token);
       }
+      // 표준 길은 카드를 읽은 것으로 끝낸다(2026-12-24 신산님: 불필요한 확인 의뢰를 보내지 않음). 이어지는 대화가 되는지는 카드에 적힌 대로
+      if (std(c)) return ready(l, ({ confirmed: 'verified', unsupported: 'unsupported' })[featureOf(l, 'multi-turn')] ?? 'unverified');
       return save(l, { step: 'verify', verifyId: null, verifyTask: null, verifyContext: null, nextAt: 0 });
     }
+    if (std(c)) return save(l, { step: 'credential', nextAt: 0 }); // 예전 판에서 확인하던 중이던 연결
     return verify(l, c);
   }
-  // 확인이 끝남 → 대화를 연다. multiTurn: 표준 길에서 실제로 이어 물어본 결과
+  // 연결 끝 → 대화를 연다. multiTurn: 표준 길에서 카드에 적힌 것
   function ready(l, multiTurn) {
-    l = save(l, { state: 'ready', step: 'ready', error: null, tries: 0, verifyContext: null, verifiedAt: new Date().toISOString(), nextAt: Date.now() + T.healthMs, ...(multiTurn ? { capabilities: { ...l.capabilities, multiTurn, taskStatus: l.verifyTask ? 'verified' : 'unverified' } } : {}) });
+    l = save(l, { state: 'ready', step: 'ready', error: null, tries: 0, verifyContext: null, verifiedAt: new Date().toISOString(), nextAt: Date.now() + T.healthMs, ...(multiTurn ? { capabilities: { ...l.capabilities, multiTurn, taskStatus: 'unverified' } } : {}) });
     A.openPrimary(l);
     log({ event: 'assistant_link', assistant: l.assistant, state: 'ready' });
     return l;
   }
-  // 등록됐다는 말만 믿지 않고 실제 A2A로 표식을 보내 답을 받는다.
-  // 표준 길은 이어지는 대화가 되는지도 알 수 없으므로, 같은 대화로 한 번 더 물어 표식을 기억하는지 본다(안 되면 새 글마다 대화 번호 없이 보낸다).
-  const WAIT_APPROVAL = 'assistant_waiting_approval';
+  // 연결 관리 API 길: 등록됐다는 말만 믿지 않고 실제 A2A로 표식을 보내 답을 받는다(표준 길은 카드로 끝나므로 여기 오지 않는다).
   async function verify(l, c) {
     if (!tokenOf(l)) return save(l, { step: 'credential', seq: l.seq + 1, nextAt: 0 });
     if (!l.verifyId) l = save(l, { verifyId: `chk_${randomUUID()}`, verifyNonce: `IEON-${randomBytes(6).toString('hex')}`, verifyTask: null, verifySince: Date.now() });
-    const again = Boolean(l.verifyContext);
-    if (Date.now() - l.verifySince > T.verifyMs) return again ? ready(l, 'unsupported') : failLink(l, 'assistant_check_timeout');
+    if (Date.now() - l.verifySince > T.verifyMs) return failLink(l, 'assistant_check_timeout');
     let v;
     if (l.verifyTask) v = await forLink(l, (x, token) => via(x).getTask(l, token, l.verifyTask));
     else {
       try {
-        v = await forLink(l, (x, token) => via(x).sendMessage(l, token, again ? { messageId: l.verifyId, text: t('assistants.check_again'), contextId: l.verifyContext }
-          : { messageId: l.verifyId, text: t('assistants.check_text', { code: l.verifyNonce }), ...(std(c) ? {} : { metadata: { 'itmaru.purpose': 'connection_check' } }) }));
+        v = await forLink(l, (x, token) => via(x).sendMessage(l, token, { messageId: l.verifyId, text: t('assistants.check_text', { code: l.verifyNonce }), metadata: { 'itmaru.purpose': 'connection_check' } }));
       } catch (e) {
-        if (again && e.definite && !TRANSIENT.has(e.code) && e.code !== 'itmaru_unauthorized') return ready(l, 'unsupported');
         if (!(e instanceof ItmaruError) || e.definite) throw e;
-        if (!has(c, 'lookup')) { if (dedupes(l, c)) throw e; return again ? ready(l, 'unsupported') : failLink(l, 'assistant_check_failed'); } // 잇마루는 같은 번호를 한 번만 실행하므로 그대로 다시 묻는다
+        if (!has(c, 'lookup')) { if (dedupes(l, c)) throw e; return failLink(l, 'assistant_check_failed'); } // 잇마루는 같은 번호를 한 번만 실행하므로 그대로 다시 묻는다
         const f = await client.lookup(c.base, c.token, l.connectionId, l.verifyId);
         return save(l, f.found ? { verifyTask: f.remoteId, nextAt: 0 } : { verifyId: null, nextAt: Date.now() + T.stepMs });
       }
       if (v.remoteId) l = save(l, { verifyTask: v.remoteId });
     }
-    if (v.state === 'completed') {
-      if (again) return ready(l, v.text.includes(l.verifyNonce) ? 'verified' : 'unverified');
-      if (!v.text.includes(l.verifyNonce)) return failLink(l, 'assistant_check_mismatch');
-      if (!std(c)) return ready(l);
-      if (!v.contextId || featureOf(l, 'multi-turn') === 'unsupported') return ready(l, 'unsupported'); // 안 된다고 밝혔으면 두 번째 확인을 하지 않는다
-      return save(l, { verifyContext: v.contextId, verifyId: `chk_${randomUUID()}`, verifyTask: null, verifySince: Date.now(), nextAt: 0 });
-    }
-    if (again && DONE.has(v.state)) return ready(l, 'unsupported');
-    if (v.state === 'auth_required' && std(c)) return save(l, { error: WAIT_APPROVAL, nextAt: Date.now() + T.stepMs });
+    if (v.state === 'completed') return v.text.includes(l.verifyNonce) ? ready(l) : failLink(l, 'assistant_check_mismatch');
     if (v.state === 'auth_required') return save(l, { step: 'register', nextAt: Date.now() + T.stepMs });
     if (['failed', 'rejected', 'canceled', 'unknown', 'input_required'].includes(v.state)) return failLink(l, 'assistant_check_failed');
-    return save(l, { ...(l.error === WAIT_APPROVAL ? { error: null } : {}), nextAt: Date.now() + T.stepMs });
+    return save(l, { nextAt: Date.now() + T.stepMs });
   }
   async function health(l) {
     const c = cred(l.userId);
@@ -500,7 +512,13 @@ export function createAssistants({ store, secrets, url: defaultUrl = DEFAULT_ITM
       A.setSent(requestId, sent); task = A.task(requestId);
     }
     const { text, contextId, taskId } = task.sent;
-    return forLink(l, (c, token) => via(c).sendMessage(l, token, { messageId: requestId, text, contextId, taskId }));
+    const send = (ctx) => forLink(l, (c, token) => via(c).sendMessage(l, token, { messageId: requestId, text, contextId: ctx, taskId }));
+    try { return await send(contextId); } catch (e) {
+      // 이어지는 대화를 받지 않는 비서(실행 전에 분명히 거절): 그렇게 적어 두고 새 대화로 한 번 보낸다
+      if (!(e instanceof ItmaruError) || !e.definite || e.code !== 'assistant_unsupported_op' || !contextId || taskId || !std(cred(l.userId))) throw e;
+      A.saveLink(l.linkId, { capabilities: { ...A.link(l.linkId).capabilities, multiTurn: 'unsupported' } }); A.setSent(requestId, { ...task.sent, contextId: null });
+      return send(null);
+    }
   }
   async function gather(l, requestId, resend) {
     const task = A.task(requestId);
@@ -746,10 +764,18 @@ export function createAssistants({ store, secrets, url: defaultUrl = DEFAULT_ITM
       if (item?.status === 'unsupported') return { http: 422, code: 'assistant_unsupported' };
       if (A.links(userId).some((l) => l.assistant === assistant)) return { http: 409, code: 'assistant_exists' };
       const n = ASSISTANTS.includes(assistant) ? names(assistant) : { name: item.name ?? assistant, callName: [normalizeCallName(item.name ?? assistant)].filter(validCallName).join(',') };
-      const l = A.addLink({ userId, assistant, ...n });
+      const l = A.addLink({ userId, assistant, ...n }); setSkipped(userId, skipped(userId).filter((id) => id !== assistant));
       if (!paired(userId)) await startAccount(userId);
       setImmediate(tick);
       return { http: 201, link: l };
+    },
+    // 읽어 온 비서를 한 번에: 화면에서 고른 것을 모두 연결한다. 이미 있는 연결은 그대로 둔다
+    // 고르지 않은 것·해제한 것은 적어 두어 다음에 미리 골라 두지 않는다
+    async connectAll(userId, list, skip) {
+      if (Array.isArray(skip)) setSkipped(userId, [...skipped(userId), ...skip.map(String).filter((id) => id.length <= 60).slice(0, 50)]);
+      const ids = [...new Set((Array.isArray(list) ? list : []).map(String))].slice(0, 50); const results = [];
+      for (const id of ids) { const r = await this.connect(userId, id); results.push({ assistant: id, ok: r.http === 201 || r.code === 'assistant_exists', error: r.http === 201 || r.code === 'assistant_exists' ? null : r.code }); }
+      return ids.length ? { http: 200, results } : { http: 400, code: 'not_found' };
     },
     async retry(userId, linkId) {
       const l = own(userId, linkId);
@@ -791,7 +817,7 @@ export function createAssistants({ store, secrets, url: defaultUrl = DEFAULT_ITM
     disconnect(userId, linkId) {
       const l = own(userId, linkId);
       if (!l) return { http: 404, code: 'not_found' };
-      if (l.state !== 'removing') { A.blockLink(linkId); A.saveLink(linkId, { state: 'removing', step: 'removing', error: null, nextAt: 0, tries: 0 }); }
+      if (l.state !== 'removing') { A.blockLink(linkId); setSkipped(userId, [...skipped(userId), l.assistant]); A.saveLink(linkId, { state: 'removing', step: 'removing', error: null, nextAt: 0, tries: 0 }); }
       setImmediate(tick);
       return { http: 202 };
     },
@@ -799,28 +825,42 @@ export function createAssistants({ store, secrets, url: defaultUrl = DEFAULT_ITM
     unpair(userId) {
       const c = cred(userId);
       if (c && !std(c)) orphans.save([...orphans.list(), { id: randomUUID().slice(0, 8), ...c, n: 0, at: 0 }]);
+      setSkipped(userId, []);
       for (const l of A.links(userId)) { A.blockLink(l.linkId); secrets.drop(linkKey(l.linkId)); A.purgeLink(l.linkId); }
       secrets.drop(acctKey(userId), pairKey(userId), madeKey(userId), nextKey(userId)); A.dropAccount(userId); catalogs.delete(userId);
       setImmediate(tick);
     },
-    // 비서 이름으로 만든 봇(봇 ID·이름·부르는 이름이 같음)의 1:1 방은 주인이 처음 글을 쓸 때 저절로 더한다. 방마다 한 번뿐이라 웹에서 빼면 다시 더하지 않는다.
+    names: (userId) => A.links(userId).filter((l) => l.state !== 'removing').map((l) => ({ assistant: l.assistant, name: l.name, ready: l.state === 'ready' })),
+    canTalk: (userId, assistant) => assistant === '' || Boolean(linkNamed(userId, assistant)),
+    // 이 봇의 1:1에서 이야기하는 상대: 비서, ''(이어온 대화), '*'(여러 비서)
+    botAssistant(userId, bot) {
+      const chosen = talk(userId)[botKey(bot)]; if (chosen !== undefined) return chosen && linkNamed(userId, chosen) ? chosen : '';
+      const now = [...new Set(dmRooms(userId, bot).flatMap((r) => A.roomLinks(r.roomKey)).filter((l) => l.userId === userId).map((l) => l.assistant))];
+      return now.length > 1 ? '*' : now[0] ?? sameName(userId, bot)?.assistant ?? '';
+    },
+    setBotAssistant(userId, bot, assistant, moved = false) {
+      const l = assistant ? linkNamed(userId, assistant) : null; if (assistant && !l) return { http: 404, code: 'not_found' };
+      setTalk(userId, bot, assistant);
+      const rooms = dmRooms(userId, bot);
+      for (const r of rooms) for (const x of A.roomLinks(r.roomKey)) if (x.userId === userId && (moved || x.linkId !== l?.linkId)) A.removeRoom(x.linkId, r.roomKey);
+      // 내 계정을 바꿨으면 전 계정의 1:1 방은 더는 내 방이 아니다. 새 계정의 방은 첫 글을 쓸 때 더한다(autoRoom)
+      if (moved) { A.forgetDms(userId, bot.platform, bot.botId); return { http: 200 }; }
+      if (l?.state === 'ready') for (const r of rooms) if (!A.roomLinks(r.roomKey).some((x) => x.linkId === l.linkId)) A.addRoom(l, r);
+      return { http: 200 };
+    },
+    // 봇의 1:1 방은 주인이 처음 글을 쓸 때 저절로 더한다: 웹에서 고른 비서, 고르지 않았으면 비서 이름으로 만든 봇(봇 ID·이름·부르는 이름이 같음)의 그 비서. 웹에서 빼면 다시 더하지 않는다.
     autoRoom(userId, roomKey, bot) {
-      if (!bot || bot.botId === DEFAULT_BOT || A.roomLinks(roomKey).length) return false;
-      const names = [bot.botId, bot.name, ...(bot.callNames ?? [])].map(normalizeCallName);
-      const hits = A.links(userId).filter((l) => l.state === 'ready' && [l.assistant, l.name, ...callNames(l)].some((n) => names.includes(normalizeCallName(n))));
-      if (hits.length !== 1) return false;
-      const done = store.getSetting('assistant.autoRooms')?.value ?? []; const mark = `${roomKey} ${hits[0].linkId}`;
-      if (done.includes(mark) || this.setRoom(userId, hits[0].linkId, roomKey, true).http !== 200) return false;
-      store.setSetting('assistant.autoRooms', [...done, mark].slice(-500)); return true;
+      if (!bot) return false;
+      const chosen = talk(userId)[botKey(bot)]; const has = A.roomLinks(roomKey);
+      if (chosen !== undefined) { const l = chosen && linkNamed(userId, chosen); return Boolean(l) && !has.some((x) => x.linkId === l.linkId) && putRoom(userId, l.linkId, roomKey).http === 200; }
+      const l = has.length ? null : sameName(userId, bot); return Boolean(l) && l.state === 'ready' && putRoom(userId, l.linkId, roomKey).http === 200;
     },
     setRoom(userId, linkId, roomKey, on) {
       const l = own(userId, linkId);
       if (!l || l.state === 'removing') return { http: 404, code: 'not_found' };
-      if (!on) return A.removeRoom(linkId, roomKey) ? { http: 200 } : { http: 404, code: 'not_found' };
-      if (l.state !== 'ready') return { http: 409, code: 'assistant_not_ready' };
-      const room = A.knownRooms(userId).find((r) => r.roomKey === roomKey && r.byOwner);
-      if (!room) return { http: 404, code: 'unknown_room' };
-      return { http: 200, room: A.addRoom(l, room) };
+      const [platform, botId] = roomKey.split(':'); const bot = { platform, botId }; const dm = A.knownRooms(userId).find((r) => r.roomKey === roomKey)?.kind === 'dm';
+      if (!on) { if (!A.removeRoom(linkId, roomKey)) return { http: 404, code: 'not_found' }; if (dm) followRooms(userId, bot); return { http: 200 }; }
+      const r = putRoom(userId, linkId, roomKey); if (r.http === 200 && dm) followRooms(userId, bot); return r;
     },
     // 이 방에서 더 허용할 사람(F52). 끄기는 언제나, 켜기는 카드가 "주인이 아닌 사람의 의뢰"를 확인했다고 밝힌 비서만
     setGuest(userId, linkId, roomKey, senderId, on, invitable) {
@@ -843,9 +883,9 @@ export function createAssistants({ store, secrets, url: defaultUrl = DEFAULT_ITM
         assistants: ids.map((id) => {
           const item = list?.find((x) => x.assistant === id); const l = links.find((x) => x.assistant === id);
           const grade = l?.grade?.features ? l.grade : item?.grade ?? null; const open = featureOf({ grade }, 'others') === 'confirmed';
-          return { assistant: id, grade, checkRequests: cred(userId) && !std(cred(userId)) ? 1 : featureOf({ grade }, 'multi-turn') === 'unsupported' ? 1 : 2, name: l?.name ?? (ASSISTANTS.includes(id) ? t(`assistants.name.${id}`) : item?.name ?? id), status: item?.status ?? (list ? 'unsupported' : 'unknown'), reason: item?.reason ?? (list && !item && std(cred(userId)) ? t('assistants.not_registered') : null),
+          return { assistant: id, picked: !l && item?.status === 'available' && !skipped(userId).includes(id), grade, checkRequests: cred(userId) && !std(cred(userId)) ? 1 : 0, name: l?.name ?? (ASSISTANTS.includes(id) ? t(`assistants.name.${id}`) : item?.name ?? id), status: item?.status ?? (list ? 'unsupported' : 'unknown'), reason: item?.reason ?? (list && !item && std(cred(userId)) ? t('assistants.not_registered') : null),
             path: item?.path ?? l?.path ?? null, capabilities: { ...item?.capabilities, ...l?.capabilities }, settings: item?.settings ?? [],
-            link: l ? { linkId: l.linkId, state: l.state === 'ready' && !available(l) ? 'paused' : l.state, step: l.step, waiting: l.error === WAIT_APPROVAL ? 'approval' : null, error: l.error === WAIT_APPROVAL ? null : l.error, consentUrl: l.consentUrl, verifiedAt: l.verifiedAt, callNames: callNames(l),
+            link: l ? { linkId: l.linkId, state: l.state === 'ready' && !available(l) ? 'paused' : l.state, step: l.step, error: l.error, consentUrl: l.consentUrl, verifiedAt: l.verifiedAt, callNames: callNames(l),
               ...l.settings, originalConversation: Boolean(l.primaryContext), remoteSettings: l.remoteSettings, conversationId: l.state === 'ready' ? A.primaryConv(l.linkId) : null, rooms: A.roomsOf(l.linkId).map((g) => { const guests = A.guests(g.roomKey, l.linkId); return { roomKey: g.roomKey, kind: g.kind, title: g.title, guests: guests.map(named(g.roomKey)), people: open && guestRoom(A, g) ? people(g.roomKey).filter((x) => !guests.includes(x)).map(named(g.roomKey)) : [] }; }) } : null };
         }),
         rooms: A.knownRooms(userId).filter((r) => r.byOwner),

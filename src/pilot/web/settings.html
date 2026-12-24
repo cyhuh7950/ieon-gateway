@@ -101,11 +101,13 @@ table.list td button { margin:2px 4px 2px 0; min-height:32px; padding:4px 10px; 
 table.list tr.pick { cursor:pointer; }
 table.list tr.pick:hover { background:var(--surface-alt); }
 /* PA 비서: 한 줄에 이름·상태·할 일 하나, 연결된 비서만 아래로 펼침 */
+.none { display:none !important; }
 .as-list { list-style:none; margin:8px 0 0; padding:0; }
 .as-item { border-top:1px solid var(--border); padding:10px 0; }
 .as-head { display:flex; align-items:center; gap:8px; flex-wrap:wrap; min-height:36px; }
 .as-head h3 { margin:0; min-width:72px; }
 .as-head .as-st { flex:1 1 auto; } .as-head .tip { margin-right:auto; } .as-head .as-st:has(+ .tip) { flex:0 1 auto; }
+.bot-line { flex:1 1 240px; } .bot-line h3 { margin:0; }
 .as-acts { display:flex; gap:8px; margin-left:auto; }
 .as-err { margin:2px 0 4px; } .as-guests { margin:0 0 6px 28px; } .as-guests .chk { display:flex; margin:0; } .as-cap { margin:4px 0; }
 .as-room { display:flex; margin:0; } .as-room > span:nth-child(2) { min-width:0; overflow-wrap:anywhere; }
@@ -190,7 +192,8 @@ table.list tr.pick:hover { background:var(--surface-alt); }
     <div id="devBox" hidden>
       <h3>{{settings.html_dev_box.2}} <span class="tip" tabindex="0" role="note" aria-label="{{settings.html_dev_box.1}}" data-tip="{{settings.html_dev_box.1}}">i</span></h3>
       <div class="row"><label class="chk"><input type="checkbox" id="devLive"> {{settings.html_dev_box.3}}</label><span id="devConn" class="muted"></span></div>
-      <div class="row"><label class="field">{{settings.codex_model.label}} <span class="tip" tabindex="0" role="note" aria-label="{{settings.codex_model.tip}}" data-tip="{{settings.codex_model.tip}}">i</span><input id="devModel" placeholder="{{settings.codex_model.ph}}" maxlength="64" autocomplete="off"></label><button type="button" id="devModelSave">{{settings.codex_model.save}}</button></div>
+      <div class="row"><label class="field">{{settings.codex_model.label}} <span class="tip" tabindex="0" role="note" aria-label="{{settings.codex_model.tip}}" data-tip="{{settings.codex_model.tip}}">i</span><input id="devModel" placeholder="{{settings.codex_model.ph}}" maxlength="64" autocomplete="off"></label></div>
+      <details class="fold"><summary>{{assistants.ui.adv}}</summary>
       <table class="list"><thead><tr><th>{{settings.html_dev_thread.2}}</th><th>{{settings.html_dev_mode.1}}</th><th>{{settings.html_dev_dir.2}}</th><th></th></tr></thead><tbody id="devThreads"></tbody></table>
       <form id="devAdd" class="row">
         <input id="devThread" placeholder="{{settings.html_dev_thread.1}}" maxlength="36" autocomplete="off" aria-label="{{settings.html_dev_thread.2}}">
@@ -215,6 +218,7 @@ table.list tr.pick:hover { background:var(--surface-alt); }
         <input id="cliDir" placeholder="{{settings.html_cli_dir.1}}" autocomplete="off" aria-label="{{settings.html_dev_dir.2}}">
         <button class="primary" type="submit">{{settings.html_dev_dir.3}}</button>
       </form>
+      </details>
       </details>
     </div>
   </section>
@@ -305,7 +309,6 @@ table.list tr.pick:hover { background:var(--surface-alt); }
   <section class="atab" data-atab="asst" id="asSection" hidden aria-label="{{assistants.ui.title}}">
     <h2>{{assistants.ui.title}} <span class="tip" tabindex="0" role="note" aria-label="{{assistants.ui.title_tip}}" data-tip="{{assistants.ui.title_tip}}">i</span></h2>
     <div id="asAccount" aria-live="polite"></div>
-    <fieldset id="asOwners" hidden><legend>{{assistants.ui.owner}} <span class="tip" tabindex="0" role="note" aria-label="{{assistants.ui.owner_tip}}" data-tip="{{assistants.ui.owner_tip}}">i</span></legend><div id="asOwnerRows" class="grid2"></div></fieldset>
     <ul id="asRows" class="as-list"></ul>
     <details class="fold" id="asSrvFold" hidden><summary>{{assistants.ui.itmaru}}</summary>
       <div id="asWho" class="muted"></div>
@@ -317,21 +320,21 @@ table.list tr.pick:hover { background:var(--surface-alt); }
   </section>
   <section class="atab" data-atab="msg" data-admin hidden aria-label="{{settings.html_hl_forget.1}}">
     <h2>{{settings.html_hl_forget.1}} <span class="tip" tabindex="0" role="note" aria-label="{{settings.html_hl_forget.2}}" data-tip="{{settings.html_hl_forget.2}}">i</span></h2>
-    <table class="list"><thead><tr><th>{{settings.html_add_platform.1}}</th><th>{{settings.html_gk_key_cancel.2}}</th><th>{{settings.html_cli_dir.4}}</th><th>{{settings.html_sch_q.2}}</th><th>{{settings.html_gk_key_cancel.3}}</th><th>{{settings.html_ws_staff.1}}</th></tr></thead><tbody id="botRows"></tbody></table>
-    <form id="botAdd" class="row" style="margin-top:10px">
+    <ul id="botRows" class="as-list"></ul>
+    <button type="button" id="botAddOpen">{{settings.talk.add}}</button>
+    <form id="botAdd" class="row" hidden>
       <select id="addPlatform" aria-label="{{settings.html_add_platform.1}}"><option value="telegram">{{settings.html_gk_key_cancel.4}}</option><option value="discord">{{settings.html_gk_key_cancel.5}}</option><option value="slack">{{settings.html_gk_key_cancel.6}}</option><option value="kakao">{{settings.html_gk_key_cancel.7}}</option><option value="line">{{settings.html_gk_key_cancel.8}}</option></select>
-      <input id="addBotId" placeholder="{{settings.html_add_bot_id.1}}" maxlength="32" autocomplete="off" aria-label="{{settings.html_add_bot_id.2}}">
       <span id="addTokens" class="row"></span>
+      <select id="addWho" aria-label="{{settings.talk.who}}"></select>
       <button class="primary" type="submit">{{settings.html_ac_usage.3}}</button>
     </form>
     <div id="addHint" class="muted"></div>
-    <div id="botEdit" hidden class="subcard">
+    <details class="fold" id="botEdit" hidden><summary>{{assistants.ui.adv}}</summary>
     <h3 id="botEditTitle"></h3>
     <div class="grid2">
       <span>{{settings.html_join_hub_only.2}}</span><div id="bTokens"></div>
       <span>{{settings.html_ws_staff.1}}</span><div id="bStatus"></div>
     </div>
-    <details class="fold" id="botAdv"><summary>{{assistants.ui.adv}}</summary>
     <form id="botForm" class="grid2">
       <label for="bName">{{settings.html_cli_dir.4}}</label><input type="text" id="bName" maxlength="30">
       <label for="bRole">{{settings.html_sch_q.2}}</label><select id="bRole"></select>
@@ -341,12 +344,11 @@ table.list tr.pick:hover { background:var(--surface-alt); }
       <label for="bScope" id="bScopeL">{{settings.bot_scope.label}} <span class="tip" tabindex="0" role="note" aria-label="{{settings.bot_scope.tip}}" data-tip="{{settings.bot_scope.tip}}">i</span></label><select id="bScope"><option value="shared">{{settings.bot_scope.shared}}</option><option value="selected">{{settings.bot_scope.selected}}</option></select>
       <span>{{settings.html_join_ok.1}}</span><div id="bSessions"></div>
       <span>{{settings.html_join_no.1}}</span><label class="chk"><input type="checkbox" id="bEnabled"> {{settings.html_join_hub_only.1}}</label>
-      <span></span><div class="row"><button class="primary" type="submit">{{settings.html_hub_link_box.2}}</button><button type="button" id="bDelete">{{settings.html_hub_link_box.3}}</button></div>
+      <span></span><div class="row"><button type="button" id="bDelete">{{settings.html_hub_link_box.3}}</button></div>
     </form>
     </details>
-    </div>
   </section>
-  <section class="atab" data-atab="msg" data-admin hidden aria-label="{{settings.html_b_delete.1}}">
+  <section class="atab" data-atab="msg" data-admin hidden aria-label="{{settings.html_b_delete.1}}" id="deniedSec">
     <h2>{{settings.html_b_delete.1}} <span class="tip" tabindex="0" role="note" aria-label="{{settings.html_b_delete.2}}" data-tip="{{settings.html_b_delete.2}}">i</span></h2>
     <div id="deniedRows"></div>
   </section>
@@ -358,7 +360,7 @@ table.list tr.pick:hover { background:var(--surface-alt); }
       <label for="auDiscord">{{settings.html_gk_key_cancel.5}}</label><input type="text" id="auDiscord" placeholder="{{settings.html_au_telegram.1}}">
       <label for="auSlack">{{settings.html_gk_key_cancel.6}}</label><input type="text" id="auSlack" placeholder="{{settings.html_au_telegram.1}}">
       <label for="auKakao">{{settings.html_gk_key_cancel.7}}</label><input type="text" id="auKakao" placeholder="{{settings.html_au_telegram.1}}">
-      <span></span><div class="row"><button class="primary" type="submit">{{settings.html_hub_link_box.2}}</button><button type="button" id="auReset">{{settings.html_hl_forget.3}}</button></div>
+      <span></span><div class="row"><button type="button" id="auReset">{{settings.html_hl_forget.3}}</button></div>
     </form>
     <details class="fold"><summary>{{settings.html_bot_add.1}}</summary>
     <div id="skillBox" hidden>
@@ -371,7 +373,7 @@ table.list tr.pick:hover { background:var(--surface-alt); }
     <form id="kkForm" class="grid2">
       <label for="kkUrl">{{settings.html_bot_form.1}}</label><input type="text" id="kkUrl" placeholder="https://ieon-gateway.sinsan.kr">
       <label for="kkLimit">{{settings.html_b_name.1}}</label><input type="text" id="kkLimit" placeholder="{{settings.html_kk_limit.1}}">
-      <span></span><div class="row"><button class="primary" type="submit">{{settings.html_hub_link_box.2}}</button><button type="button" id="kkReset">{{settings.html_hl_forget.3}}</button></div>
+      <span></span><div class="row"><button type="button" id="kkReset">{{settings.html_hl_forget.3}}</button></div>
     </form>
     </details>
   </section>
@@ -386,7 +388,7 @@ table.list tr.pick:hover { background:var(--surface-alt); }
       <label for="bdHost">PC</label><select id="bdHost"></select>
       <label for="bdRef">{{settings.html_cli_id.2}}</label><input type="text" id="bdRef" placeholder="{{settings.html_bd_ref.1}}">
       <span>{{settings.html_b_delete.3}}</span><div><label class="chk"><input type="checkbox" id="bdWeb" checked> {{settings.html_au_form.1}}</label><label class="chk"><input type="checkbox" id="bdMsg" checked> {{settings.html_au_telegram.2}}</label></div>
-      <span></span><div class="row"><button class="primary" type="submit">{{settings.html_hub_link_box.2}}</button><button type="button" id="bdDelete">{{settings.html_au_discord.1}}</button><button type="button" id="bdNew">{{settings.html_au_slack.1}}</button></div>
+      <span></span><div class="row"><button class="primary" type="submit" id="bdSave">{{settings.html_hub_link_box.2}}</button><button type="button" id="bdDelete">{{settings.html_au_discord.1}}</button><button type="button" id="bdNew">{{settings.html_au_slack.1}}</button></div>
     </form>
     </details>
   </section>
@@ -409,24 +411,21 @@ table.list tr.pick:hover { background:var(--surface-alt); }
       <span>{{settings.html_kk_reset.3}}</span><label class="chk"><input type="checkbox" id="nsDelConfirm"> {{settings.html_kk_reset.4}}</label>
       <span></span><label class="chk"><input type="checkbox" id="nsDelWs"> {{settings.html_kk_reset.5}}</label>
       <span>{{settings.html_dev_dir.2}}</span><div id="nsRoot" class="muted"></div>
-      <span></span><div class="row"><button class="primary" type="submit">{{settings.html_hub_link_box.2}}</button><button type="button" id="nsReset">{{settings.html_hl_forget.3}}</button></div>
+      <span></span><div class="row"><button type="button" id="nsReset">{{settings.html_hl_forget.3}}</button></div>
     </form>
     </details>
     <details class="fold"><summary>{{settings.html_kk_reset.6}} <span class="tip" tabindex="0" role="note" aria-label="{{settings.html_ns_reset.1}}" data-tip="{{settings.html_ns_reset.1}}">i</span></summary>
     <form id="hlForm" class="row">
-      <input id="hlPerHost" type="number" min="0" max="50" aria-label="{{settings.html_hl_per_host.1}}">
-      <button class="primary" type="submit">{{settings.html_hub_link_box.2}}</button>
+      <input id="hlPerHost" type="number" required min="0" max="50" aria-label="{{settings.html_hl_per_host.1}}">
     </form>
     <h3>{{settings.html_bd_rows.1}} <span class="tip" tabindex="0" role="note" aria-label="{{settings.html_hl_per_host.2}}" data-tip="{{settings.html_hl_per_host.2}}">i</span></h3>
     <form id="ttlForm" class="row">
-      <label for="apTtl">{{settings.html_bd_id.2}}</label><input id="apTtl" type="number" min="15" max="1440" style="width:7em">
-      <label for="loginDays">{{settings.html_bd_label.1}}</label><input id="loginDays" type="number" min="1" max="90" style="width:6em">
-      <button class="primary" type="submit">{{settings.html_hub_link_box.2}}</button>
+      <label for="apTtl">{{settings.html_bd_id.2}}</label><input id="apTtl" type="number" required min="15" max="1440" style="width:7em">
+      <label for="loginDays">{{settings.html_bd_label.1}}</label><input id="loginDays" type="number" required min="1" max="90" style="width:6em">
     </form>
     <h3>{{settings.server_lang.title}} <span class="tip" tabindex="0" role="note" aria-label="{{settings.server_lang.tip}}" data-tip="{{settings.server_lang.tip}}">i</span></h3>
     <form id="langForm" class="row">
       <select id="srvLang" aria-label="{{settings.server_lang.title}}"></select>
-      <button class="primary" type="submit">{{settings.html_hub_link_box.2}}</button>
     </form>
     </details>
   </section>
@@ -456,7 +455,7 @@ table.list tr.pick:hover { background:var(--surface-alt); }
       <span>{{settings.html_ns_arch.3}}</span><div><label class="chk"><input type="checkbox" name="rProf" value="workspace" checked> {{settings.html_ns_reset.2}}</label><label class="chk"><input type="checkbox" name="rProf" value="read_only" checked> {{settings.html_hl_per_host.3}}</label><span class="muted">{{settings.html_hl_per_host.4}}</span></div>
       <label for="rGuide">{{settings.html_hl_per_host.5}}</label><textarea id="rGuide" maxlength="2000" placeholder="{{settings.html_r_guide.1}}"></textarea>
       <label for="rDefault">{{settings.html_ns_notice.1}}</label><select id="rDefault"></select>
-      <span></span><div class="row"><button class="primary" type="submit">{{settings.html_hl_per_host.6}}</button><button type="button" id="rDelete">{{settings.html_hl_per_host.7}}</button><button type="button" id="rNew">{{settings.html_hl_per_host.8}}</button></div>
+      <span></span><div class="row"><button class="primary" type="submit" id="rSave">{{settings.html_hl_per_host.6}}</button><button type="button" id="rDelete">{{settings.html_hl_per_host.7}}</button><button type="button" id="rNew">{{settings.html_hl_per_host.8}}</button></div>
     </form>
     </details>
   </section>
@@ -473,11 +472,11 @@ table.list tr.pick:hover { background:var(--surface-alt); }
       <span class="tip" tabindex="0" role="note" aria-label="{{settings.voice.tip_mode}}" data-tip="{{settings.voice.tip_mode}}">i</span> <span id="voUsed" class="muted"></span></div>
     <div class="row"><span id="voKeyState" class="muted"></span></div>
     <form id="voKeyForm" class="row"><input id="voKey" type="password" placeholder="{{settings.voice.key_ph}}" autocomplete="off" aria-label="{{settings.voice.key}}"><button class="primary" type="submit">{{settings.voice.key_save}}</button><button type="button" id="voKeyDel">{{settings.voice.key_del}}</button></form>
-    <div class="row"><label for="voVoice">{{settings.voice.voice}}</label><select id="voVoice" style="flex:0 0 9em"></select>
-      <label for="voDaily">{{settings.voice.daily}}</label><input id="voDaily" type="number" min="1" max="1440" step="1" style="flex:0 0 5.5em">
+    <div class="row"><label for="voVoice">{{settings.voice.voice}}</label><select id="voVoice" style="flex:0 0 9em"></select></div>
+    <details class="fold"><summary>{{settings.voice.more}} <span class="tip" tabindex="0" role="note" aria-label="{{settings.voice.tip_models}}" data-tip="{{settings.voice.tip_models}}">i</span></summary>
+      <div class="row"><label for="voDaily">{{settings.voice.daily}}</label><input id="voDaily" type="number" min="1" max="1440" step="1" style="flex:0 0 5.5em">
       <label for="voIdle">{{settings.voice.idle}}</label><input id="voIdle" type="number" min="15" max="600" step="5" style="flex:0 0 5.5em">
       <label for="voMax">{{settings.voice.max}}</label><input id="voMax" type="number" min="1" max="60" step="1" style="flex:0 0 5.5em"></div>
-    <details class="fold"><summary>{{settings.voice.more}} <span class="tip" tabindex="0" role="note" aria-label="{{settings.voice.tip_models}}" data-tip="{{settings.voice.tip_models}}">i</span></summary>
       <div class="row"><label class="chk"><input type="checkbox" id="voMembers"> {{settings.voice.members}}</label>
         <label for="voMemberMin">{{settings.voice.member_min}}</label><input id="voMemberMin" type="number" min="1" max="1440" step="1" style="flex:0 0 5.5em"></div>
       <div class="row"><label for="voLiveModel">{{settings.voice.live_model}}</label><input id="voLiveModel" autocomplete="off" spellcheck="false">
@@ -527,7 +526,7 @@ table.list tr.pick:hover { background:var(--surface-alt); }
     <div id="muBox" hidden>
       <h3>{{settings.html_my_pw_section.2}} <span class="tip" tabindex="0" role="note" aria-label="{{settings.html_mu_box.1}}" data-tip="{{settings.html_mu_box.1}}">i</span></h3>
       <label class="chk"><input type="checkbox" id="muOn"> {{settings.html_my_pw_cur.2}}</label>
-      <div class="row"><label for="muPerDay">{{settings.html_my_pw_new.2}}</label><input id="muPerDay" type="number" min="0" max="100000" placeholder="{{settings.html_mu_per_day.1}}" style="width:8em"><button type="button" id="muPerDaySave">{{settings.html_hub_link_box.2}}</button></div>
+      <div class="row"><label for="muPerDay">{{settings.html_my_pw_new.2}}</label><input id="muPerDay" type="number" min="0" max="100000" placeholder="{{settings.html_mu_per_day.1}}" style="width:8em"></div>
       <table class="list"><thead><tr><th>{{settings.html_my_pw_new2.3}}</th><th>{{settings.html_ws_staff.1}}</th><th>PC</th><th>{{settings.html_cl_code.5}}</th><th>{{settings.html_my_pw_new2.4}}</th><th>{{settings.html_my_pw_new2.5}}</th><th></th></tr></thead><tbody id="muRows"></tbody></table>
     </div>
     <div id="hcxBox" hidden>
@@ -596,7 +595,7 @@ const envHint = (platform, id) => {
 const split = (s) => s.split(/[,，]/).map((x) => x.trim()).filter(Boolean);
 function statusText(b) {
   if (!b.enabled) return ['muted', t('settings.status_text.1')];
-  const s = b.status; if (!s) return ['st-warn', t('settings.status_text.1')];
+  const s = b.status; if (!s) return ['st-warn', t('settings.state.2')];
   const [cls, label] = STATE[s.state] || ['st-warn', s.state];
   const extra = [s.username, s.missing?.length ? t('settings.status_text.2', { missing: s.missing.join(', ') }) : '',
     b.platform === 'telegram' && s.canReadAll === false ? t('settings.status_text.3') : ''].filter(Boolean).join(' · ');
@@ -609,10 +608,15 @@ const SET_ERR = { bad_push_key: t('settings.set_err.1'), bad_google_services: t(
 const setErr = (e) => SET_ERR[e] || (String(e).startsWith('bad_new_sessions:') ? t('settings.set_err.12', { split: e.split(':')[1] }) : e);
 const srcText = (s, at) => s === 'web' ? t('settings.src_text.1', { short: (at ? ' · ' + new Date(at).toLocaleString(t('common.intl_locale'), { dateStyle: 'short', timeStyle: 'short' }) : '') }) : t('settings.src_text.2');
 const numOr = (v) => { const s = String(v).trim(); return s === '' ? undefined : Number(s); };
+// 설정에는 기준값이 들어 있고, 바꾸면 그 자리에서 저장한다([저장] 없음, 2026-12-24 신산님)
+const autoSave = (f, when = () => true) => f.addEventListener('change', () => { if (when() && f.reportValidity()) f.requestSubmit(); });
+for (const id of ['auForm', 'kkForm', 'nsForm', 'hlForm', 'ttlForm', 'langForm', 'botForm']) autoSave($(id));
+autoSave($('roleForm'), () => $('rId').readOnly); autoSave($('bdForm'), () => $('bdId').readOnly); /* 새로 만드는 것만 단추로 */
 let settingsLoaded = false;
 async function loadSettings(force) {
   if (settingsLoaded && !force) return; // 주기 새로고침이 입력 중인 값을 덮지 않게 처음 한 번과 저장 직후에만 채운다
   const r = await api('/v1/admin/settings'); if (r.status !== 200) return;
+  const at = document.activeElement, typed = at?.matches('form input:not([type=checkbox]), form textarea') ? at.value : null; /* 저장하는 사이 다음 칸에 쓰던 글을 지우지 않게 */
   settingsLoaded = true;
   const s = r.body;
   $('auSrc').textContent = srcText(s.allowedUsers.source, s.allowedUsers.updatedAt);
@@ -640,6 +644,7 @@ async function loadSettings(force) {
   $('nsFull').checked = Boolean(e?.permissions.allowFullFromChat); $('nsDelConfirm').checked = e?.cleanup.deleteRequiresConfirm !== false; $('nsDelWs').checked = Boolean(e?.cleanup.deleteWorkspaceOnClose);
   nsSafe = { full: $('nsFull').checked, delConfirm: $('nsDelConfirm').checked, delWs: $('nsDelWs').checked };
   $('nsRoot').textContent = e ? t('settings.load_settings.8', { workspace_root: e.workspaceRoot }) : t('settings.load_settings.9');
+  if (typed !== null) at.value = typed;
 }
 async function saveSetting(path, body, ok) {
   const r = await api('/v1/admin/settings/' + path, { method: body === null ? 'DELETE' : 'PUT', body: body === null ? undefined : JSON.stringify(body) });
@@ -658,7 +663,7 @@ $('nsForm').onsubmit = (e) => {
   if ($('nsFull').checked && !nsSafe.full) warn.push(t('settings.ns_safe.1'));
   if (!$('nsDelConfirm').checked && nsSafe.delConfirm) warn.push(t('settings.ns_safe.2'));
   if ($('nsDelWs').checked && !nsSafe.delWs) warn.push(t('settings.ns_safe.3'));
-  if (warn.length && !confirm(t('settings.ns_safe.4', { warn: warn.join('\n') }))) return;
+  if (warn.length && !confirm(t('settings.ns_safe.4', { warn: warn.join('\n') }))) return void loadSettings(true);
   const lim = { maxSessions: numOr($('nsMax').value), maxActive: numOr($('nsActive').value), maxPerEngine: { codex: numOr($('nsCodex').value), claude: numOr($('nsClaude').value), antigravity: numOr($('nsAgy').value), grok: numOr($('nsGrok').value) } };
   const clean = (o) => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined && !(typeof v === 'object' && !Object.keys(clean(v)).length)).map(([k, v]) => [k, typeof v === 'object' ? clean(v) : v]));
   saveSetting('new-sessions', { enabled: $('nsOn').checked, limits: clean(lim), cleanup: { ...clean({ idleSleepMinutes: numOr($('nsIdle').value), archiveAfterDays: numOr($('nsArch').value), archiveNoticeDays: numOr($('nsNotice').value) }),
@@ -696,9 +701,9 @@ for (const [id, k] of [['voLiveModel', 'liveModel'], ['voSttModel', 'sttModel'],
 $('voKeyForm').onsubmit = async (e) => { e.preventDefault(); const k = $('voKey').value.trim(); if (!k) return; if (await saveVoice({ apiKey: k }, t('settings.voice.key_saved'))) $('voKey').value = ''; };
 $('voKeyDel').onclick = () => { if (confirm(t('settings.voice.key_del_confirm'))) saveVoice({ apiKey: null }, t('settings.voice.key_deleted')); };
 $('langForm').onsubmit = (e) => { e.preventDefault(); saveSetting('lang', { lang: $('srvLang').value }, t('settings.server_lang.saved')); };
-$('ttlForm').onsubmit = async (e) => { e.preventDefault();
+$('ttlForm').onsubmit = async (e) => { e.preventDefault(); const days = Number($('loginDays').value); /* 첫 저장 뒤 칸이 다시 채워지기 전에 읽어 둔다 */
   await saveSetting('approval-ttl', { minutes: Number($('apTtl').value) }, t('settings.ns_safe.7'));
-  await saveSetting('login-days', { days: Number($('loginDays').value) }, t('settings.ns_safe.8')); };
+  await saveSetting('login-days', { days }, t('settings.ns_safe.8')); };
 $('nsReset').onclick = () => saveSetting('new-sessions', null, t('settings.ns_safe.9'));
 // AP-4b 휴대폰 알림: 고른 파일을 그대로 올림(화면에 내용을 보이지 않음)
 const readFileText = (input) => new Promise((ok, bad) => { const f = input.files?.[0]; if (!f) return bad(new Error('no_file')); const r = new FileReader(); r.onload = () => ok(String(r.result)); r.onerror = () => bad(r.error); r.readAsText(f); });
@@ -728,7 +733,7 @@ function editBinding(id) {
   $('bdId').value = b?.conversationId || ''; $('bdId').readOnly = Boolean(b); $('bdLabel').value = b?.label || '';
   $('bdEngine').value = b?.engine || 'codex_thread'; if (b) $('bdHost').value = b.hostId; $('bdRef').value = b?.sessionRef || '';
   $('bdWeb').checked = b ? b.appIds.includes('app_web') : true; $('bdMsg').checked = b ? b.appIds.includes('app_messenger') : true;
-  $('bdDelete').disabled = !b;
+  $('bdDelete').disabled = !b; $('bdSave').hidden = Boolean(b);
 }
 $('bdNew').onclick = () => editBinding(null);
 $('bdForm').onsubmit = async (e) => {
@@ -737,7 +742,7 @@ $('bdForm').onsubmit = async (e) => {
   const appIds = [$('bdWeb').checked && 'app_web', $('bdMsg').checked && 'app_messenger'].filter(Boolean);
   const r = await api('/v1/admin/bindings/' + encodeURIComponent(id), { method: 'PUT', body: JSON.stringify({ label: $('bdLabel').value.trim(), engine: $('bdEngine').value, hostId: $('bdHost').value, sessionRef: $('bdRef').value.trim() || undefined, appIds }) });
   setStatus(r.status === 200 ? 'ok' : 'err', r.status === 200 ? t('settings.edit_binding.1', { bd_engine: ({ codex_thread: t('settings.edit_binding.4'), agy_cli: t('settings.edit_binding.5'), grok_cli: t('settings.edit_binding.5') }[$('bdEngine').value] || '') }) : (BD_ERR[r.body.error] || r.body.error));
-  if (r.status === 200) { await loadBindings();  editBinding(id); }
+  if (r.status === 200) { await loadBindings(); if (!$('bdId').readOnly) editBinding(id); }
 };
 $('bdDelete').onclick = async () => {
   const id = $('bdId').value.trim(); if (!id || !confirm(t('settings.edit_binding.2', { id }))) return;
@@ -1127,7 +1132,7 @@ async function loadClaudeSessions() {
   tb.replaceChildren(...rows);
 }
 // 2026-11-23 인수 시험(신산님 ①): 이어온이 쓸 Codex 모델(비우면 그 PC의 Codex 기본 모델)
-$('devModelSave').onclick = async () => {
+$('devModel').onchange = async () => {
   const model = $('devModel').value.trim();
   const r = await devRun('device.codex.model', { model });
   setStatus(r.status === 200 ? 'ok' : 'err', r.status === 200 ? (model ? t('settings.codex_model.saved', { model }) : t('settings.codex_model.cleared')) : (r.body.error === 'bad_model' ? t('settings.codex_model.bad') : (DEV_ERR[r.body.error] || HOST_ERR[r.body.error] || r.body.error))); loadDevice();
@@ -1589,7 +1594,7 @@ $('appKeyHide').onclick = () => { $('appKeyText').textContent = ''; $('appKey').
 async function loadDenied() {
   const r = await api('/v1/admin/denied'); const box = $('deniedRows'); box.innerHTML = '';
   const list = r.status === 200 ? r.body.denied : [];
-  if (!list.length) { box.append(el('div', t('settings.html_mu_per_day.1'), 'muted')); return; }
+  $('deniedSec').classList.toggle('none', !list.length);
   for (const d of list) {
     const row = el('div', null, 'row');
     row.append(el('span', t('settings.load_denied.1', { platform: (PLAT[d.platform] || d.platform), bot_id: d.botId, name: (d.name ? d.name + ' ' : ''), user_id: d.userId.slice(0, 8), kr: new Date(d.at).toLocaleString(t('common.intl_locale')), count: d.count })));
@@ -1676,15 +1681,7 @@ async function loadAdmin() {
   const [b, r, s] = await Promise.all([api('/v1/admin/bots'), api('/v1/admin/roles'), api('/v1/admin/sessions')]);
   if (b.status !== 200) return;
   bots = b.body.bots; roles = r.body.roles; adminSessions = s.body.sessions;
-  $('botRows').innerHTML = '';
-  for (const x of bots) {
-    const tr = el('tr', null, 'pick'); tr.tabIndex = 0;
-    const [cls, st] = statusText(x);
-    [PLAT[x.platform] || x.platform, x.botId, x.name, roles.find((q) => q.roleId === x.roleId)?.name || '—', x.callNames.join(', ') || '(' + x.botId + ')'].forEach((v) => tr.append(el('td', v)));
-    tr.append(el('td', st, cls));
-    tr.onclick = tr.onkeydown = (e) => { if (e.type === 'click' || e.key === 'Enter') editBot(x.platform, x.botId); };
-    $('botRows').append(tr);
-  }
+  botPeople = b.body.assistants || []; renderBots();
   $('roleRows').innerHTML = '';
   for (const q of roles) {
     const tr = el('tr', null, 'pick'); tr.tabIndex = 0;
@@ -1697,11 +1694,50 @@ async function loadAdmin() {
   fillSelect($('rDefault'), adminSessions.map((s2) => [s2.conversationId, s2.label]), t('settings.html_mu_per_day.1'));
   if (editing) editBot(editing.platform, editing.botId, true);
 }
+// 메신저마다 한 줄: 어디에서 누구와 이야기하나(2026-12-24 신산님 확정 화면). 바꾸는 것은 [바꾸기] 안에서, 고르는 즉시 쓴다
+let botPeople = [], botKeyNow = '';
+const plainBot = (x) => x.botId === 'default' && (!x.status || x.status.state === 'token_missing'); /* 아직 쓰지 않는 기본 칸은 [메신저 추가]로만 보인다 */
+const whoName = (x) => botPeople.find((q) => q.assistant === x.assistant)?.name;
+const accName = (x, c) => (!c.name ? t(c.senderId === x.me.senderId ? 'settings.talk.mine_tail' : 'assistants.ui.owner_unnamed', { tail: c.senderId.slice(-4) }) : c.fresh || x.me.accounts.filter((q) => q.name === c.name).length > 1 ? `${c.name} (${c.senderId.slice(-4)})` : c.name);
+const fillWho = (s, x) => { const add = (v, w) => { const o = el('option', w); o.value = v; s.append(o); }; add('', t('settings.talk.sessions')); for (const q of botPeople) add(q.assistant, q.name); if (x?.assistant === '*') { add('*', t('settings.talk.many')); s.lastChild.disabled = true; } s.value = x?.assistant ?? ''; };
+async function saveTalk(x, body, ctl) {
+  ctl.disabled = true; const r = await api('/v1/assistants/bot', { method: 'PUT', body: JSON.stringify({ platform: x.platform, botId: x.botId, ...body }) }).catch(() => null);
+  if (r?.status === 200) setStatus('ok', t('settings.talk.saved')); else setStatus('err', tMaybe('errors.' + r?.body?.error) || t('assistants.ui.failed'));
+  ctl.disabled = false; botKeyNow = ''; await loadAdmin();
+}
+function renderBots() {
+  const shown = bots.filter((x) => !plainBot(x)); const key = JSON.stringify([shown, botPeople, editing]); const box = $('botRows');
+  if (key === botKeyNow || (botKeyNow && box.contains(document.activeElement) && document.activeElement.matches('input, select'))) return;
+  const back = box.contains(document.activeElement) ? document.activeElement.dataset.bot : null;
+  botKeyNow = key; const adv = $('botEdit'); $('addHint').after(adv); adv.hidden = true; /* 다시 그리는 동안 고급 설정 칸을 잃지 않게 */
+  const f = $('addWho'); const was = f.value; f.replaceChildren(); fillWho(f); if ([...f.options].some((o) => o.value === was)) f.value = was;
+  box.replaceChildren(...shown.map((x) => {
+    const id = x.platform + '_' + x.botId; const li = el('li', null, 'as-item'); const open = editing?.platform === x.platform && editing.botId === x.botId;
+    const who = x.assistant === '*' ? t('settings.talk.many') : whoName(x) || t('settings.talk.sessions'); const mine = x.me.accounts.find((c) => c.senderId === x.me.senderId);
+    const [cls, st] = statusText(x); const ok = x.enabled && x.status?.state === 'connected';
+    const nm = el('div', null, 'bot-line'); nm.append(el('h3', t('settings.talk.line', { place: PLAT[x.platform] || x.platform, who })), el('div', [mine?.name ? t('settings.talk.me', { name: accName(x, mine) }) : '', x.status?.username || (x.botId === 'default' ? '' : x.name)].filter(Boolean).join(' · '), 'muted small'));
+    if (!ok) nm.append(el('div', st, cls + ' small'));
+    const b = el('button', t(open ? 'settings.talk.close' : 'settings.talk.change')); b.type = 'button'; b.dataset.bot = id; b.setAttribute('aria-expanded', String(open));
+    b.onclick = () => { if (open) { editing = null; $('botEdit').open = false; renderBots(); } else editBot(x.platform, x.botId); };
+    const head = el('div', null, 'as-head'); const acts = el('div', null, 'as-acts'); acts.append(b); head.append(nm, acts); li.append(head);
+    if (!open && !(x.me.accounts.length && !x.me.senderId)) return li;
+    const g = el('div', null, 'grid2'); const put = (n, label, c) => { const lb = el('label', label); lb.htmlFor = c.id = 'talk_' + n + '_' + id; g.append(lb, c); };
+    const w = el('select'); fillWho(w, x); w.onchange = () => saveTalk(x, { assistant: w.value }, w); put('who', t('settings.talk.who'), w);
+    if (x.me.accounts.length) {
+      const m = el('select'); for (const c of x.me.accounts) { const o = el('option', accName(x, c)); o.value = c.senderId; m.append(o); }
+      put('me', t(x.me.senderId ? 'settings.talk.mine' : 'settings.talk.mine_ask'), m);
+      if (x.me.senderId) { if (!mine) m.prepend(Object.assign(el('option', '—'), { value: '', disabled: true })); m.value = mine ? x.me.senderId : ''; m.onchange = () => saveTalk(x, { senderId: m.value }, m); }
+      else { const y = el('button', t('assistants.ui.owner_yes')); y.type = 'button'; y.className = 'primary'; y.style.justifySelf = 'start'; y.onclick = () => saveTalk(x, { senderId: m.value }, y); g.append(el('span'), y); }
+    } else g.append(el('span', t('settings.talk.mine')), el('div', t('settings.talk.no_account'), 'muted'));
+    li.append(g); if (open) { li.append(adv); adv.hidden = false; }
+    return li;
+  }));
+  if (back) box.querySelector(`[data-bot="${CSS.escape(back)}"]`)?.focus();
+}
 function editBot(platform, botId, refresh) {
   const b = bots.find((x) => x.platform === platform && x.botId === botId); if (!b) { $('botEdit').hidden = true; editing = null; return; }
   const same = editing && editing.platform === platform && editing.botId === botId;
-  editing = { platform, botId };
-  $('botEdit').hidden = false;
+  editing = { platform, botId }; renderBots();
   $('botEditTitle').textContent = PLAT[platform] + ' · ' + botId;
   const [cls, st] = statusText(b); $('bStatus').textContent = st; $('bStatus').className = cls;
   renderTokens(platform, botId);
@@ -1726,7 +1762,7 @@ $('botForm').onsubmit = async (e) => {
     enabled: $('bEnabled').checked, lang: $('bLang').value || null, ...(editing.botId === 'default' ? { scope: $('bScope').value } : {}), sessions: [...$('bSessions').querySelectorAll('input:checked')].map((c) => c.value) };
   const r = await api('/v1/admin/bots/' + editing.platform + '/' + editing.botId, { method: 'PUT', body: JSON.stringify(body) });
   setStatus(r.status === 200 ? 'ok' : 'err', r.status === 200 ? t('settings.edit_bot.3') : (ADMIN_ERR[r.body.error] || r.body.error) + (r.body.callName ? ' (' + r.body.callName + ' → ' + r.body.botId + ')' : ''));
-  if (r.status === 200) { editing = null; await loadAdmin(); editBot(r.body.platform, r.body.botId); }
+  if (r.status === 200) await loadAdmin();
 };
 $('bDelete').onclick = async () => {
   if (!editing || !confirm(t('settings.edit_bot.4', { bot_id: editing.botId }))) return;
@@ -1739,21 +1775,24 @@ const TOKEN_FIELDS = { slack: ['App-Level Token (xapp-…)', 'Bot User OAuth Tok
 $('addPlatform').onchange = () => $('addTokens').replaceChildren(...(TOKEN_FIELDS[$('addPlatform').value] || [t('settings.html_join_hub_only.2')]).map((label) => {
   const i = el('input'); i.type = 'password'; i.autocomplete = 'new-password'; i.required = true; i.placeholder = label; i.setAttribute('aria-label', label); return i; }));
 $('addPlatform').onchange();
+$('botAddOpen').onclick = () => { $('botAdd').hidden = false; $('botAddOpen').hidden = true; $('addPlatform').focus(); };
 $('botAdd').onsubmit = async (e) => {
   e.preventDefault();
-  const platform = $('addPlatform').value, botId = $('addBotId').value.trim().toLowerCase().replace(/[\s_]+/g, '-'); /* 대문자·빈칸은 저절로 고쳐 씀 */
-  if (!/^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])$/.test(botId)) { setStatus('err', t('settings.edit_bot.6')); return; }
+  const platform = $('addPlatform').value, who = $('addWho').value;
+  /* 봇 ID는 이어온이 정한다: 비서 이름, 비어 있는 기본 칸, 아니면 다음 번호 */
+  const taken = (id) => bots.some((b) => b.platform === platform && b.botId === id && !plainBot(b)); const slug = /^[a-z0-9][a-z0-9-]{1,31}$/.test(who) ? who : null;
+  let botId = slug && !taken(slug) ? slug : 'default'; for (let n = 2; taken(botId); n += 1) botId = `${platform}-${n}`;
   const values = [...$('addTokens').children].map((i) => i.value.trim());
   if (platform === 'telegram' && !/^\d{5,}:[\w-]{30,}$/.test(values[0])) { setStatus('err', t('settings.edit_bot.8')); return $('addTokens').firstChild.focus(); }
   const put = (path, body) => api(path, { method: 'PUT', body: JSON.stringify(body) });
   // 이미 있는 봇이면 설정은 그대로 두고 토큰만 바꾼다
-  let r = bots.some((b) => b.platform === platform && b.botId === botId) ? { status: 200 } : await put('/v1/admin/bots/' + platform + '/' + encodeURIComponent(botId), { name: $('addBotId').value.trim() });
+  let r = bots.some((b) => b.platform === platform && b.botId === botId) ? { status: 200 } : await put('/v1/admin/bots/' + platform + '/' + encodeURIComponent(botId), { name: botPeople.find((q) => q.assistant === who)?.name || PLAT[platform] });
   if (r.status === 200) {
     const names = ((await api('/v1/admin/secrets')).body.names || []).filter((x) => x.platform === platform && x.botId === botId && !x.internal);
     for (const [n, value] of values.entries()) if (r.status === 200 && names[n]) r = await put('/v1/admin/secrets/' + names[n].name, { value });
   }
   if (r.status !== 200) setStatus('err', ADMIN_ERR[r.body.error] || SEC_ERR[r.body.error] || r.body.error);
-  else { setStatus('ok', t('settings.edit_bot.7')); $('addBotId').value = ''; $('addPlatform').onchange(); }
+  else { await api('/v1/assistants/bot', { method: 'PUT', body: JSON.stringify({ platform, botId, assistant: who }) }); setStatus('ok', t('settings.edit_bot.7')); $('addPlatform').onchange(); $('botAdd').hidden = true; $('botAddOpen').hidden = false; }
   await loadSecrets(); await loadAdmin(); editBot(platform, botId); if (r.status === 200) watchBot(platform, botId);
 };
 // 저장한 봇의 연결 결과를 기다린다. 되풀이해 묻지 않고, 상태가 바뀌는 순간 서버가 답한다
@@ -1770,7 +1809,7 @@ function editRole(id) {
   $('rId').value = q?.roleId || ''; $('rId').readOnly = Boolean(q); $('rName').value = q?.name || ''; $('rDesc').value = q?.description || '';
   document.getElementsByName('rEng').forEach((c) => { c.checked = q ? q.engines.includes(c.value) : true; });
   document.getElementsByName('rProf').forEach((c) => { c.checked = q ? q.profiles.includes(c.value) : true; });
-  $('rGuide').value = q?.aiGuide || ''; $('rDefault').value = q?.defaultSession || ''; $('rDelete').disabled = !q;
+  $('rGuide').value = q?.aiGuide || ''; $('rDefault').value = q?.defaultSession || ''; $('rDelete').disabled = !q; $('rSave').hidden = Boolean(q);
   if (q) { $('roleFold').open = true; $('roleFold').scrollIntoView({ block: 'nearest' }); } // 표에서 고르면 고칠 칸을 펼침
 }
 $('rNew').onclick = () => editRole(null);
@@ -1783,7 +1822,7 @@ $('roleForm').onsubmit = async (e) => {
     profiles: [...document.getElementsByName('rProf')].filter((c) => c.checked).map((c) => c.value), defaultSession: $('rDefault').value || null };
   const r = await api('/v1/admin/roles/' + encodeURIComponent(id), { method: 'PUT', body: JSON.stringify(body) });
   setStatus(r.status === 200 ? 'ok' : 'err', r.status === 200 ? t('settings.edit_role.1') : (ADMIN_ERR[r.body.error] || r.body.error));
-  if (r.status === 200) { await loadAdmin(); editRole(id); }
+  if (r.status === 200) { await loadAdmin(); if (!$('rId').readOnly) editRole(id); }
 };
 $('rDelete').onclick = async () => {
   const id = $('rId').value.trim(); if (!id || !confirm(t('settings.edit_role.2', { id }))) return;
@@ -1912,7 +1951,7 @@ $('instMake').onclick = async () => {
   setStatus(r.body.bundle ? 'ok' : 'err', r.body.bundle ? t('settings.load_users.20', { kr: new Date(r.body.expiresAt).toLocaleTimeString(t('common.intl_locale')) }) : t('settings.load_users.21'));
 };
 $('instCopy').onclick = async () => { try { await navigator.clipboard.writeText($('instCmd').textContent); setStatus('ok', t('settings.load_users.22')); } catch { setStatus('err', t('settings.load_users.23')); } };
-$('muPerDaySave').onclick = async () => { const raw = $('muPerDay').value; const v = raw === '' ? null : Number(raw);
+$('muPerDay').onchange = async () => { const raw = $('muPerDay').value; const v = raw === '' ? null : Number(raw);
   const r = await api('/v1/admin/settings/member-limits', { method: 'PUT', body: JSON.stringify({ perDay: v }) });
   setStatus(r.status === 200 ? 'ok' : 'err', r.status === 200 ? (r.body.perDay ? t('settings.load_users.24', { per_day: r.body.perDay }) : t('settings.load_users.25')) : (r.body.error === 'bad_limit' ? t('settings.load_users.4') : r.body.error)); loadUsers(); };
 $('muOn').onchange = async () => { const on = $('muOn').checked; if (on && !confirm(t('settings.load_users.26'))) { $('muOn').checked = false; return; }
@@ -1939,7 +1978,7 @@ $('myMsgCode').onclick = async () => {
   setTimeout(() => loadMyMessenger().catch(() => {}), 15000);
 };
 // PA 개인비서: 고르고 [연결]만 누르면 나머지는 이어온이 한다. 진행 중이면 3초마다 새로 읽고, 입력 중에는 다시 그리지 않는다.
-const asOpen = new Set(); let asKeyOpen = false, asKey = '', asTimer = null, asData = null;
+const asOpen = new Set(); let asKeyOpen = false, asKey = '', asTimer = null, asData = null, asPickLabel = () => {}; const asPick = new Map();
 const PLAT_NAME = { ...MSG_PLAT, kakao: t('settings.html_gk_key_cancel.7') };
 const errOf = (code) => (code ? tMaybe('errors.' + code) || code : '');
 const tMaybe = (k) => { const v = t(k); return v === k ? '' : v; };
@@ -1952,20 +1991,6 @@ async function asDo(path, init, okText) {
 }
 /* [허용] 창이 없는 잇마루거나 넣었던 열쇠가 끊김 */
 const asNeedKey = () => { const acc = asData.account; return acc.error === 'itmaru_not_supported' || (acc.state === 'revoked' && acc.mode === 'a2a'); };
-// F52: 메신저마다 비서를 부를 내 계정(관리자만 — 가입자는 자기가 연결한 메신저 계정)
-function asOwners() {
-  const owners = (asData.owners || []).filter((o) => o.senderId || o.choices.length); $('asOwners').hidden = !owners.length; const rows = [];
-  for (const o of owners) {
-    const lb = el('label', PLAT_NAME[o.platform] || o.platform);
-    const ids = [...new Set([...(o.senderId ? [o.senderId] : []), ...o.choices])];
-    const s = el('select'); lb.htmlFor = s.id = 'asOwner_' + o.platform;
-    if (!o.senderId) { const p = el('option', t('assistants.ui.owner_pick')); p.value = ''; p.disabled = true; s.append(p); }
-    for (const id of ids) { const x = el('option', id); x.value = id; s.append(x); }
-    s.value = o.senderId || ''; s.onchange = () => { s.disabled = true; asDo('/owner', { method: 'PUT', body: { platform: o.platform, senderId: s.value } }, t('assistants.ui.saved')).catch(() => { s.disabled = false; }); };
-    rows.push(lb, s);
-  }
-  $('asOwnerRows').replaceChildren(...rows);
-}
 // F52: 이 방에서 비서를 함께 쓸 사람. 비서가 다른 사람의 의뢰를 받는다고 확인됐고, 주인의 1:1과 따로 쓰는 단체방일 때만
 function asGuests(a, g) {
   const l = a.link; if (!g || g.kind !== 'group' || l.groupContext === 'shared' || !(a.grade?.features || []).some((f) => f.id === 'others' && f.state === 'confirmed')) return null;
@@ -1997,7 +2022,9 @@ function asBot(a) {
 }
 function asRooms(a) {
   const l = a.link; const box = el('fieldset'); const lg = el('legend', t('assistants.ui.rooms')); lg.append(' ', tip(t('assistants.ui.rooms_tip'))); box.append(lg);
-  const all = [...asData.rooms, ...l.rooms.filter((r) => !asData.rooms.some((x) => x.roomKey === r.roomKey))];
+  /* 관리자의 1:1은 메신저 탭에서 정한다(한 가지 일은 한 곳에서). 여기에는 단체방만 */
+  const all = [...asData.rooms, ...l.rooms.filter((r) => !asData.rooms.some((x) => x.roomKey === r.roomKey))].filter((r) => !asData.keyEntry || r.kind === 'group');
+  if (!all.length && asData.keyEntry) return asBot(a);
   if (!all.length) { box.append(asBot(a) || el('div', t('assistants.ui.rooms_none'), 'muted')); return box; }
   for (const r of all) {
     const lab = el('label', null, 'chk as-room'); const c = el('input'); c.type = 'checkbox'; c.checked = l.rooms.some((x) => x.roomKey === r.roomKey);
@@ -2024,8 +2051,7 @@ function asAdvanced(a) {
     row('r_' + s['key'], s.label || s['key'], s.help, i);
     return [s['key'], () => (s.type === 'boolean' ? i.value === 'true' : s.type === 'number' ? Number(i.value) : i.value)];
   });
-  const save = el('button', t('assistants.ui.save')); save.type = 'submit';
-  const btns = el('div', null, 'row'); btns.append(save); f.append(el('span'), btns);
+  autoSave(f);
   f.onsubmit = (e) => { e.preventDefault(); asDo('/' + l.linkId, { method: 'PUT', body: { callNames: names.value.split(',').map((x) => x.trim()).filter(Boolean), groupContext: ctx.value, maxSteps: Number(steps.value), ...(remote.length ? { remoteSettings: Object.fromEntries(remote.map(([k, v]) => [k, v()])) } : {}) } }, t('assistants.ui.saved')); };
   d.append(f);
   // 확인된 기능과 아닌 기능을 나누어 그대로 보인다(확인 안 된 것을 된다고 하지 않음)
@@ -2046,24 +2072,35 @@ function renderAssistants() {
     const s = el('div', null, 'state err as-pair'); s.append(el('span', errOf(acc.error))); const b = el('button', t('assistants.ui.pair_again')); b.type = 'button'; b.onclick = () => pairOpen(() => asDo('/account', { method: 'POST', body: {} })); s.append(b); ab.append(s);
   }
   if (acc.state === 'paired' && acc.keyEvent) ab.append(el('div', t(`assistants.ui.key_event.${acc.keyEvent.kind}`, { at: new Date(acc.keyEvent.at).toLocaleString() }), 'muted small'));
-  asOwners();
+  /* 읽어 온 비서는 모두 골라 둔 채 보이고, 맞으면 단추 하나로 모두 연결한다 */
+  const found = acc.state === 'paired' ? asData.assistants.filter((a) => !a.link && a.status === 'available') : [];
+  if (found.length) {
+    const box = el('div', null, 'row as-found'); const go = el('button'); go.type = 'button'; go.className = 'primary';
+    const on = (a) => asPick.get(a.assistant) ?? a.picked; const label = () => { const n = found.filter(on).length; go.textContent = t('assistants.ui.connect_all', { n }); go.disabled = !n; };
+    box.append(el('span', t('assistants.ui.found', { n: found.length })), go); asPickLabel = label; label();
+    go.onclick = async () => { go.disabled = true; const pick = found.filter(on).map((a) => a.assistant); await asDo('', { method: 'POST', body: { assistants: pick, skip: found.filter((a) => !on(a)).map((a) => a.assistant) } }).catch(() => {}); asPick.clear(); label(); };
+    ab.append(box);
+  }
   const rows = asData.assistants.map((a) => {
     const l = a.link; const item = el('li', null, 'as-item'); const head = el('div', null, 'as-head');
     const [cls, word] = asState(a); const name = el('h3', a.name); const st = el('span', word, 'as-st ' + (cls || 'muted')); const acts = el('div', null, 'as-acts'); head.append(name, st);
     if (l && l.state === 'ready' && !l.originalConversation) head.append(tip(t('assistants.ui.not_original')));
     if (!l) {
       if (a.status === 'unsupported') head.append(tip(a.reason || errOf('assistant_unsupported')));
+      if (found.includes(a)) { const c = el('input'); c.type = 'checkbox'; c.checked = asPick.get(a.assistant) ?? a.picked; c.setAttribute('aria-label', t('assistants.ui.connect_name', { name: a.name })); c.onchange = () => { asPick.set(a.assistant, c.checked); asPickLabel(); }; head.prepend(c); item.append(head); return item; }
       const b = el('button', t('assistants.ui.connect')); b.type = 'button'; b.disabled = a.status === 'unsupported'; b.setAttribute('aria-label', t('assistants.ui.connect_name', { name: a.name }));
       b.onclick = () => { b.disabled = true; pairOpen(() => asDo('', { method: 'POST', body: { assistant: a.assistant } })); }; acts.append(b);
     } else if (l.state === 'ready') { const o = el('a', t('assistants.ui.talk'), 'btn'); o.href = '/#conv=' + encodeURIComponent(l.conversationId); acts.append(o); }
     else if (l.state === 'consent' && httpUrl(l.consentUrl)) acts.append(outLink(t('assistants.ui.consent'), l.consentUrl));
     else if (l.state === 'failed') { const b = el('button', t('assistants.ui.retry')); b.type = 'button'; b.onclick = () => asDo('/' + l.linkId + '/retry', { method: 'POST', body: {} }); acts.append(b); }
     head.append(acts); item.append(head);
-    if ((!l && a.status !== 'unsupported' && !needKey) || l?.state === 'failed') item.append(el('div', t('assistants.ui.checks', { n: a.checkRequests }), 'muted small'));
-    if (l?.waiting === 'approval') item.append(el('div', errOf('assistant_waiting_approval'), 'st-warn as-err'));
+    if ((!l && a.status !== 'unsupported' && !needKey) || l?.state === 'failed') if (a.checkRequests) item.append(el('div', t('assistants.ui.checks', { n: a.checkRequests }), 'muted small'));
     if (l?.error && l.state !== 'ready') item.append(el('div', errOf(l.error), 'st-err as-err'));
     if (l && l.state !== 'removing') {
-      if (l.state === 'ready') item.append(asRooms(a), asAdvanced(a));
+      if (l.state === 'ready') {
+        if (asData.keyEntry) { const at = bots.filter((x) => x.assistant === a.assistant && !plainBot(x)); const w = el('div', null, 'row small'); w.append(el('span', at.length ? t('settings.talk.where', { places: at.map((x) => PLAT[x.platform] + (x.status?.username ? ` (${x.status.username})` : '')).join(', ') }) : t('settings.talk.nowhere'), 'muted')); const g = el('button', t(at.length ? 'settings.talk.change' : 'settings.talk.connect')); g.type = 'button'; g.onclick = () => showAtab('msg'); w.append(g); item.append(w); }
+        const rm = asRooms(a); if (rm) item.append(rm); item.append(asAdvanced(a));
+      }
       { const c = el('button', t(l.verifiedAt ? 'assistants.ui.disconnect' : 'assistants.ui.cancel')); c.type = 'button'; c.className = 'danger'; c.onclick = () => { if (confirm(t('assistants.ui.disconnect_ask', { name: a.name }))) asDo('/' + l.linkId, { method: 'DELETE' }, t('assistants.ui.disconnected', { name: a.name })); }; acts.append(c); }
     }
     return item;
