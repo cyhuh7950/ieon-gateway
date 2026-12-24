@@ -266,6 +266,11 @@ export function openStore(path) {
     const gathering = task.participants.length && !task.remoteId && !task.sent?.text; // 맡은 비서에게는 아직 보내지 않음 → 그냥 멈출 수 있다
     return task.cancelRefused || (!gathering && featureOf(assistants.link(task.linkId), 'cancel') === 'unsupported');
   }
+  // 비서 의뢰에만 붙는 것: 승인 대기, 비서가 알린 실패 이유
+  function assistantInfo(row, b) {
+    const k = b.engine === ASSISTANT_ENGINE ? assistants.task(row.request_id) : null; const live = [STATUS.dispatching, STATUS.running].includes(row.status);
+    return { waiting: (live && k?.waiting) || null, ...(live && k?.waiting ? { waitingNames: assistants.waitingNames(row.request_id) } : {}), reason: (row.status === STATUS.failed && k?.reason) || null };
+  }
   function abandon(row, errorCode, { drop }) {
     db.prepare("UPDATE approvals SET status = 'turn_ended', decided_at = ? WHERE request_id = ? AND status = 'pending'").run(new Date().toISOString(), row.request_id);
     setStatus(row, STATUS.abandoned, { error_code: errorCode });
@@ -587,7 +592,7 @@ export function openStore(path) {
       const t = { requestId: row.request_id, conversationId: row.conversation_id, label: staff?.name ?? b.label, icon: staff?.icon ?? null, engine: b.engine,
         status: row.status, errorCode: row.error_code, stopRequested: Boolean(row.stop_requested_at), createdAt: row.created_at ?? null, updatedAt: row.updated_at ?? null,
         canStop: row.status === STATUS.queued || (running && !STOP_UNSUPPORTED.has(b.engine) && !row.stop_requested_at && !canStopWaiting(row, b)),
-        canStopWaiting: canStopWaiting(row, b),
+        canStopWaiting: canStopWaiting(row, b), ...assistantInfo(row, b),
         pendingApprovals: approvals.filter((a) => a.state === 'pending').length,
         preview: String(row.question ?? '').replace(/\s+/g, ' ').slice(0, 80) };
       if (brief) return t;
@@ -893,7 +898,7 @@ export function openStore(path) {
       const row = request(requestId);
       const b = row && binding(row.conversation_id); const mine = b && canAccess(principal, b);
       if (!b || !(mine || (isGuest(principal, b) && assistants.task(row.request_id)?.askedBy === principal.sender))) return null;
-      return { ...view(row), canStopWaiting: Boolean(mine) && canStopWaiting(row, b) };
+      return { ...view(row), canStopWaiting: Boolean(mine) && canStopWaiting(row, b), ...assistantInfo(row, b) };
     },
 
 // --- AP-2 이어온 앱 기기 연결(MESSENGER_EXPANSION B6·AP5): 1회용 연결 코드(10분) → 앱 기기 열쇠(해시만 저장) ---

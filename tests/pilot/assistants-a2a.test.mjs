@@ -94,14 +94,14 @@ test('오래 끊긴 일은 뒤늦게 실행하지 않는다', async (t) => {
   const r = (await w.web('GET', `/v1/requests/${id}`)).body; assert.equal(r.status, 'unknown'); assert.equal(work(w).length, 0);
 });
 
-test('다시 켜도 처리 중이던 일을 이어 보고, 멈추기·실패·결과 모름·바쁨·로그인 요구를 그대로 알린다', async (t) => {
+test('다시 켜도 처리 중이던 일을 이어 보고, 멈추기·실패·결과 모름·바쁨·승인 대기를 그대로 알린다', async (t) => {
   const w = await a2a(t); await w.connect('dots'); const c = (await w.assistant('dots')).link.conversationId;
   const id = await w.send(c, '느리게 하나'); await w.status(id, 'running'); await w.restart(); w.fake.finish('하나', '끝');
   assert.equal((await w.status(id, 'completed')).answer, '끝'); assert.equal(work(w).length, 1);
   const s = await w.send(c, '느리게 둘'); await w.status(s, 'running'); await w.web('POST', `/v1/requests/${s}/stop`, {}); await w.status(s, 'cancelled');
   const code = async (q) => { const r = await w.ask(c, q); return [r.status, r.errorCode ?? r.error]; };
   assert.deepEqual(await code('실패'), ['failed', 'assistant_failed']);
-  assert.deepEqual(await code('로그인필요'), ['failed', 'assistant_auth_needed']);
+  const wait = await w.send(c, '로그인필요'); await until(async () => (await w.web('GET', `/v1/requests/${wait}`)).body.waiting === 'approval'); w.fake.move('로그인필요', 'COMPLETED', '승인함'); assert.equal((await w.status(wait, 'completed')).answer, '승인함');
   w.fake.fault = (n) => (n === 'SendMessage' ? 429 : null); assert.deepEqual(await code('바쁨'), ['failed', 'itmaru_busy']); w.fake.fault = null;
   assert.deepEqual(await code('모름'), ['unknown', 'assistant_outcome_unknown']);
 });

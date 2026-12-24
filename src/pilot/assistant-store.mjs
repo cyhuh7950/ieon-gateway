@@ -39,7 +39,7 @@ const TERMINAL = "('completed', 'failed', 'cancelled', 'abandoned')";
 export function createAssistantStore(db, { tx }) {
   db.exec(SCHEMA);
   // A2A 표준 연결(2026-12-22): 이미 있는 표에 열 더하기
-  for (const [table, col] of [['assistant_links', 'verify_context'], ['assistant_tasks', 'steps'], ['assistant_tasks', 'sent'], ['itmaru_accounts', 'mode'], ['itmaru_accounts', 'credential_id'], ['assistant_links', 'grade'], ['assistant_tasks', 'asked_by'], ['assistant_convs', 'pending_by'], ['assistant_tasks', 'sent_at'], ['assistant_tasks', 'cancel_refused']]) {
+  for (const [table, col] of [['assistant_links', 'verify_context'], ['assistant_tasks', 'steps'], ['assistant_tasks', 'sent'], ['itmaru_accounts', 'mode'], ['itmaru_accounts', 'credential_id'], ['assistant_links', 'grade'], ['assistant_tasks', 'asked_by'], ['assistant_convs', 'pending_by'], ['assistant_tasks', 'sent_at'], ['assistant_tasks', 'cancel_refused'], ['assistant_tasks', 'waiting'], ['assistant_tasks', 'reason'], ['assistant_deliveries', 'notice_state'], ['assistant_deliveries', 'notice_at']]) {
     if (!db.prepare(`PRAGMA table_info(${table})`).all().some((c) => c.name === col)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${col} TEXT`);
   }
   const now = () => new Date().toISOString();
@@ -195,13 +195,25 @@ export function createAssistantStore(db, { tx }) {
     },
     task(requestId) {
       const r = db.prepare('SELECT * FROM assistant_tasks WHERE request_id = ?').get(requestId);
-      return r ? { requestId, linkId: r.link_id, conversationId: r.conversation_id, kind: r.kind, remoteId: r.remote_id, participants: JSON.parse(r.participants), approvals: JSON.parse(r.approvals), steps: JSON.parse(r.steps ?? '[]'), sent: JSON.parse(r.sent ?? 'null'), askedBy: r.asked_by, sentAt: r.sent_at, cancelRefused: r.cancel_refused === '1' } : null;
+      return r ? { requestId, linkId: r.link_id, conversationId: r.conversation_id, kind: r.kind, remoteId: r.remote_id, participants: JSON.parse(r.participants), approvals: JSON.parse(r.approvals), steps: JSON.parse(r.steps ?? '[]'), sent: JSON.parse(r.sent ?? 'null'), askedBy: r.asked_by, sentAt: r.sent_at, cancelRefused: r.cancel_refused === '1', waiting: r.waiting, reason: r.reason } : null;
     },
     // 표준 연결의 협업 단계와, 보낸 글 그대로(응답을 잃었을 때 같은 번호로 되묻는 데 씀 — 끝나면 지움)
     setSteps(requestId, steps) { db.prepare('UPDATE assistant_tasks SET steps = ? WHERE request_id = ?').run(JSON.stringify(steps), requestId); },
     setSent(requestId, sent) { db.prepare('UPDATE assistant_tasks SET sent = ? WHERE request_id = ?').run(sent ? JSON.stringify(sent) : null, requestId); },
     // 처음 보낸 시각(한 번만)
     markSent(requestId) { db.prepare('UPDATE assistant_tasks SET sent_at = ? WHERE request_id = ? AND sent_at IS NULL').run(now(), requestId); },
+    // 비서 앱의 승인을 기다리는 중('approval')인지. 처음이면 방에 한 번 알릴 것으로 적는다. 바뀌었으면 true
+    setWaiting(requestId, waiting) {
+      if (db.prepare('UPDATE assistant_tasks SET waiting = ? WHERE request_id = ? AND waiting IS NOT ?').run(waiting, requestId, waiting).changes !== 1) return false;
+      if (waiting) db.prepare("UPDATE assistant_deliveries SET notice_state = 'pending' WHERE request_id = ? AND notice_state IS NULL").run(requestId);
+      return true;
+    },
+    setReason(requestId, reason) { db.prepare('UPDATE assistant_tasks SET reason = ? WHERE request_id = ?').run(reason, requestId); },
+    // 승인을 기다리는 비서의 이름들(함께 부른 비서 포함)
+    waitingNames(requestId) {
+      const k = S.task(requestId); if (!k?.waiting) return [];
+      const steps = k.steps.filter((s) => s.state === 'auth_required').map((s) => s.name); return steps.length ? steps : [link(k.linkId)?.name].filter(Boolean);
+    },
     setCancelRefused(requestId) { return db.prepare("UPDATE assistant_tasks SET cancel_refused = '1' WHERE request_id = ? AND cancel_refused IS NULL").run(requestId).changes === 1; },
     // 답이 오지 않은 채 너무 오래된 의뢰(시각을 적기 전의 것은 접수 시각으로)
     overdue(before) {
@@ -210,7 +222,7 @@ export function createAssistantStore(db, { tx }) {
     // 더 기다리지 않음: 그 업무에 이어 보내지 않고 보관한 글을 지운다. drop이면 방에 보낼 것도 없앤다
     closeWait(requestId, { drop }) {
       const k = S.task(requestId); if (!k) return;
-      S.setPendingTask(k.conversationId, null, k.askedBy); S.setSent(requestId, null); S.setSteps(requestId, k.steps.map((s) => ({ ...s, text: '' })));
+      S.setPendingTask(k.conversationId, null, k.askedBy); S.setWaiting(requestId, null); S.setSent(requestId, null); S.setSteps(requestId, k.steps.map((s) => ({ ...s, text: '' })));
       if (drop) db.prepare("UPDATE assistant_deliveries SET state = 'dropped' WHERE request_id = ? AND state = 'pending'").run(requestId);
     },
     setRemote(requestId, remoteId) { db.prepare('UPDATE assistant_tasks SET remote_id = ? WHERE request_id = ?').run(remoteId, requestId); },
@@ -244,12 +256,23 @@ export function createAssistantStore(db, { tx }) {
         .all(prefix.length, prefix, Date.now() - leaseMs)
         .map((r) => ({ requestId: r.request_id, roomKey: r.room_key, conversationId: r.conversation_id, status: r.status, answer: r.answer, errorCode: r.error_code }));
     },
+    // 기다리는 메신저가 없는 승인 안내. 보내던 중 끊긴 것은 다시 보내지 않는다
+    dueNotices(prefix, leaseMs) {
+      db.prepare("UPDATE assistant_deliveries SET notice_state = 'unknown' WHERE notice_state = 'sending' AND CAST(notice_at AS INTEGER) < ?").run(Date.now() - 120_000);
+      return db.prepare(`SELECT d.request_id, d.room_key FROM assistant_deliveries d JOIN requests r ON r.request_id = d.request_id JOIN assistant_tasks k ON k.request_id = d.request_id
+        JOIN assistant_rooms g ON g.room_key = d.room_key AND g.link_id = k.link_id
+        WHERE d.state = 'pending' AND d.notice_state = 'pending' AND k.waiting = 'approval' AND r.status IN ('dispatching', 'running') AND substr(d.room_key, 1, ?) = ? AND d.touched_at <= ? ORDER BY d.created_at LIMIT 20`)
+        .all(prefix.length, prefix, Date.now() - leaseMs).map((r) => ({ requestId: r.request_id, roomKey: r.room_key }));
+    },
     lastDelivery: (roomKey) => db.prepare('SELECT request_id AS requestId, conversation_id AS conversationId FROM assistant_deliveries WHERE room_key = ? ORDER BY rowid DESC LIMIT 1').get(roomKey) ?? null,
     markDelivery(requestId, prefix, state) {
       const d = S.delivery(requestId);
       if (!d || !d.roomKey.startsWith(prefix)) return { http: 404, code: 'not_found' };
       const set = (to, from, tries = d.tries) => db.prepare('UPDATE assistant_deliveries SET state = ?, tries = ?, touched_at = ? WHERE request_id = ? AND state = ?').run(to, tries, Date.now(), requestId, from).changes === 1;
       let ok;
+      const note = (to, from) => db.prepare('UPDATE assistant_deliveries SET notice_state = ?, notice_at = ? WHERE request_id = ? AND notice_state = ?').run(to, String(Date.now()), requestId, from).changes === 1;
+      if (state === 'notice_sending') return S.task(requestId)?.waiting === 'approval' && d.state === 'pending' && note('sending', 'pending') ? { http: 200, state } : { http: 409, code: 'not_deliverable', state: d.state };
+      if (['notice_sent', 'notice_unknown', 'notice_pending'].includes(state)) return note(state.slice(7), 'sending') ? { http: 200, state } : { http: 409, code: 'not_deliverable', state: d.state };
       if (state === 'sending') ok = set('sending', 'pending', d.tries + 1);
       else if (state === 'delivered') ok = set('delivered', 'sending');
       else if (state === 'unknown') ok = set('unknown', 'sending'); // 일부만 간 글 — 통째로 다시 보내지 않는다

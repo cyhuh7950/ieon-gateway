@@ -15,6 +15,7 @@ export async function startFakeA2a({ agents = { dots: 'Dots', duet: '듀엣 비�
   const f = {
     tokens: new Set(['itm_test.caller-1']), agents: new Map(), tasks: new Map(), byMessage: new Map(), contexts: new Map(), calls: [], requests: [], executed: [], used: [], gate: null, // used: 어느 열쇠로 왔는지, gate: 붙잡아 두기(열쇠 검사 전)
     grades: {}, brokenCards: new Set(), // grades: 비서 → 카드의 등급 확장 값, brokenCards: 읽히지 않는 카드
+    hold: null, // hold(비서, 글): 참이면 비서 앱의 승인을 기다린다
     refuseCancel: false, reasons: {}, // refuseCancel: 취소를 거절, reasons: 상태 → 비서가 붙인 상태 글
     cards, multiTurn, down: false, fault: null, cardUrl: null, // cardUrl: 카드가 가리키는 주소를 바꿔 본다
   };
@@ -27,6 +28,7 @@ export async function startFakeA2a({ agents = { dots: 'Dots', duet: '듀엣 비�
     f.executed.push({ assistant: agent.id, text, contextId: t.contextId });
     const done = (answer) => { t.state = 'COMPLETED'; t.answer = answer; };
     const ask = text.split('\n\n함께 부른')[0]; // 협업에서 붙은 다른 비서의 답은 낱말로 읽지 않는다
+    if (f.hold) { t.state = f.hold(agent.id, text) ? 'AUTH_REQUIRED' : 'WORKING'; return; }
     if (/표식/.test(text)) return done(/IEON-\w+/.exec(log.join('\n'))?.[0] ?? '몰라요');
     if (/느리게/.test(ask)) t.state = 'WORKING';
     else if (/되물음/.test(ask)) t.state = 'INPUT_REQUIRED';

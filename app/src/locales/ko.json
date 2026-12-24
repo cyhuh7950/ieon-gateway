@@ -130,6 +130,8 @@
   "errors.not_offered": "지금은 기다리기를 그만둘 수 없어요.",
   "errors.stopped_waiting": "기다리기를 그만뒀어요. 비서가 이 일을 했을 수 있어요.",
   "errors.assistant_wait_expired": "답을 확인하지 못했어요. 비서가 이 일을 했을 수 있으니 비서 앱에서 확인하세요.",
+  "errors.itmaru_key_revoked": "잇마루 연결이 끊겼습니다. 관리자에게 알려 주세요.",
+  "errors.assistant_waiting_approval": "비서 앱에서 승인해 주세요.",
   "errors.owner_not_allowed": "이 봇이 허용한 사람 중에서 고르세요. 가입자에게 연결된 계정은 고를 수 없어요.",
   "errors.assistant_not_registered": "지금 열쇠로는 이 비서를 쓸 수 없어 멈췄어요. 관리자에게 알려 주세요.",
   "errors.assistant_context_gone": "비서 쪽에 이어 가던 대화가 없어 보내지 않았어요. 다시 보내면 새 대화로 시작해요.",

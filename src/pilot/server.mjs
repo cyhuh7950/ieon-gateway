@@ -177,7 +177,7 @@ export function createApp(config) {
   const sendToMember = (principal, room, c, question, key, extraPrefix = '', participants = []) => {
     const prefix = (room.guide ? i18nT('server.room_guide', { name: room.name, guide: room.guide }) : '') + extraPrefix;
     let code = null; let r = null;
-    if (!online(c.hostId)) code = isAssistant(c) ? 'assistant_not_ready' : 'device_unavailable';
+    if (!online(c.hostId)) code = isAssistant(c) ? assistants.notReady(c.hostId) : 'device_unavailable';
     else if (engineReady(c) === false) code = c.engine === 'claude_channel' ? 'session_not_running' : 'shared_server_down';
     else { r = store.submit(principal, c.conversationId, key, { question }, { prefix: prefix || null, roomId: room.roomId }); if (r.http !== 202) code = r.code; }
     if (code) store.addRoomPost(room.roomId, { kind: 'busy', conversationId: c.conversationId, code, text: question });
@@ -522,7 +522,7 @@ export function createApp(config) {
   const kstDayStart = (now = Date.now()) => new Date(Math.floor((now + 9 * 3600_000) / 86400_000) * 86400_000 - 9 * 3600_000).toISOString();
   const askConversation = (principal, conv, key, question, { with: together } = {}) => {
     if (hubModeOn()) return { status: 409, body: { error: 'hub_mode' } };
-    if (!online(conv.hostId)) return { status: 503, body: { error: isAssistant(conv) ? 'assistant_not_ready' : 'device_unavailable' } };
+    if (!online(conv.hostId)) return { status: 503, body: { error: isAssistant(conv) ? assistants.notReady(conv.hostId) : 'device_unavailable' } };
     // PA: 함께 부른 비서들(이 자리에서 볼 수 있고 쓸 수 있는 비서만)
     const participants = together === undefined ? [] : isAssistant(conv) ? assistants.participants(principal, conv.conversationId, together) : null;
     if (!participants) return { status: 409, body: { error: 'assistant_not_ready' } };
@@ -537,7 +537,7 @@ export function createApp(config) {
     if (r.http === 202 && isAssistant(conv)) assistants.accepted(r.requestId, conv.conversationId, { participants, room: principal.room ?? null, askedBy: conv.guest ? principal.sender : null });
     if (r.http === 202) notify(conv.conversationId, { type: 'request', requestId: r.requestId, status: 'queued' });
     const web = config.publicUrl ?? store.getSetting('web_url')?.value ?? null; // RC3: 작업 열기 링크(공개 주소를 알 때만)
-    return r.http === 202 ? { status: 202, body: { requestId: r.requestId, ...(web ? { taskUrl: `${web}/#task=${r.requestId}` } : {}) } } : { status: r.http, body: { error: r.code } };
+    return r.http === 202 ? { status: 202, body: { requestId: r.requestId, ...(isAssistant(conv) && !participants.length ? assistants.expected(conv.hostId) : {}), ...(web ? { taskUrl: `${web}/#task=${r.requestId}` } : {}) } } : { status: r.http, body: { error: r.code } };
   };
   // W3 예약 작업 실행기(설계 WORK_AND_VOICE A4): 때가 된 예약을 주인 이름(웹 앱)으로 보낸다. 같은 회차는 같은 접수 키라 서버를 다시 켜도 두 번 가지 않음.
   // 결과 불명·권한 확인 대기가 남아 있으면 멈춤(사람이 다시 켜야 함), 작업 모드 대화·하루 한도·보낼 수 없는 상태는 그 회차를 건너뜀(자동 재전송 없음).
@@ -1938,7 +1938,7 @@ export function createApp(config) {
       if (req.method === 'GET' && m) {
         const r = store.getRequest(principal, m[1]);
         if (r && principal.room) store.assistants.touchDelivery(m[1], principal.room); // PA: 메신저가 아직 기다리는 중
-        return r ? json(res, 200, { requestId: r.requestId, status: r.status, errorCode: r.errorCode, answer: r.answer, usage: r.usage, stopRequested: r.stopRequested, canStopWaiting: r.canStopWaiting })
+        return r ? json(res, 200, { requestId: r.requestId, status: r.status, errorCode: r.errorCode, answer: r.answer, usage: r.usage, stopRequested: r.stopRequested, canStopWaiting: r.canStopWaiting, waiting: r.waiting, ...(r.waitingNames ? { waitingNames: r.waitingNames } : {}), reason: r.reason })
           : json(res, 404, { error: 'not_found' });
       }
       m = path.match(/^\/v1\/conversations\/([\w-]+)\/messages$/);

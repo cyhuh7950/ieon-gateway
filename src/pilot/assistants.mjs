@@ -13,11 +13,13 @@ import { ASSISTANT_ENGINE, HOST_PREFIX, isAssistantHost } from './assistant-stor
 export const ASSISTANTS = Object.freeze(['dots', 'duet', 'pickle', 'muse', 'bird']);
 export const DEFAULT_ITMARU_URL = 'https://itmaru.sinsan.kr';
 export const isAssistant = (c) => c?.engine === ASSISTANT_ENGINE;
-const TIMING = { tickMs: 2000, pairMs: 3000, stepMs: 3000, pollMs: 2000, pollMaxMs: 15_000, retryMs: 5000, retryMaxMs: 300_000, healthMs: 300_000, verifyMs: 300_000, catalogMs: 60_000, misses: 5, resendMs: 300_000, abandonMs: 6 * 86_400_000 }; // abandonMs: 연결기·잇마루의 7일 기한보다 먼저 닫는다
+const TIMING = { tickMs: 2000, pairMs: 3000, stepMs: 3000, pollMs: 2000, pollMaxMs: 15_000, retryMs: 5000, retryMaxMs: 300_000, healthMs: 300_000, verifyMs: 300_000, catalogMs: 60_000, misses: 5, resendMs: 300_000, abandonMs: 6 * 86_400_000, slowAfterMs: 600_000, slowPollMs: 60_000 }; // abandonMs: 연결기·잇마루의 7일 기한보다 먼저 닫는다
 const TRANSIENT = new Set(['itmaru_unreachable', 'itmaru_busy', 'itmaru_bad_response']);
-const DONE = new Set(['completed', 'failed', 'rejected', 'canceled', 'unknown', 'input_required', 'auth_required']); // 더 기다릴 것이 없는 상태
+const DONE = new Set(['completed', 'failed', 'rejected', 'canceled', 'unknown', 'input_required']); // 더 기다릴 것이 없는 상태. auth_required는 비서 앱의 승인을 기다리는 중(F52)
 // 결정·멈추기를 아직 전하지 못한 것(닿지 않음·바쁨·열쇠 문제) → 다음 차례에 다시 전한다
 const notYet = (e) => !e.definite || TRANSIENT.has(e.code) || e.code === 'itmaru_unauthorized';
+// 비서가 알린 이유: 500자까지. 줄바꿈 말고 제어 문자와 글 방향을 바꾸는 글자는 지운다
+const reasonOf = (s) => Array.from(String(s ?? '').replace(/\r\n?/g, '\n').replace(/[^\P{Cc}\n]|[\u200e\u200f\u202a-\u202e\u2066-\u2069]/gu, '').trim()).slice(0, 500).join('') || null;
 class Superseded extends Error {} // 그사이 해제됨·서버 끔 → 조용히 그만둠
 
 export function createAssistants({ store, secrets, url: defaultUrl = DEFAULT_ITMARU_URL, client = createItmaruClient(), notify = () => {}, log = () => {}, approvalTtl = () => 15 * 60_000, timing = {} }) {
@@ -88,7 +90,7 @@ export function createAssistants({ store, secrets, url: defaultUrl = DEFAULT_ITM
 
   // --- 잇마루 짝맺기 ---
   // 거절된 열쇠가 지금 열쇠일 때만 끊는다(늦게 온 옛 열쇠의 거절이 새 열쇠를 지우지 않게)
-  const revoked = (userId, used) => { if (!used || cred(userId)?.token !== used) return; A.saveAccount(userId, { state: 'revoked', error: 'itmaru_unauthorized' }); secrets.drop(acctKey(userId)); log({ event: 'itmaru_account', state: 'revoked' }); };
+  const revoked = (userId, used) => { if (!used || cred(userId)?.token !== used) return; A.saveAccount(userId, { state: 'revoked', error: std(cred(userId)) ? 'itmaru_key_revoked' : 'itmaru_unauthorized' }); secrets.drop(acctKey(userId)); log({ event: 'itmaru_account', state: 'revoked' }); };
   const starting = new Map(); // 비서 둘을 연달아 연결해도 허용 창은 하나
   function startAccount(userId) {
     if (!starting.has(userId)) starting.set(userId, openPairing(userId).finally(() => starting.delete(userId)));
@@ -256,6 +258,7 @@ export function createAssistants({ store, secrets, url: defaultUrl = DEFAULT_ITM
   }
   // 등록됐다는 말만 믿지 않고 실제 A2A로 표식을 보내 답을 받는다.
   // 표준 길은 이어지는 대화가 되는지도 알 수 없으므로, 같은 대화로 한 번 더 물어 표식을 기억하는지 본다(안 되면 새 글마다 대화 번호 없이 보낸다).
+  const WAIT_APPROVAL = 'assistant_waiting_approval';
   async function verify(l, c) {
     if (!tokenOf(l)) return save(l, { step: 'credential', seq: l.seq + 1, nextAt: 0 });
     if (!l.verifyId) l = save(l, { verifyId: `chk_${randomUUID()}`, verifyNonce: `IEON-${randomBytes(6).toString('hex')}`, verifyTask: null, verifySince: Date.now() });
@@ -280,14 +283,14 @@ export function createAssistants({ store, secrets, url: defaultUrl = DEFAULT_ITM
       if (again) return ready(l, v.text.includes(l.verifyNonce) ? 'verified' : 'unverified');
       if (!v.text.includes(l.verifyNonce)) return failLink(l, 'assistant_check_mismatch');
       if (!std(c)) return ready(l);
-      if (!v.contextId) return ready(l, 'unsupported');
+      if (!v.contextId || featureOf(l, 'multi-turn') === 'unsupported') return ready(l, 'unsupported'); // 안 된다고 밝혔으면 두 번째 확인을 하지 않는다
       return save(l, { verifyContext: v.contextId, verifyId: `chk_${randomUUID()}`, verifyTask: null, verifySince: Date.now(), nextAt: 0 });
     }
     if (again && DONE.has(v.state)) return ready(l, 'unsupported');
-    if (v.state === 'auth_required' && std(c)) return failLink(l, 'assistant_auth_needed');
+    if (v.state === 'auth_required' && std(c)) return save(l, { error: WAIT_APPROVAL, nextAt: Date.now() + T.stepMs });
     if (v.state === 'auth_required') return save(l, { step: 'register', nextAt: Date.now() + T.stepMs });
     if (['failed', 'rejected', 'canceled', 'unknown', 'input_required'].includes(v.state)) return failLink(l, 'assistant_check_failed');
-    return save(l, { nextAt: Date.now() + T.stepMs });
+    return save(l, { ...(l.error === WAIT_APPROVAL ? { error: null } : {}), nextAt: Date.now() + T.stepMs });
   }
   async function health(l) {
     const c = cred(l.userId);
@@ -427,6 +430,7 @@ export function createAssistants({ store, secrets, url: defaultUrl = DEFAULT_ITM
             : await forLink(p, (c, token) => via(c).sendMessage(p, token, { messageId: `${requestId}_p${i + 1}`, text: t('assistants.collab_ask', { name: l.name, question: task.sent.question }) }));
           misses = 0; s.remoteId = v.remoteId ?? s.remoteId; s.state = v.state;
           if (DONE.has(v.state)) s.text = v.text;
+          put(); waitingFor(task, steps.some((x) => x.state === 'auth_required'));
         } catch (e) {
           if (!(e instanceof ItmaruError)) throw e;
           misses += 1;
@@ -435,10 +439,10 @@ export function createAssistants({ store, secrets, url: defaultUrl = DEFAULT_ITM
           if (e.retryAfter) wait = Math.max(wait, Math.min(e.retryAfter * 1000, 60_000));
         }
         alive(); put();
-        if (!DONE.has(s.state)) { await sleep(`${requestId}:${i}`, wait); wait = Math.min(wait * 1.5, T.pollMaxMs); alive(); }
+        if (!DONE.has(s.state)) { await sleep(`${requestId}:${i}`, pace(requestId, wait)); wait = Math.min(wait * 1.5, T.pollMaxMs); alive(); }
       }
     }));
-    alive(); put();
+    alive(); put(); waitingFor(task, false);
     const cur = A.link(l.linkId);
     if (!cur || cur.state === 'removing') return false;
     if (stopped()) { report(l, requestId, { status: 'cancelled' }); return false; }
@@ -508,6 +512,7 @@ export function createAssistants({ store, secrets, url: defaultUrl = DEFAULT_ITM
       if (!l || l.state === 'removing' || !['dispatching', 'running'].includes(st?.status)) return;
       const c = cred(l.userId);
       if (v) {
+        if (std(c)) waitingFor(task, v.state === 'auth_required');
         if (settle(l, task, v, st)) return;
         await approvals(l, task, v, c);
         alive();
@@ -521,7 +526,7 @@ export function createAssistants({ store, secrets, url: defaultUrl = DEFAULT_ITM
         } catch (e) { if (!(e instanceof ItmaruError)) throw e; if (notYet(e)) cancelled = false; else refusedCancel(task); } // 멈출 수 없다고 하면 끝까지 지켜본다
       }
       const waiting = Object.values(A.task(requestId)?.approvals ?? {}).some((a) => !a.sent);
-      await sleep(requestId, waiting ? T.pollMs : wait);
+      await sleep(requestId, waiting ? T.pollMs : pace(requestId, wait));
       wait = Math.min(wait * 1.5, T.pollMaxMs);
       alive();
       const c2 = cred(l.userId);
@@ -537,12 +542,17 @@ export function createAssistants({ store, secrets, url: defaultUrl = DEFAULT_ITM
       }
     }
   }
+  // 승인 대기 표시를 바꾸고 화면에 알린다
+  const waitingFor = ({ requestId, conversationId }, on) => { if (A.setWaiting(requestId, on ? 'approval' : null)) notify(conversationId, { type: 'request', requestId, status: A.request(requestId)?.status }); };
+  // 처음 보낸 지 오래된 일은 드물게 묻는다(다시 켜도 처음 보낸 시각부터)
+  const pace = (requestId, wait) => { const at = Date.parse(A.task(requestId)?.sentAt ?? ''); return Date.now() - at > T.slowAfterMs ? Math.max(wait, T.slowPollMs) : wait; };
   // 비서가 취소를 거절함 → 기다리기를 그만둘 수 있게 한다
   const refusedCancel = ({ requestId, conversationId }) => { alive(); if (A.setCancelRefused(requestId)) notify(conversationId, { type: 'request', requestId, status: 'running' }); };
   // 끝난 상태면 결과를 남기고 true
   function settle(l, task, v, st) {
     const { requestId, conversationId } = task;
     A.setContext(conversationId, v.contextId);
+    if (std(cred(l.userId)) && ['failed', 'rejected', 'canceled'].includes(v.state)) A.setReason(requestId, reasonOf(v.note));
     for (const r of v.approvalResults) { const a = task.approvals[r.approvalId]; if (a) store.reportApprovalResult(l.hostId, a.id, { outcome: r.outcome }); }
     const question = v.state === 'input_required' && !v.approval;
     if (v.state === 'completed' || question) {
@@ -551,7 +561,7 @@ export function createAssistants({ store, secrets, url: defaultUrl = DEFAULT_ITM
     } else if (v.state === 'failed') failed(l, requestId, 'assistant_failed');
     else if (v.state === 'rejected') failed(l, requestId, 'assistant_rejected');
     else if (v.state === 'canceled') { if (st.stopRequested) report(l, requestId, { status: 'cancelled' }); else failed(l, requestId, 'assistant_canceled'); } else if (v.state === 'unknown') unknown(l, requestId, 'assistant_outcome_unknown');
-    else if (v.state === 'auth_required' && !v.approval) { failed(l, requestId, std(cred(l.userId)) ? 'assistant_auth_needed' : 'assistant_consent_needed'); A.saveLink(l.linkId, { nextAt: 0 }); } else return false;
+    else if (v.state === 'auth_required' && !v.approval && !std(cred(l.userId))) { failed(l, requestId, 'assistant_consent_needed'); A.saveLink(l.linkId, { nextAt: 0 }); } else return false;
     if (v.state !== 'input_required') A.setPendingTask(conversationId, null, task.askedBy);
     if (task.sent && A.task(requestId)) { A.setSent(requestId, null); A.setSteps(requestId, task.steps.map((s) => ({ ...s, text: '' }))); }
     return true;
@@ -607,6 +617,9 @@ export function createAssistants({ store, secrets, url: defaultUrl = DEFAULT_ITM
   const own = (userId, linkId) => { const l = A.link(linkId); return l && l.userId === userId ? l : null; };
 
   return {
+    // 보낼 수 없는 까닭: 열쇠가 끊겼으면 관리자에게 알리라고 한다
+    notReady(hostId) { const l = A.link(String(hostId).slice(HOST_PREFIX.length)); const a = l && A.account(l.userId); return a?.state === 'revoked' && a.error === 'itmaru_key_revoked' ? a.error : 'assistant_not_ready'; },
+    expected(hostId) { const l = A.link(String(hostId).slice(HOST_PREFIX.length)); const s = l?.grade?.expectedWaitSeconds; return s ? { expectedWaitSeconds: s, assistantName: l.name } : {}; },
     tick, poke, pokeAll, available: (hostId) => available(A.link(String(hostId).slice(HOST_PREFIX.length))), isAssistantHost, startAccount, useKey, takeKey, credentialOf, heldByOther, idle, baseUrl,
     // 이 대화를 이 메신저 방에서 볼 때 붙는 정보(부르는 이름·방 종류)
     roomView(principal, conversationId) {
@@ -723,7 +736,7 @@ export function createAssistants({ store, secrets, url: defaultUrl = DEFAULT_ITM
           const grade = l?.grade?.features ? l.grade : item?.grade ?? null; const open = featureOf({ grade }, 'others') === 'confirmed';
           return { assistant: id, grade, checkRequests: cred(userId) && !std(cred(userId)) ? 1 : featureOf({ grade }, 'multi-turn') === 'unsupported' ? 1 : 2, name: l?.name ?? (ASSISTANTS.includes(id) ? t(`assistants.name.${id}`) : item?.name ?? id), status: item?.status ?? (list ? 'unsupported' : 'unknown'), reason: item?.reason ?? (list && !item && std(cred(userId)) ? t('assistants.not_registered') : null),
             path: item?.path ?? l?.path ?? null, capabilities: { ...item?.capabilities, ...l?.capabilities }, settings: item?.settings ?? [],
-            link: l ? { linkId: l.linkId, state: l.state === 'ready' && !available(l) ? 'paused' : l.state, step: l.step, error: l.error, consentUrl: l.consentUrl, verifiedAt: l.verifiedAt, callNames: callNames(l),
+            link: l ? { linkId: l.linkId, state: l.state === 'ready' && !available(l) ? 'paused' : l.state, step: l.step, waiting: l.error === WAIT_APPROVAL ? 'approval' : null, error: l.error === WAIT_APPROVAL ? null : l.error, consentUrl: l.consentUrl, verifiedAt: l.verifiedAt, callNames: callNames(l),
               ...l.settings, originalConversation: Boolean(l.primaryContext), remoteSettings: l.remoteSettings, conversationId: l.state === 'ready' ? A.primaryConv(l.linkId) : null, rooms: A.roomsOf(l.linkId).map((g) => { const guests = A.guests(g.roomKey, l.linkId); return { roomKey: g.roomKey, kind: g.kind, title: g.title, guests: guests.map((senderId) => ({ senderId })), people: open && guestRoom(A, g) ? people(g.roomKey).filter((x) => !guests.includes(x)) : [] }; }) } : null };
         }),
         rooms: A.knownRooms(userId).filter((r) => r.byOwner),

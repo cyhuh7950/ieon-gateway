@@ -65,7 +65,7 @@ function fromTask(task) {
   const state = String(task.status?.state ?? '').replace(/^TASK_STATE_/, '').toLowerCase();
   const out = (Array.isArray(task.artifacts) ? task.artifacts : []).map((a) => partsText(a?.parts)).filter(Boolean);
   if (state !== 'completed' || !out.length) out.push(partsText(task.status?.message?.parts));
-  return { remoteId: task.id, contextId: id(task.contextId), state: lost ? 'unknown' : state, text: out.filter(Boolean).join('\n\n'),
+  return { remoteId: task.id, contextId: id(task.contextId), state: lost ? 'unknown' : state, text: out.filter(Boolean).join('\n\n'), note: partsText(task.status?.message?.parts),
     approval: approvalOf(m['itmaru.approval']), approvalResults: results(m['itmaru.approvalResults']), steps: [] };
 }
 function fromCollab(c) {

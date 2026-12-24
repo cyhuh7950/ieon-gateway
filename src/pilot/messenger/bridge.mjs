@@ -136,6 +136,15 @@ export function createBridge(opts) {
     await mark(requestId, r.ok ? 'delivered' : r.sent ? 'unknown' : 'failed');
     return r.ok;
   }
+  // F52: 비서 앱의 승인을 기다린다는 안내를 한 번만(기다리던 메신저와 겹쳐도). 하나도 못 보냈으면 다음에 다시
+  async function noticeOnce(requestId, names, send) {
+    if ((await mark(requestId, 'notice_sending')).status !== 200) return false;
+    let ok = true; try { await send(t('messenger.assistant.approval', { label: names.join(', ') })); } catch { ok = false; }
+    await mark(requestId, ok ? 'notice_sent' : 'notice_pending'); return ok;
+  }
+  // 실패 글: 비서가 알린 이유가 있으면 함께
+  const failText = (label, code, reason) => t('messenger.ask.failed', { label, err: ERR(code, 'messenger.fail.run') }) + (reason ? '\n' + t('messenger.assistant.reason', { reason }) : '');
+  const waitText = (s) => (s < 120 ? t('messenger.wait.seconds', { n: s }) : s < 7200 ? t('messenger.wait.minutes', { n: Math.ceil(s / 60) }) : t('messenger.wait.hours', { n: Math.ceil(s / 3600) }));
   // 글 앞에서 부른 비서들: "도츠, …" · "도츠 듀엣, …" · "도츠랑 듀엣 …"
   function calledAssistants(text, list) {
     const found = []; let rest = String(text ?? '').trim();
@@ -227,11 +236,11 @@ export function createBridge(opts) {
     if (r.status !== 202) return safeSend(m, send, `[${conv.label}] ${ERR(r.body?.error)}`);
     lastAnswer.set(roomKey(m), { requestId: r.body.requestId, label: conv.label, delivered: null, askedBy: String(m.userId), conversationId: conv.conversationId, assistant: asst });
     // RC3: 작업 열기 링크(서버가 공개 웹 주소를 알 때만 — 열면 로그인·권한을 먼저 확인)
-    await safeSend(m, send, t('messenger.ask.received', { label: [conv, ...together].map((c) => c.label).join(' + ') }) + (conv.workMode ? t('messenger.ask.work_mode') : '') + (r.body.taskUrl ? t('messenger.ask.task_url', { url: r.body.taskUrl }) : ''));
+    await safeSend(m, send, (asst && r.body.expectedWaitSeconds ? t('messenger.assistant.received', { name: r.body.assistantName, wait: waitText(r.body.expectedWaitSeconds) }) : t('messenger.ask.received', { label: [conv, ...together].map((c) => c.label).join(' + ') })) + (conv.workMode ? t('messenger.ask.work_mode') : '') + (r.body.taskUrl ? t('messenger.ask.task_url', { url: r.body.taskUrl }) : ''));
     const started = Date.now();
     const announced = new Set();
     const told = new Set(); // 실행 결과를 알린 승인(RC1)
-    let offered = false; // F52: 비서가 취소를 거절해 그만 기다릴지 물었나
+    let noticed = false; let offered = false; // F52: 비서가 취소를 거절해 그만 기다릴지 물었나
     // 작업 모드는 승인을 기다리는 동안(최대 15분) 더 오래 기다린다
     const limit = asst ? opts.assistantWaitMs ?? 2 * 3600_000 : conv.workMode ? Math.max(waitMs, 20 * 60_000) : waitMs;
     while (Date.now() - started < limit) {
@@ -259,6 +268,7 @@ export function createBridge(opts) {
           await safeSend(m, send, t('messenger.approval.result', { label: conv.label, n: k.n, word: t(`messenger.exec.${k.state}`), exit: k.state === 'failed' && Number.isInteger(k.exitCode) ? t('messenger.exec.exit_code', { code: k.exitCode }) : '' }));
         }
       }
+      if (s.waiting === 'approval' && !noticed && (opts.canPush?.() ?? true) && m.platform !== 'kakao') noticed = await noticeOnce(requestId, s.waitingNames ?? [conv.label], send); // 카카오는 받은 글에만 답할 수 있어 /last에서
       if (s.stopRequested && s.canStopWaiting && ['running', 'dispatching'].includes(s.status) && !offered) { offered = true; await safeSend(m, send, t('messenger.stop.offer', { label: conv.label, giveup: al().giveup })); }
       if (s.status === 'abandoned') return s.errorCode === 'assistant_wait_expired' ? finish(t('messenger.assistant.expired', { label: conv.label })) : null; // 사람이 그만둔 것은 그 명령에 이미 답했다
       if (s.status === 'completed' && asst) {
@@ -271,7 +281,7 @@ export function createBridge(opts) {
       if (s.status === 'failed' && s.errorCode === 'usage_limit') {
         return safeSend(m, send, t('messenger.ask.usage_limit', { label: conv.label, err: ERR('usage_limit'), account: conv.account?.label ? accLabel(conv.account) : t('messenger.unknown') }));
       }
-      if (s.status === 'failed') return finish(t('messenger.ask.failed', { label: conv.label, err: ERR(s.errorCode, 'messenger.fail.run') }));
+      if (s.status === 'failed') return finish(failText(conv.label, s.errorCode, s.reason));
       if (s.status === 'unknown' && asst) return safeSend(m, send, t(s.errorCode === 'itmaru_unreachable' || s.errorCode === 'server_restarted' ? 'messenger.assistant.checking' : 'messenger.assistant.unknown', { label: conv.label, giveup: al().giveup }));
       if (s.status === 'unknown') {
         return safeSend(m, send, t('messenger.ask.unknown', { label: conv.label, joined: s.errorCode === 'turn_joined_by_other_input' ? t('messenger.ask.unknown_joined') : '' }));
@@ -445,6 +455,8 @@ export function createBridge(opts) {
         return ok;
       }
       if (s.status === 'completed') return deliver(m, send, { label: la.label }, la.requestId, s.answer);
+      if (s.waiting === 'approval') return send(t('messenger.assistant.approval', { label: (s.waitingNames ?? [la.label]).join(', ') }));
+      if (s.status === 'failed' && s.reason) return send(failText(la.label, s.errorCode, s.reason));
       const word = t.has(`messenger.req.status.${s.status}`) ? t(`messenger.req.status.${s.status}`) : null;
       return send(t('messenger.last.pending', { label: la.label, word: word ?? s.status ?? t('messenger.unknown') }));
     }
@@ -539,13 +551,15 @@ export function createBridge(opts) {
     const r = await opts.api({ method: 'GET', path: `/v1/assistant-deliveries?lease=${opts.leaseMs ?? 60_000}` }).catch(() => null);
     if (r?.status !== 200) return 0;
     let n = 0;
+    const routeOf = (d) => (routes[d.roomKey] ? d.roomKey : Object.keys(routes).find((x) => x.startsWith(`${d.roomKey}:`)));
+    for (const d of r.body.notices ?? []) { const k = routeOf(d); const send = k && senderFor(k); if (send) await noticeOnce(d.requestId, d.names, send); }
     for (const d of r.body.deliveries) {
-      const k = routes[d.roomKey] ? d.roomKey : Object.keys(routes).find((x) => x.startsWith(`${d.roomKey}:`));
+      const k = routeOf(d);
       const send = k && senderFor(k);
       if (!send) continue;
       const label = d.name ?? '';
       const text = d.status === 'completed' ? t('messenger.assistant.late', { label, answer: d.answer ?? t('messenger.no_answer_kept') })
-        : d.status === 'abandoned' ? t('messenger.assistant.expired', { label }) : d.status === 'cancelled' ? t('messenger.ask.cancelled', { label }) : t('messenger.ask.failed', { label, err: ERR(d.errorCode, 'messenger.fail.run') });
+        : d.status === 'abandoned' ? t('messenger.assistant.expired', { label }) : d.status === 'cancelled' ? t('messenger.ask.cancelled', { label }) : failText(label, d.errorCode, d.reason);
       if (await deliverOnce(d.requestId, () => sendParts(k.split(':')[0], send, text))) n += 1;
     }
     return n;

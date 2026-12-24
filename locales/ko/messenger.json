@@ -171,6 +171,12 @@
   "assistant.checking": "[{label}] 잇마루와 연결이 끊겨 결과를 아직 몰라요. 다시 닿으면 결과를 알려 드려요(다시 보내지 마세요).",
   "assistant.unknown": "[{label}] 비서가 일을 했는지 확인할 수 없어요. 비서 앱에서 확인하세요. 자동으로 다시 보내지 않아요. 다음 일을 시키려면 /{giveup}",
   "assistant.expired": "[{label}] 답을 확인하지 못했습니다. 비서가 이 일을 했을 수 있으니 비서 앱에서 확인하세요. 이제 다음 일을 시킬 수 있어요.",
+  "assistant.received": "{name}에 맡겼습니다. 보통 {wait} 안에 답합니다.",
+  "wait.seconds": "{n}초",
+  "wait.minutes": "{n}분",
+  "wait.hours": "{n}시간",
+  "assistant.approval": "[{label}] 승인 대기 — 비서 앱에서 승인해 주세요. 승인하면 이어서 하고, 끝나면 여기로 알려 드려요.",
+  "assistant.reason": "비서가 알린 이유: {reason}",
   "assistant.later": "[{label}] 아직 하는 중이에요. 끝나면 여기로 알려 드려요.",
   "assistant.late": "[{label}] {answer}"
 }
