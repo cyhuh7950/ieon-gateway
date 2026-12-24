@@ -605,6 +605,8 @@ export function createAssistants({ store, secrets, url: defaultUrl = DEFAULT_ITM
       const g = principal.room ? A.roomGrant(principal.room, conversationId) : null; const l = g && A.link(g.linkId);
       return l ? { name: l.name, callNames: callNames(l), kind: g.kind, grantId: g.grantId } : null;
     },
+    // 메신저가 "이 글은 내가 받을 것이 아니다"를 가리는 데만 쓴다: 이 방에 더한 비서의 부르는 이름과 대화 번호
+    reserved: (roomKey) => A.roomLinks(roomKey).map((l) => ({ callNames: callNames(l), conversationIds: A.convsOf(l.linkId) })),
     // 접수된 질문에 비서 정보를 붙이고 바로 보낸다
     accepted(requestId, conversationId, { participants = [], room = null } = {}) {
       const l = A.linkOf(conversationId);

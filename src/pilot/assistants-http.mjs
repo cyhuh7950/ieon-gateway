@@ -22,6 +22,10 @@ export function createAssistantRoutes({ assistants, access, store, json, readJso
         title: typeof b.title === 'string' && b.title.trim() ? b.title.replace(/\s+/g, ' ').trim().slice(0, 60) : null, byOwner: access.isOwner(principal) }); // 주인인지는 메신저의 말이 아니라 서버가 판단(F52)
       json(res, 204); return true;
     }
+    if (path === '/v1/assistant-rooms/reserved' && req.method === 'GET') {
+      if (!fromMessenger || !principal.bot || !principal.room) { json(res, 403, { error: 'messenger_only' }); return true; }
+      json(res, 200, { assistants: assistants.reserved(principal.room) }); return true;
+    }
     if (path === '/v1/assistant-deliveries' || path.startsWith('/v1/assistant-deliveries/')) {
       if (!fromMessenger || !principal.bot) { json(res, 403, { error: 'messenger_only' }); return true; }
       const prefix = `${principal.bot.platform}:${principal.bot.botId}:`;

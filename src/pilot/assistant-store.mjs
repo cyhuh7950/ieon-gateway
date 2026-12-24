@@ -147,6 +147,9 @@ export function createAssistantStore(db, { tx }) {
         .map((r) => ({ roomKey: r.room_key, platform: r.platform, botId: r.bot_id, kind: r.kind, title: r.title, byOwner: r.by_owner === 1, lastAt: r.last_at }));
     },
     roomsOf(linkId) { return db.prepare('SELECT * FROM assistant_rooms WHERE link_id = ? ORDER BY created_at').all(linkId).map(roomView); },
+    // 이 방에 더한 비서들(누가 보냈는지와 무관하게)
+    roomLinks(roomKey) { return db.prepare('SELECT link_id FROM assistant_rooms WHERE room_key = ? ORDER BY created_at').all(roomKey).map((r) => link(r.link_id)).filter(Boolean); },
+    convsOf(linkId) { return db.prepare('SELECT conversation_id FROM assistant_convs WHERE link_id = ?').all(linkId).map((r) => r.conversation_id); },
     roomGrant(roomKey, conversationId) { return roomView(db.prepare('SELECT * FROM assistant_rooms WHERE room_key = ? AND conversation_id = ?').get(roomKey, conversationId)); },
     roomKeys(conversationId) { return db.prepare('SELECT room_key FROM assistant_rooms WHERE conversation_id = ?').all(conversationId).map((r) => r.room_key); },
     addRoom(l, room) {

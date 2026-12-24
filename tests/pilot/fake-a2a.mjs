@@ -14,6 +14,7 @@ const CODE = { gone: -32001, notCancelable: -32002, unsupported: -32004, malform
 export async function startFakeA2a({ agents = { dots: 'Dots', duet: '듀엣 비서', travel: '여행 도우미' }, cards = true, multiTurn = true } = {}) {
   const f = {
     tokens: new Set(['itm_test.caller-1']), agents: new Map(), tasks: new Map(), byMessage: new Map(), contexts: new Map(), calls: [], requests: [], executed: [], used: [], gate: null, // used: 어느 열쇠로 왔는지, gate: 붙잡아 두기(열쇠 검사 전)
+    grades: {}, brokenCards: new Set(), // grades: 비서 → 카드의 등급 확장 값, brokenCards: 읽히지 않는 카드
     cards, multiTurn, down: false, fault: null, cardUrl: null, // cardUrl: 카드가 가리키는 주소를 바꿔 본다
   };
   for (const [id, name] of Object.entries(agents)) f.agents.set(randomUUID(), { id, name });
@@ -65,7 +66,7 @@ export async function startFakeA2a({ agents = { dots: 'Dots', duet: '듀엣 비�
     const task = out.result?.task ?? out.result; if (task?.status && !task.status.state) task.status.state = 'TASK_STATE_UNSPECIFIED'; // 잇마루의 includeUnspecifiedTaskState
     return out;
   }
-  const card = (skill) => ({ name: f.agents.get(skill).name, description: '', version: '1.0.0', capabilities: {}, supportedInterfaces: [{ url: f.cardUrl ?? `${f.url}/a2a/${skill}`, protocolBinding: 'JSONRPC', protocolVersion: '1.0' }], defaultInputModes: ['text/plain'], defaultOutputModes: ['text/plain'], skills: [] });
+  const card = (skill) => ({ name: f.agents.get(skill).name, description: '', version: '1.0.0', capabilities: f.agents.get(skill).id in f.grades ? { extensions: [{ uri: 'https://itmaru.sinsan.kr/a2a/extensions/assistant-grade/v1', required: false, params: f.grades[f.agents.get(skill).id] }] } : {}, supportedInterfaces: [{ url: f.cardUrl ?? `${f.url}/a2a/${skill}`, protocolBinding: 'JSONRPC', protocolVersion: '1.0' }], defaultInputModes: ['text/plain'], defaultOutputModes: ['text/plain'], skills: [] });
   const server = createServer(async (req, res) => {
     let raw = ''; for await (const c of req) raw += c;
     const path = new URL(req.url, 'http://x').pathname; const body = raw ? JSON.parse(raw) : null; const name = body?.method ?? `${req.method} ${path}`;
@@ -85,7 +86,7 @@ export async function startFakeA2a({ agents = { dots: 'Dots', duet: '듀엣 비�
     if (path === '/.well-known/agent-card.json') return ids.length === 1 ? send(200, card(ids[0])) : send(ids.length ? 409 : 404, { error: 'card_selection_required' });
     const m = path.match(/^\/a2a\/([0-9a-f-]{36})(\/agent-card\.json)?$/);
     if (!m || !f.agents.has(m[1])) return send(404, { error: 'not_found' });
-    if (m[2]) return send(200, card(m[1]));
+    if (m[2]) return f.brokenCards.has(f.agents.get(m[1]).id) ? send(500, { error: 'internal' }) : send(200, card(m[1]));
     if (req.headers['a2a-version'] !== '1.0') return send(200, { jsonrpc: '2.0', id: body.id, error: { code: -32009, message: 'version' } });
     f.requests.push(body);
     const out = await answer(m[1], body);

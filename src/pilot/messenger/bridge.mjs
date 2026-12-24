@@ -174,8 +174,24 @@ export function createBridge(opts) {
 
   async function sessions() {
     const r = await opts.api({ method: 'GET', path: '/v1/conversations' });
-    return r.status === 200 ? r.body.conversations : [];
+    return r.status === 200 ? r.body.conversations : null;
   }
+  // F52: 이 방에 더한 비서 가운데 보낸 사람이 볼 수 없는 것들. 읽지 못하면 null
+  async function hiddenAssistants(visible) {
+    const r = visible && await opts.api({ method: 'GET', path: '/v1/assistant-rooms/reserved' }).catch(() => null);
+    return r?.status === 200 && Array.isArray(r.body?.assistants) ? r.body.assistants.filter((a) => !visible.some((c) => a.conversationIds.includes(c.conversationId))) : null;
+  }
+  // 볼 수 없는 비서를 부른 글, 그 비서에 묶인 방의 글, 그 비서가 받은 마지막 의뢰를 건드리는 명령은 답 없이 버린다(비서가 있다는 것도 알리지 않는다).
+  function notForSender(m, text, called, visible, hidden) {
+    const owns = (id) => hidden.some((a) => a.conversationIds.includes(id));
+    if (!hidden.length) return false;
+    if (owns(roomConv(m))) return true;
+    const first = calledAssistants(text, [...visible.filter((c) => c.assistant), ...hidden.map((a) => ({ hidden: true, assistant: a }))]).found[0];
+    if (first?.hidden) return true;
+    if (/^\//.test(text)) return isLastCommand(text) && owns(lastAnswer.get(roomKey(m))?.conversationId);
+    return m.isGroup && !called && !roomConv(m) && !visible.some((c) => c.assistant); // 부르지 않은 단체방 글에는 끼어들지 않는다
+  }
+  const isLastCommand = (text) => new RegExp(`^/(last|stop|${al().stop.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')})(\\s|$)`, 'i').test(text);
   const lastSend = new Map(); // 대화방 → 마지막으로 쓴 send(보관 예고를 그 방에 보내기 위해)
   // 이번에 받은 메시지의 send가 없으면(메신저를 다시 켬) 저장한 보낼 곳으로 먼저 보낸다 — 메신저가 지원할 때만(카카오는 받은 메시지에만 답할 수 있음)
   const senderFor = (k) => lastSend.get(k) ?? (routes[k] && opts.push && (opts.canPush?.() ?? true) && !k.startsWith('kakao:') ? (t) => opts.push(routes[k], t) : null);
@@ -287,7 +303,7 @@ export function createBridge(opts) {
     if (m.isGroup && !m.called && !call.called && stripCallName(m.text, bot.otherCallNames ?? [], t('messenger.call_suffixes')).called) return;
     // 그룹·채널에서는 부른 봇만 답한다. 부르지 않았어도 그 방에 연결된 우리 봇이 이 봇뿐(또는 아무도 없음)이면 받는다.
     // PA: 이 방에 더한 비서의 이름으로 불렀으면 이 봇이 받는다(허용된 사람일 때만 목록을 읽음).
-    let loaded = null; const load = async () => (loaded ??= await sessions());
+    let loaded; const visible = async () => (loaded === undefined ? (loaded = await sessions()) : loaded); const load = async () => (await visible()) ?? [];
     if (m.isGroup && !m.called && !call.called && otherBotConnected(m)
       && !(allowed(m) && calledAssistants(text, (await load()).filter((c) => c.assistant)).found.length)) return;
     if (/^\/whoami\b/.test(text)) {
@@ -296,6 +312,9 @@ export function createBridge(opts) {
         userId: m.userId, room: roomKey(m), allowed: t(allowed(m) ? 'messenger.whoami.allowed' : 'messenger.whoami.not_allowed') }));
     }
     if (!allowed(m)) return; // 허용되지 않은 발신자에게는 아무것도 하지 않는다.
+    // F52: 방 알림·자동 연결·명령보다 먼저. 단체방에서 확인하지 못하면 답하지 않는다(1:1은 아래의 안내대로).
+    const hidden = await hiddenAssistants(await visible());
+    if (hidden ? notForSender(m, text, m.called || call.called, await load(), hidden) : m.isGroup) return;
     lastSend.set(roomKey(m), send);
     { const k = roomKey(m); const addr = { chatId: String(m.chatId), ...(m.threadKey ? { threadKey: String(m.threadKey) } : {}), ...(routes[k]?.grants ? { grants: routes[k].grants } : {}), ...(routes[k]?.prev ? { prev: routes[k].prev } : {}) };
       if (JSON.stringify(routes[k]) !== JSON.stringify(addr)) { routes[k] = addr; saveRooms(); } }
