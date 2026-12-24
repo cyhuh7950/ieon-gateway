@@ -167,9 +167,17 @@ export function createAssistantStore(db, { tx }) {
 
     // --- 방 ---
     sawRoom({ roomKey, userId, platform, botId, kind, title, byOwner }) {
-      db.prepare(`INSERT INTO messenger_rooms (room_key, user_id, platform, bot_id, kind, title, by_owner, last_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-        ON CONFLICT (room_key, user_id) DO UPDATE SET kind = excluded.kind, title = COALESCE(excluded.title, title), by_owner = MAX(by_owner, excluded.by_owner), last_at = excluded.last_at`)
-        .run(roomKey, userId, platform, botId, kind, title ?? null, byOwner ? 1 : 0, now());
+      tx(() => {
+        db.prepare(`INSERT INTO messenger_rooms (room_key, user_id, platform, bot_id, kind, title, by_owner, last_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+          ON CONFLICT (room_key, user_id) DO UPDATE SET kind = excluded.kind, title = COALESCE(excluded.title, title), by_owner = MAX(by_owner, excluded.by_owner), last_at = excluded.last_at`)
+          .run(roomKey, userId, platform, botId, kind, title ?? null, byOwner ? 1 : 0, now());
+        // 열쇠가 등록·교체될 때 이 봇의 개인 방을 몰라 알리지 못했으면 마지막 일을 지금 알린다(봇마다 한 번, 7일 안의 것만 나간다)
+        if (byOwner && kind === 'dm') {
+          const prefix = `${platform}:${botId}:`; const last = db.prepare("SELECT event_id, kind, at FROM itmaru_key_events WHERE user_id = ? AND room_key = '' ORDER BY rowid DESC LIMIT 1").get(userId);
+          if (last && !db.prepare('SELECT 1 FROM itmaru_key_events WHERE event_id = ? AND substr(room_key, 1, ?) = ?').get(last.event_id, prefix.length, prefix))
+            db.prepare("INSERT INTO itmaru_key_events (event_id, room_key, user_id, kind, at, notice_state) VALUES (?, ?, ?, ?, ?, 'pending')").run(last.event_id, roomKey, userId, last.kind, last.at);
+        }
+      });
     },
     knownRooms(userId) {
       return db.prepare('SELECT * FROM messenger_rooms WHERE user_id = ? ORDER BY last_at DESC LIMIT 100').all(userId)
