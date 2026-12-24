@@ -3,7 +3,7 @@
 // - 콜백은 1회용이고 유효 시간이 짧다(약 1분으로 알려져 있음, 실측 전). 그래서 브리지가 보내는 글을 모아 한 번에 보낸다.
 // - 제한 시간(callbackLimitMs) 안에 답이 안 끝나면 "오래 걸린다"는 안내로 콜백을 쓰고, 뒤늦은 답은 보관했다가 /last로 보낸다.
 import { callbackAllowed } from '../../relay/relay.mjs';
-import { splitText, waitNotice, botT } from './bridge.mjs';
+import { splitText, botT } from './bridge.mjs';
 import { t } from '../../i18n/index.mjs';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -24,7 +24,7 @@ export function kakaoBody(text, tr = t) {
 // opts: { relayUrl, token, onMessage, log, signal, postCallback?(url, body), callbackLimitMs?, pollTimeoutMs?, lateTtlMs? }
 export function runKakao(opts) {
   const { relayUrl, token, onMessage, log, signal } = opts;
-  // 그 봇의 언어(opts.lang — 값 또는 함수), 없으면 서버 기본 언어. 브리지의 중간 안내는 콜백에 넣지 않는다(스킬 응답이 이미 "접수"를 알림).
+  // 그 봇의 언어(opts.lang — 값 또는 함수), 없으면 서버 기본 언어.
   const T = botT(opts.lang);
   const limit = opts.callbackLimitMs ?? 55_000;
   const lateTtl = opts.lateTtlMs ?? 10 * 60_000;
@@ -62,7 +62,6 @@ export function runKakao(opts) {
       if (!ok) { log({ platform: 'kakao', event: 'callback_failed' }); if (!slow) stash(user, text); }
     };
     const send = async (t) => {
-      if (String(t).endsWith(waitNotice(T))) return;
       if (spent) stash(user, String(t)); else buf.push(String(t));
     };
     const isLast = item.text.trim() === '/last';

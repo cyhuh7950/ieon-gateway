@@ -95,7 +95,7 @@ test('작업 보기 링크: 웹이 공개 https 주소로 열렸을 때만 기�
   assert.equal(r.body.taskUrl, `https://hub.example.kr/#task=${r.body.requestId}`);
 });
 
-test('메신저: 접수 안내에 작업 보기 링크(서버가 줄 때만)', async () => {
+test('메신저: 접수 안내·작업 보기 링크 없이 답만 보낸다', async () => {
   const said = [];
   const api = async (req) => {
     if (req.method === 'GET' && req.path === '/v1/conversations') return { status: 200, body: { conversations: [{ conversationId: 'c1', label: '하나', engine: 'codex_thread', deviceOnline: true, busy: false }] } };
@@ -107,7 +107,7 @@ test('메신저: 접수 안내에 작업 보기 링크(서버가 줄 때만)', a
   const send = async (x) => { said.push(x); };
   await bridge.handle({ platform: 'telegram', userId: '111', chatId: '-1', text: '/use 1', msgId: 'tg--1-1' }, send);
   await bridge.handle({ platform: 'telegram', userId: '111', chatId: '-1', text: '질문', msgId: 'tg--1-2' }, send);
-  assert.ok(said.some((x) => /접수됨[\s\S]*작업 보기: https:\/\/hub\.example\.kr\/#task=req_9/.test(x)), said.join(' | '));
+  assert.deepEqual(said.slice(1), ['답']);
 });
 
 test('웹 화면: 작업 서랍·#task 링크·허용/거부·중지·대화로(PC형·허브형 같은 화면)', () => {

@@ -14,7 +14,7 @@ test('가짜 언어 xx: 평소에는 없고, IEON_PSEUDO_LOCALE=1일 때만 — 
   try {
     assert.ok(languages().includes(PSEUDO));
     const t = makeT(PSEUDO);
-    const s = t('messenger.ask.received', { label: 'X' });
+    const s = t('messenger.ask.cancelled', { label: 'X' });
     assert.match(s, /^\[!! .*~+ !!\]$/); assert.ok(s.includes('[X]'), '자리 표시를 채움');
     assert.equal(t('common.intl_locale'), 'en-US');
     assert.equal(t('messenger.alias.allow'), loadDict('en')['messenger.alias.allow']);

@@ -29,6 +29,7 @@ CREATE TABLE IF NOT EXISTS messenger_rooms (room_key TEXT NOT NULL, user_id TEXT
   title TEXT, by_owner INTEGER NOT NULL, last_at TEXT NOT NULL, PRIMARY KEY (room_key, user_id));
 CREATE TABLE IF NOT EXISTS itmaru_key_events (event_id TEXT NOT NULL, room_key TEXT NOT NULL DEFAULT '', user_id TEXT NOT NULL, kind TEXT NOT NULL, at TEXT NOT NULL,
   notice_state TEXT, notice_at INTEGER, PRIMARY KEY (event_id, room_key));
+CREATE TABLE IF NOT EXISTS assistant_room_offs (room_key TEXT NOT NULL, user_id TEXT NOT NULL, assistant TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (room_key, user_id, assistant));
 `;
 const LINK = { linkId: 'link_id', userId: 'user_id', assistant: 'assistant', name: 'name', callName: 'call_name', state: 'state', step: 'step', error: 'error', seq: 'seq',
   connectionId: 'connection_id', consentUrl: 'consent_url', a2aUrl: 'a2a_url', primaryContext: 'primary_context', path: 'path', capabilities: 'capabilities',
@@ -39,12 +40,22 @@ const JSON_COLS = new Set(['capabilities', 'remoteSettings', 'settings', 'grade'
 const TERMINAL = "('completed', 'failed', 'cancelled', 'abandoned')";
 
 export function createAssistantStore(db, { tx }) {
+  const firstOffs = !db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'assistant_room_offs'").get();
   db.exec(SCHEMA);
   // A2A 표준 연결(2026-12-22): 이미 있는 표에 열 더하기
   for (const [table, col] of [['assistant_links', 'verify_context'], ['assistant_tasks', 'steps'], ['assistant_tasks', 'sent'], ['itmaru_accounts', 'mode'], ['itmaru_accounts', 'credential_id'], ['assistant_links', 'grade'], ['assistant_tasks', 'asked_by'], ['assistant_convs', 'pending_by'], ['assistant_tasks', 'sent_at'], ['assistant_tasks', 'cancel_refused'], ['assistant_tasks', 'waiting'], ['assistant_tasks', 'reason'], ['assistant_deliveries', 'notice_state'], ['assistant_deliveries', 'notice_at']]) {
     if (!db.prepare(`PRAGMA table_info(${table})`).all().some((c) => c.name === col)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${col} TEXT`);
   }
   const now = () => new Date().toISOString();
+  // 전 판(ee57658)의 저절로 더한 기록(assistant.autoRooms, 최근 500개만 남음)에서 사람이 뺀 방을 한 번 옮긴다: 더한 적이 있는데 지금은 없는 방
+  if (firstOffs && db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'settings'").get()) {
+    const old = db.prepare("SELECT value FROM settings WHERE key = 'assistant.autoRooms'").get(); let marks = []; try { marks = JSON.parse(old?.value ?? '[]'); } catch { /* 읽을 수 없으면 옮길 것이 없다 */ }
+    for (const m of Array.isArray(marks) ? marks : []) {
+      const [roomKey, linkId] = String(m).split(' ');
+      db.prepare(`INSERT OR IGNORE INTO assistant_room_offs SELECT ?, l.user_id, l.assistant, ? FROM assistant_links l JOIN messenger_rooms m ON m.room_key = ? AND m.user_id = l.user_id
+        WHERE l.link_id = ? AND NOT EXISTS (SELECT 1 FROM assistant_rooms a WHERE a.room_key = ? AND a.link_id = l.link_id)`).run(roomKey, now(), roomKey, linkId ?? '', roomKey);
+    }
+  }
   const view = (map, r) => r && Object.fromEntries(Object.entries(map).map(([k, c]) => [k, JSON_COLS.has(k) ? JSON.parse(r[c]) : r[c]]));
   const patch = (table, map, where, id, fields) => {
     const cols = Object.entries(fields).filter(([k]) => map[k]);
@@ -69,6 +80,8 @@ export function createAssistantStore(db, { tx }) {
   const groupConv = (l, roomKey) => `a_${l.linkId}_g${createHash('sha256').update(roomKey).digest('hex').slice(0, 8)}`;
   const ofLink = 'conversation_id IN (SELECT conversation_id FROM assistant_convs WHERE link_id = ?)';
 
+  const seenView = (r) => ({ roomKey: r.room_key, platform: r.platform, botId: r.bot_id, kind: r.kind, title: r.title, byOwner: r.by_owner === 1, lastAt: r.last_at });
+
   const S = {
     // --- 잇마루 계정(짝맺기) ---
     account(userId) { const r = db.prepare('SELECT * FROM itmaru_accounts WHERE user_id = ?').get(userId); return r ? { userId, ...view(ACCOUNT, r) } : null; },
@@ -79,27 +92,9 @@ export function createAssistantStore(db, { tx }) {
       return S.account(userId);
     },
     dropAccount(userId) { for (const t of ['itmaru_accounts', 'itmaru_key_events']) db.prepare(`DELETE FROM ${t} WHERE user_id = ?`).run(userId); },
-    // 열쇠가 등록·교체·복구된 일(번호마다 한 번). 화면에는 마지막 것을 보이고, 봇마다 주인의 개인 방 하나에 한 번 알린다
-    addKeyEvent(userId, eventId, kind) {
-      tx(() => {
-        const put = (room, state) => db.prepare('INSERT OR IGNORE INTO itmaru_key_events (event_id, room_key, user_id, kind, at, notice_state) VALUES (?, ?, ?, ?, ?, ?)').run(eventId, room, userId, kind, now(), state).changes;
-        if (!put('', null)) return; const bots = new Set();
-        for (const r of S.knownRooms(userId)) { const bot = `${r.platform}:${r.botId}`; if (r.byOwner && r.kind === 'dm' && !bots.has(bot)) { bots.add(bot); put(r.roomKey, 'pending'); } }
-      });
-    },
+    // 열쇠가 등록·교체·복구된 일(번호마다 한 번). 설정 화면에 마지막 것만 보인다 — 메신저로는 보내지 않는다(2026-12-24 신산님)
+    addKeyEvent(userId, eventId, kind) { db.prepare("INSERT OR IGNORE INTO itmaru_key_events (event_id, room_key, user_id, kind, at) VALUES (?, '', ?, ?, ?)").run(eventId, userId, kind, now()); },
     keyEvent: (userId) => db.prepare("SELECT kind, at FROM itmaru_key_events WHERE user_id = ? AND room_key = '' ORDER BY rowid DESC LIMIT 1").get(userId) ?? null,
-    // 7일 안에 못 보낸 알림은 그만둔다. 보내던 중 끊긴 것은 다시 보내지 않는다
-    dueKeyNotices(prefix) {
-      db.prepare("UPDATE itmaru_key_events SET notice_state = 'unknown' WHERE notice_state = 'sending' AND notice_at < ?").run(Date.now() - 120_000);
-      return db.prepare("SELECT event_id, room_key, kind FROM itmaru_key_events WHERE notice_state = 'pending' AND substr(room_key, 1, ?) = ? AND at > ? ORDER BY rowid LIMIT 20")
-        .all(prefix.length, prefix, new Date(Date.now() - 7 * 86_400_000).toISOString()).map((r) => ({ requestId: `key-${r.event_id}`, roomKey: r.room_key, keyEvent: r.kind }));
-    },
-    markKeyNotice(eventId, prefix, state) {
-      const [to, from] = { notice_sending: ['sending', 'pending'], notice_sent: ['sent', 'sending'], notice_unknown: ['unknown', 'sending'], notice_pending: ['pending', 'sending'] }[state] ?? [];
-      if (!to) return { http: 400, code: 'bad_state' };
-      const n = db.prepare('UPDATE itmaru_key_events SET notice_state = ?, notice_at = ? WHERE event_id = ? AND notice_state = ? AND substr(room_key, 1, ?) = ?').run(to, Date.now(), eventId, from, prefix.length, prefix).changes;
-      return n ? { http: 200, state } : { http: 409, code: 'not_deliverable' };
-    },
 
     // --- 연결 ---
     link,
@@ -133,7 +128,7 @@ export function createAssistantStore(db, { tx }) {
     dropBotRooms(platform, botId) {
       const prefix = `${platform}:${botId}:`;
       db.prepare("UPDATE assistant_deliveries SET state = 'dropped' WHERE state = 'pending' AND substr(room_key, 1, ?) = ?").run(prefix.length, prefix);
-      for (const t of ['assistant_rooms', 'messenger_rooms', 'assistant_guests', 'assistant_room_people']) db.prepare(`DELETE FROM ${t} WHERE substr(room_key, 1, ?) = ?`).run(prefix.length, prefix);
+      for (const t of ['assistant_rooms', 'messenger_rooms', 'assistant_guests', 'assistant_room_people', 'assistant_room_offs']) db.prepare(`DELETE FROM ${t} WHERE substr(room_key, 1, ?) = ?`).run(prefix.length, prefix);
     },
     // 해제 1단계: 이어온 안에서 바로 막는다(방·앱에서 사라짐). 기록은 잇마루에서 지워진 뒤 지운다.
     blockLink(linkId) {
@@ -167,23 +162,22 @@ export function createAssistantStore(db, { tx }) {
 
     // --- 방 ---
     sawRoom({ roomKey, userId, platform, botId, kind, title, byOwner }) {
-      tx(() => {
-        db.prepare(`INSERT INTO messenger_rooms (room_key, user_id, platform, bot_id, kind, title, by_owner, last_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-          ON CONFLICT (room_key, user_id) DO UPDATE SET kind = excluded.kind, title = COALESCE(excluded.title, title), by_owner = MAX(by_owner, excluded.by_owner), last_at = excluded.last_at`)
-          .run(roomKey, userId, platform, botId, kind, title ?? null, byOwner ? 1 : 0, now());
-        // 열쇠가 등록·교체될 때 이 봇의 개인 방을 몰라 알리지 못했으면 마지막 일을 지금 알린다(봇마다 한 번, 7일 안의 것만 나간다)
-        if (byOwner && kind === 'dm') {
-          const prefix = `${platform}:${botId}:`; const last = db.prepare("SELECT event_id, kind, at FROM itmaru_key_events WHERE user_id = ? AND room_key = '' ORDER BY rowid DESC LIMIT 1").get(userId);
-          if (last && !db.prepare('SELECT 1 FROM itmaru_key_events WHERE event_id = ? AND substr(room_key, 1, ?) = ?').get(last.event_id, prefix.length, prefix))
-            db.prepare("INSERT INTO itmaru_key_events (event_id, room_key, user_id, kind, at, notice_state) VALUES (?, ?, ?, ?, ?, 'pending')").run(last.event_id, roomKey, userId, last.kind, last.at);
-        }
-      });
+      db.prepare(`INSERT INTO messenger_rooms (room_key, user_id, platform, bot_id, kind, title, by_owner, last_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT (room_key, user_id) DO UPDATE SET kind = excluded.kind, title = COALESCE(excluded.title, title), by_owner = MAX(by_owner, excluded.by_owner), last_at = excluded.last_at`)
+        .run(roomKey, userId, platform, botId, kind, title ?? null, byOwner ? 1 : 0, now());
     },
     forgetDms(userId, platform, botId) { db.prepare("UPDATE messenger_rooms SET by_owner = 0 WHERE user_id = ? AND platform = ? AND bot_id = ? AND kind = 'dm'").run(userId, platform, botId); },
-    knownRooms(userId) {
-      return db.prepare('SELECT * FROM messenger_rooms WHERE user_id = ? ORDER BY last_at DESC LIMIT 100').all(userId)
-        .map((r) => ({ roomKey: r.room_key, platform: r.platform, botId: r.bot_id, kind: r.kind, title: r.title, byOwner: r.by_owner === 1, lastAt: r.last_at }));
+    knownRooms(userId) { return db.prepare('SELECT * FROM messenger_rooms WHERE user_id = ? ORDER BY last_at DESC LIMIT 100').all(userId).map(seenView); },
+    // 화면 목록(최근 100개)에 없는 오래된 방도 빠짐없이 찾는다
+    knownRoom(userId, roomKey) { const r = db.prepare('SELECT * FROM messenger_rooms WHERE user_id = ? AND room_key = ?').get(userId, roomKey); return r ? seenView(r) : null; },
+    ownDms(userId, platform, botId) { return db.prepare("SELECT * FROM messenger_rooms WHERE user_id = ? AND platform = ? AND bot_id = ? AND kind = 'dm' AND by_owner = 1 ORDER BY last_at DESC").all(userId, platform, botId).map(seenView); },
+    // 사람이 이 방에서 뺀 비서: 다시 직접 더하거나 봇을 지울 때까지 개수·시간과 상관없이 남긴다
+    roomOff(userId, roomKey, assistant) { return Boolean(db.prepare('SELECT 1 FROM assistant_room_offs WHERE room_key = ? AND user_id = ? AND assistant = ?').get(roomKey, userId, assistant)); },
+    setRoomOff(userId, roomKey, assistant, off) {
+      if (off) db.prepare('INSERT OR IGNORE INTO assistant_room_offs (room_key, user_id, assistant, created_at) VALUES (?, ?, ?, ?)').run(roomKey, userId, assistant, now());
+      else db.prepare('DELETE FROM assistant_room_offs WHERE room_key = ? AND user_id = ? AND assistant = ?').run(roomKey, userId, assistant);
     },
+    clearRoomOffs(userId, prefix, assistant) { db.prepare('DELETE FROM assistant_room_offs WHERE user_id = ? AND assistant = ? AND substr(room_key, 1, ?) = ?').run(userId, assistant, prefix.length, prefix); },
     roomsOf(linkId) { return db.prepare('SELECT * FROM assistant_rooms WHERE link_id = ? ORDER BY created_at').all(linkId).map(roomView); },
     // 이 방에 더한 비서들(누가 보냈는지와 무관하게)
     roomLinks(roomKey) { return db.prepare('SELECT link_id FROM assistant_rooms WHERE room_key = ? ORDER BY created_at').all(roomKey).map((r) => link(r.link_id)).filter(Boolean); },
@@ -305,7 +299,6 @@ export function createAssistantStore(db, { tx }) {
     },
     lastDelivery: (roomKey) => db.prepare('SELECT request_id AS requestId, conversation_id AS conversationId FROM assistant_deliveries WHERE room_key = ? ORDER BY rowid DESC LIMIT 1').get(roomKey) ?? null,
     markDelivery(requestId, prefix, state) {
-      if (requestId.startsWith('key-')) return S.markKeyNotice(requestId.slice(4), prefix, state);
       const d = S.delivery(requestId);
       if (!d || !d.roomKey.startsWith(prefix)) return { http: 404, code: 'not_found' };
       const set = (to, from, tries = d.tries) => db.prepare('UPDATE assistant_deliveries SET state = ?, tries = ?, touched_at = ? WHERE request_id = ? AND state = ?').run(to, tries, Date.now(), requestId, from).changes === 1;

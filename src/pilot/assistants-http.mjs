@@ -36,7 +36,7 @@ export function createAssistantRoutes({ assistants, access, store, json, readJso
         const lease = Number(new URL(req.url, 'http://x').searchParams.get('lease'));
         const list = A.dueDeliveries(prefix, Number.isFinite(lease) && lease >= 0 ? lease : 60_000).map((d) => ({ ...d, name: A.linkOf(d.conversationId)?.name ?? null, reason: d.status === 'failed' ? A.task(d.requestId)?.reason ?? null : null }));
         const notices = A.dueNotices(prefix, Number.isFinite(lease) && lease >= 0 ? lease : 60_000).map((d) => ({ ...d, names: A.waitingNames(d.requestId) }));
-        json(res, 200, { deliveries: list, notices: [...notices, ...A.dueKeyNotices(prefix)] }); return true;
+        json(res, 200, { deliveries: list, notices }); return true;
       }
       if (req.method === 'GET' && m[1] === 'last') { const last = principal.room && A.lastDelivery(principal.room); const d = last && store.getRequest(principal, last.requestId) ? last : null; json(res, d ? 200 : 404, d ? { requestId: d.requestId, name: A.linkOf(d.conversationId)?.name ?? null } : { error: 'not_found' }); return true; }
       if (req.method === 'POST' && m) { const r = A.markDelivery(m[1], prefix, String((await readJson(req)).state ?? '')); json(res, r.http, r.http === 200 ? { state: r.state } : { error: r.code, ...(r.state ? { state: r.state } : {}) }); return true; }

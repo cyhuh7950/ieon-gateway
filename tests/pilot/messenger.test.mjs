@@ -51,7 +51,7 @@ test('/sessions → /use → 질문 → 답, 대화방 연결은 파일에 남�
   assert.match(s.said.at(-1), /1\. 시험 표식 확인 — Codex\(번갈아 쓰기\) · 보낼 수 있음/);
   await s.say('/use 1');
   await s.say('마지막 표식?');
-  assert.deepEqual(s.said.slice(-2), ['[시험 표식 확인] 접수됨 — 답을 기다리는 중', '포도']);
+  assert.deepEqual(s.said.slice(-2), ['이 대화방을 "시험 표식 확인"에 연결했습니다.', '포도']);
   const submit = s.calls.find((c) => c.method === 'POST' && c.path === '/v1/conversations/c1/requests');
   assert.equal(submit.body.question, '마지막 표식?');
   assert.match(submit.headers['idempotency-key'], /^msg-/);
@@ -161,20 +161,6 @@ test('/sleep·/archived·/restore·/close(확인 단계)·/limits', async (t) =>
   assert.match(said.at(-1), /새 세션 0\/10/);
   await say('/sleep nobody');
   assert.match(said.at(-1), /새 세션이 없음/);
-});
-
-test('보관 예고는 그 세션에 연결된 대화방으로만 보낸다', async (t) => {
-  const dir = mkdtempSync(join(tmpdir(), 'ieon-msg-'));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
-  const f = nsApi();
-  const bridge = createBridge({ api: f.api, allowedUsers: { telegram: ['111'] }, roomsPath: join(dir, 'rooms.json'), pollMs: 1, waitMs: 1000 });
-  const room = { a: [], b: [] };
-  await bridge.handle({ platform: 'telegram', userId: '111', chatId: 'A', text: '/new codex aa' }, async (s) => { room.a.push(s); });
-  await bridge.handle({ platform: 'telegram', userId: '111', chatId: 'B', text: '/help' }, async (s) => { room.b.push(s); });
-  f.pushNotice({ conversationId: 'n_aa', name: 'aa', archiveAt: '2026-11-19T00:00:00.000Z', at: '2099-01-01T00:00:00.000Z' });
-  assert.equal(await bridge.deliverNotices(), 1);
-  assert.match(room.a.at(-1), /\[aa\] 2026-11-19에 보관될 예정/);
-  assert.equal(room.b.length, 1);
 });
 
 test('W3: 끝난 예약 질문의 답을 그 대화에 연결된 방에만 올림(긴 답은 나눠서, 결과 불명은 멈춤 안내)', async (t) => {
@@ -296,10 +282,10 @@ test('/whoami·/help에 봇 이름·역할·부르는 이름, 역할의 기본 �
   assert.match(B.said.at(-1), /봇 이름: 리뷰 봇\n역할: 코드 리뷰\n부르는 이름: 리뷰, 리뷰봇/);
   await B.say('/help', { isGroup: false });
   assert.match(B.said.at(-1), /^리뷰 봇 · 코드 리뷰 — PR 검토\n그룹에서 부르기: "리뷰, …"/);
-  // 연결 없는 방에서 첫 질문 → 기본 세션에 연결하고 알린 뒤 질문을 보낸다.
+  // 연결 없는 방에서 첫 질문 → 기본 세션에 연결하고 질문을 보낸다(알림 글 없이 답만).
   await B.say('리뷰, 첫 질문');
   assert.equal(roomStore.rooms['telegram:ieun01:-100'], 'c_b');
-  assert.match(B.said.find((s) => s.includes('기본 세션')), /기본 세션 "리뷰 전용"에 연결했습니다\(코드 리뷰 역할\)/);
+  assert.ok(!B.said.some((s) => /기본 세션|접수/.test(s)));
   assert.equal(B.said.at(-1), 'ieun01 답');
 });
 

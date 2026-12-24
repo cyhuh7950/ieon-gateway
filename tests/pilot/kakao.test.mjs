@@ -18,7 +18,7 @@ async function setup(t, { onMessage, ...over } = {}) {
   t.after(async () => { ac.abort(); await relay.close(); });
   runKakao({
     relayUrl: `http://127.0.0.1:${addr.port}`, token: PC, signal: ac.signal, log: (e) => logs.push(e),
-    onMessage: onMessage ?? (async (m, send) => { messages.push(m); await send('[세션] 접수됨 — 답을 기다리는 중'); await send(`답: ${m.text}`); }),
+    onMessage: onMessage ?? (async (m, send) => { messages.push(m); await send(`답: ${m.text}`); }),
     postCallback: async (url, body) => { posts.push({ url, body }); return typeof over.postOk === 'function' ? over.postOk() : (over.postOk ?? true); },
     ...over,
   });
@@ -29,7 +29,7 @@ async function setup(t, { onMessage, ...over } = {}) {
 }
 const textsOf = (p) => p.body.template.outputs.map((o) => o.simpleText.text);
 
-test('질문이 중계를 거쳐 브리지로 가고 답이 콜백으로 한 번에 나간다(중간 접수 안내는 뺀다)', async (t) => {
+test('질문이 중계를 거쳐 브리지로 가고 답이 콜백으로 한 번에 나간다', async (t) => {
   const r = await setup(t);
   assert.equal((await r.ask('안녕하세요', 1)).useCallback, true);
   await until(() => r.posts.length);

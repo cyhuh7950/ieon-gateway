@@ -29,15 +29,15 @@ const ROOM = `telegram:dots:${ME}`;
 
 test('새 봇에 첫 글을 쓰면 허용·주인·방을 정하지 않아도 Dots가 바로 답한다', async (t) => {
   const s = await setup(t); const out = await s.say('안녕');
-  assert.match(out.join('\n'), /Dots#1: 안녕/); assert.deepEqual(await s.rooms(), [ROOM]);
+  assert.deepEqual(out, ['Dots#1: 안녕']); assert.deepEqual(await s.rooms(), [ROOM]);
   assert.match((await s.say('또')).join('\n'), /Dots#2: 또/);
   assert.equal((await s.w.web('GET', '/v1/assistants')).body.owners.find((o) => o.platform === 'telegram').senderId, ME);
   assert.deepEqual((await s.w.web('GET', '/v1/admin/denied')).body.denied, []);
 });
 
-test('시작을 누르면 인사 한 줄만 답하고 비서에는 의뢰하지 않는다', async (t) => {
+test('시작을 눌러도 참고 글을 보내지 않고 비서에도 의뢰하지 않는다', async (t) => {
   const s = await setup(t); const before = s.w.fake.executed.length;
-  for (let i = 0; i < 2; i += 1) assert.deepEqual(await s.say('/start'), ['이제 이 대화는 Dots와 바로 이야기해요. 비서 앱에서 쓰던 것처럼 말하세요.']); // 시작은 인사 한 줄
+  for (let i = 0; i < 2; i += 1) assert.deepEqual(await s.say('/start'), []);
   assert.match((await s.say('/sessions')).join('\n'), /Dots/); assert.equal(s.w.fake.executed.length, before);
 });
 
