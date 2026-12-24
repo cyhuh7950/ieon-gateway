@@ -65,7 +65,7 @@
 3. 같은 **Bot** 화면에서 **Message Content Intent**를 켠다(꺼져 있으면 메시지 내용을 못 읽는다). 한국어 화면에서는 "메시지 콘텐츠 인텐트".
 4. 봇을 내 서버에 초대: 기동 로그의 `invite` 링크를 열거나, **OAuth2 → URL Generator**(한국어 "OAuth2 URL 생성기")에서 고른다.
    - 스코프: `bot` 하나
-   - 봇 권한: `View Channels`(채널 보기)·`Send Messages`(메시지 보내기)·`Read Message History`(메시지 기록 보기) 세 개
+   - 봇 권한: `View Channels`(채널 보기)·`Send Messages`(메시지 보내기)·`Read Message History`(메시지 기록 보기)·`Attach Files`(파일 첨부, 비서가 만든 파일을 받을 때) 네 개
    - 연동 유형: `Guild Install`(길드 설치)
    - 아래 **생성된 URL**을 복사해 브라우저에서 열고 서버를 골라 승인한다. 로그의 `guilds`가 1 이상이면 들어간 것이다.
 5. 봇 찾기: 봇은 채널 목록이 아니라 **멤버 목록**(채널 화면 오른쪽 위 사람 모양 아이콘)에 보인다.
@@ -97,6 +97,7 @@ oauth_config:
       - channels:history
       - groups:history
       - im:history
+      - files:write
 settings:
   event_subscriptions:
     bot_events:
@@ -216,6 +217,7 @@ settings:
         - channels:history
         - groups:history
         - im:history
+        - files:write
   settings:
     event_subscriptions:
       bot_events:
@@ -301,7 +303,7 @@ settings:
 | 라인 | ○ | — | 끝나면 저절로 옴 |
 | 카카오톡 | ○ | —(채널 챗봇은 1:1만) | `/last`로 받기 |
 
-비서가 만든 파일은 텔레그램 1:1 방에 첨부로 와요(하나에 50MB까지). 다른 메신저와 다른 사람이 있는 방에서는 받을 곳만 한 줄로 알려요. 이어온 웹의 그 답 아래에서 받아요.
+비서가 만든 파일은 텔레그램·디스코드·슬랙 1:1 방에 첨부로 와요(하나에 50MB까지, 디스코드는 보통 20MB까지). 라인·카카오톡은 봇이 문서 파일을 보낼 수 없어 받을 곳만 한 줄로 알려요. 다른 사람이 있는 방도 기본은 한 줄 안내예요. **전에 만든 슬랙 앱**은 슬랙 앱 설정의 **OAuth & Permissions → Bot Token Scopes**에 `files:write`를 더하고 다시 설치해야 첨부가 와요. 그 전에는 한 줄 안내가 와요. 이어온 웹의 그 답 아래에서 받아요.
 
 ### 6.4 메신저에서 새 세션 만들기
 

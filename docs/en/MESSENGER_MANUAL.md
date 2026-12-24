@@ -98,6 +98,7 @@ oauth_config:
       - channels:history
       - groups:history
       - im:history
+      - files:write
 settings:
   event_subscriptions:
     bot_events:
@@ -217,6 +218,7 @@ Each bot (app) has its own token. Do not use the same token in two bots or two p
         - channels:history
         - groups:history
         - im:history
+        - files:write
   settings:
     event_subscriptions:
       bot_events:
@@ -298,7 +300,7 @@ Connect the assistant by following [User Manual, Chapter 18](MANUAL.md#chapter-1
 | LINE | ○ | — | Arrive by themselves |
 | KakaoTalk | ○ | — (channel chatbots are 1:1 only) | Get them with `/last` |
 
-Files an assistant makes arrive as attachments in Telegram 1:1 chats (up to 50 MB each). In other messengers, and in chats with other people, one line tells you where to get them: under that answer on Ieon web.
+Files an assistant makes arrive as attachments in Telegram, Discord, and Slack 1:1 chats (up to 50 MB each; usually 20 MB on Discord). LINE and KakaoTalk bots can't send documents, so one line tells you where to get them: under that answer on Ieon web. Chats with other people also get that line by default. A **Slack app made earlier** needs `files:write` added under **OAuth & Permissions → Bot Token Scopes**, then a reinstall.
 
 ### 6.4 Creating new sessions from a messenger
 

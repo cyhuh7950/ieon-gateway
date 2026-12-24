@@ -90,6 +90,11 @@ function closeOnAbort(ws, signal) {
   return () => signal.removeEventListener('abort', close);
 }
 
+// F52-h: 첨부 보내기의 실패를 가린다 — 다시 해도 됨(retryable) / 너무 큼 / 갔는지 모름(unsure, 다시 보내지 않음) / 그 밖은 분명한 거절. 오류 글에 주소·토큰을 남기지 않는다
+const FILE_MAX = { max: 50 * 1024 * 1024 }; // 텔레그램 봇이 보낼 수 있고 잇마루가 주는 가장 큰 파일
+const noAnswer = (where, e) => { const never = ['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN'].includes(e.cause?.code); return Object.assign(new Error(`${where}_file_no_response`), { retryable: never, unsure: !never }); };
+const fileError = (where, code, retryAfter) => Object.assign(new Error(`${where}_file_${code ?? 'no_response'}`), { retryable: code === 429, retryAfter, tooLarge: code === 413, unsure: !code || code >= 500 });
+
 export function runTelegram({ token, onMessage, log, signal, retryMs = 5000 }) {
   const api = (method, body) => fetch(`https://api.telegram.org/bot${token}/${method}`, {
     method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
@@ -99,10 +104,9 @@ export function runTelegram({ token, onMessage, log, signal, retryMs = 5000 }) {
     const fd = new FormData(); fd.set('chat_id', String(chatId)); if (threadKey) fd.set('message_thread_id', String(threadKey));
     fd.set('disable_content_type_detection', 'true'); fd.set('document', new Blob([f.bytes], { type: f.type ?? 'application/octet-stream' }), f.name);
     const b = await fetch(`https://api.telegram.org/bot${token}/sendDocument`, { method: 'POST', body: fd }).then((r) => r.json())
-      .catch((e) => { const never = ['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN'].includes(e.cause?.code); throw Object.assign(new Error('telegram_file_no_response'), { retryable: never, unsure: !never }); });
-    if (b?.ok !== true) { const c = b?.error_code; throw Object.assign(new Error(`telegram_file_${c ?? 'no_response'}`), { retryable: c === 429, retryAfter: b?.parameters?.retry_after, tooLarge: c === 413, unsure: !c || c >= 500 }); }
+      .catch((e) => { throw noAnswer('telegram', e); });
+    if (b?.ok !== true) throw fileError('telegram', b?.error_code, b?.parameters?.retry_after);
   };
-  const FILE_MAX = { max: 50 * 1024 * 1024 }; // 텔레그램 봇이 보낼 수 있는 파일 크기
   (async () => {
     let offset = 0;
     let conflict = false; // 409: 다른 곳에서 같은 봇을 받고 있다
@@ -147,6 +151,13 @@ export function runTelegram({ token, onMessage, log, signal, retryMs = 5000 }) {
 }
 
 export function runDiscord({ token, onMessage, log, signal }) {
+  // 서버마다 한도가 달라(기본 20MB) 미리 막지 않고 디스코드의 "너무 큼"으로 안다
+  const fileTo = async (chatId, f) => {
+    const fd = new FormData(); fd.set('payload_json', JSON.stringify({ attachments: [{ id: 0, filename: f.name }] })); fd.set('files[0]', new Blob([f.bytes], { type: f.type ?? 'application/octet-stream' }), f.name);
+    const r = await fetch(`https://discord.com/api/v10/channels/${chatId}/messages`, { method: 'POST', headers: { authorization: `Bot ${token}` }, body: fd }).catch((e) => { throw noAnswer('discord', e); });
+    if (r.ok) return; const b = await r.json().catch(() => null);
+    throw fileError('discord', b?.code === 40005 ? 413 : r.status, b?.retry_after);
+  };
   const INTENTS = 1 | 512 | 4096 | 32768; // GUILDS, GUILD_MESSAGES, DIRECT_MESSAGES, MESSAGE_CONTENT
   const rest = (path, body) => fetch(`https://discord.com/api/v10${path}`, {
     method: 'POST', headers: { authorization: `Bot ${token}`, 'content-type': 'application/json' }, body: JSON.stringify(body),
@@ -172,9 +183,9 @@ export function runDiscord({ token, onMessage, log, signal }) {
         attempt = 0;
         const appId = p.d.application?.id;
         botUserId = p.d.user?.id ?? null;
-        // 초대 링크: 채널 보기(1024)·메시지 보내기(2048)·기록 읽기(65536) 권한만.
+        // 초대 링크: 채널 보기(1024)·메시지 보내기(2048)·파일 첨부(32768)·기록 읽기(65536) 권한만.
         log({ platform: 'discord', event: 'ready', bot: p.d.user?.username, guilds: p.d.guilds?.length ?? 0,
-          invite: appId ? `https://discord.com/oauth2/authorize?client_id=${appId}&scope=bot&permissions=68608` : null });
+          invite: appId ? `https://discord.com/oauth2/authorize?client_id=${appId}&scope=bot&permissions=101376` : null });
       }
       // 서버의 봇 관리 역할(tags.bot_id)을 기억한다: 이 봇 것과 다른 봇 것.
       if (p.op === 0 && (p.t === 'GUILD_CREATE' || p.t === 'GUILD_ROLE_CREATE' || p.t === 'GUILD_ROLE_UPDATE')) {
@@ -188,7 +199,7 @@ export function runDiscord({ token, onMessage, log, signal }) {
       if (p.op === 0 && p.t === 'MESSAGE_CREATE') {
         const d = p.d;
         if (d.author?.bot || !d.content) return;
-        const send = (text) => rest(`/channels/${d.channel_id}/messages`, { content: text });
+        const send = Object.assign((text) => rest(`/channels/${d.channel_id}/messages`, { content: text }), { file: Object.assign((f) => fileTo(d.channel_id, f), FILE_MAX) });
         onMessage({ platform: 'discord', userName: d.author.global_name ?? d.author.username ?? null, title: channels.get(d.channel_id) ?? null, userId: d.author.id, chatId: d.channel_id, msgId: discordMsgId(d), ...discordAddress(d, botUserId, roles) }, send)
           .catch((err) => log({ platform: 'discord', event: 'handle_error', error: String(err.message).slice(0, 80) }));
       }
@@ -205,13 +216,23 @@ export function runDiscord({ token, onMessage, log, signal }) {
     ws.onerror = () => {};
   };
   connect();
-  return { push: (addr, text) => rest(`/channels/${addr.chatId}/messages`, { content: text }) };
+  return { pushFile: Object.assign((addr, f) => fileTo(addr.chatId, f), FILE_MAX), push: (addr, text) => rest(`/channels/${addr.chatId}/messages`, { content: text }) };
 }
 
 export function runSlack({ appToken, botToken, onMessage, log, signal, recheckMs = 60000 }) {
   const web = (method, body, tokenValue) => fetch(`https://slack.com/api/${method}`, {
     method: 'POST', headers: { authorization: `Bearer ${tokenValue}`, 'content-type': 'application/json; charset=utf-8' }, body: JSON.stringify(body ?? {}),
   }).then((r) => r.json());
+  // 올릴 곳 받기 → 올리기 → 방에 붙이기. 붙이기 전에는 아무에게도 보이지 않으므로 끊겨도 다시 할 수 있다
+  const fileTo = async (channel, threadKey, f) => {
+    const again = () => { throw Object.assign(new Error('slack_file_upload'), { retryable: true }); };
+    const read = async (r) => { const b = await r.json().catch(() => null); if (b?.ok) return b; throw r.status === 429 || b?.error === 'ratelimited' ? fileError('slack', 429, Number(r.headers.get('retry-after')) || undefined) : b ? fileError('slack', b.error) : fileError('slack', null); };
+    const u = await read(await fetch('https://slack.com/api/files.getUploadURLExternal', { method: 'POST', headers: { authorization: `Bearer ${botToken}` }, body: new URLSearchParams({ filename: f.name, length: String(f.bytes.length) }) }).catch(again));
+    const up = await fetch(u.upload_url, { method: 'POST', headers: { 'content-type': 'application/octet-stream' }, body: f.bytes }).catch(again);
+    if (up.status === 413) throw fileError('slack', 413); if (!up.ok) again();
+    await read(await fetch('https://slack.com/api/files.completeUploadExternal', { method: 'POST', headers: { authorization: `Bearer ${botToken}`, 'content-type': 'application/json; charset=utf-8' },
+      body: JSON.stringify({ files: [{ id: u.file_id, title: f.name }], channel_id: channel, ...(threadKey ? { thread_ts: threadKey } : {}) }) }).catch((e) => { throw noAnswer('slack', e); }));
+  };
   let botUserId = null;
   const connect = async (attempt = 0) => {
     if (signal?.aborted) return;
@@ -238,8 +259,8 @@ export function runSlack({ appToken, botToken, onMessage, log, signal, recheckMs
       if (p.type === 'disconnect') ws.close();
       const ev = p.payload?.event;
       if (p.type !== 'events_api' || ev?.type !== 'message' || ev.bot_id || ev.subtype || !ev.text) return;
-      const send = (text) => web('chat.postMessage', { channel: ev.channel, text, ...(ev.thread_ts ? { thread_ts: ev.thread_ts } : {}) }, botToken)
-        .then((b) => messengerOk('slack', b), (e) => { throw Object.assign(e, { retryable: true }); });
+      const send = Object.assign((text) => web('chat.postMessage', { channel: ev.channel, text, ...(ev.thread_ts ? { thread_ts: ev.thread_ts } : {}) }, botToken)
+        .then((b) => messengerOk('slack', b), (e) => { throw Object.assign(e, { retryable: true }); }), { file: Object.assign((f) => fileTo(ev.channel, ev.thread_ts, f), FILE_MAX) });
       onMessage({ platform: 'slack', userId: ev.user, chatId: ev.channel, threadKey: slackThreadKey(ev), msgId: slackMsgId(ev), ...slackAddress(ev, botUserId) }, send)
         .catch((err) => log({ platform: 'slack', event: 'handle_error', error: String(err.message).slice(0, 80) }));
     };
@@ -247,5 +268,5 @@ export function runSlack({ appToken, botToken, onMessage, log, signal, recheckMs
     ws.onerror = () => {};
   };
   connect();
-  return { push: (addr, text) => web('chat.postMessage', { channel: addr.chatId, text, ...(addr.threadKey ? { thread_ts: addr.threadKey } : {}) }, botToken).then((b) => messengerOk('slack', b)) };
+  return { pushFile: Object.assign((addr, f) => fileTo(addr.chatId, addr.threadKey, f), FILE_MAX), push: (addr, text) => web('chat.postMessage', { channel: addr.chatId, text, ...(addr.threadKey ? { thread_ts: addr.threadKey } : {}) }, botToken).then((b) => messengerOk('slack', b)) };
 }
