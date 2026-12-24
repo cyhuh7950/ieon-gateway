@@ -63,6 +63,14 @@ test('한 줄 설치: 질문이 없고, Windows PowerShell 5.1이 읽을 수 있
   for (const f of ['README.md', 'README.en.md']) for (const s of ['scripts/setup.ps1 | iex', 'scripts/setup.sh | sh']) assert.ok(readFileSync(join(root, f), 'utf8').includes(s), f + s);
 });
 
+test('저절로 이은 대화는 미리 띄우지 않고(Codex 앱에서 쓰는 중일 수 있음), 직접 고르면 지금처럼 바로 띄운다', async (t) => {
+  const { upsertCodexThread } = await import('../../src/pilot/device-settings.mjs');
+  const d = tmp(t); prepareWebFirst(d); const p = join(d, '.local/s2/connector.json'); const threadId = '11111111-2222-4333-8444-555555555555';
+  upsertCodexThread(p, { threadId, warmNow: false });
+  let c = json(d, 's2/connector.json'); assert.ok(c.codex.allowlist.includes(threadId)); assert.equal(c.codex.modes[threadId], undefined);
+  upsertCodexThread(p, { threadId }); c = json(d, 's2/connector.json'); assert.equal(c.codex.modes[threadId], 'warm');
+});
+
 test('부모 감시: 부모 PID가 없으면 아무것도 안 하고, 부모가 사라지면 끝낸다', async () => {
   assert.equal(watchParent({ env: {} }), null);
   let exited = false; let alive = true;

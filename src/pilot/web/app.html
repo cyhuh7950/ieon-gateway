@@ -926,7 +926,7 @@ async function autoFirst() {
   const md = await api('/v1/admin/local/mode').catch(() => null); if (md?.status === 200 && !md.body.mode) return false;
   const e = await api('/v1/admin/local/engines').catch(() => null); if (e?.status !== 200 || !e.body.codex.loggedIn) return false;
   const r = await threadsReq().catch(() => null); const th = r?.status === 200 && r.body.threads.find((x) => !x.connected); if (!th) return false;
-  const id = await connect({ threadId: th.threadId, label: th.title, workingDirectory: th.workingDirectory }, { open: false }); if (!id) return false;
+  const id = await connect({ threadId: th.threadId, label: th.title, workingDirectory: th.workingDirectory, auto: true }, { open: false }); if (!id) return false;
   closeSetup(); await load(); await select(id); toast('ok', t('web.auto_first', { name: th.title })); return true;
 }
 async function openSetup() {
