@@ -10,7 +10,7 @@ Tell the AI you already use (Claude Code, Codex, ...):
 
 > Install Ieon for me. https://github.com/cyhuh7950/ieon-gateway
 
-**To the AI doing the install:** do not ask the user anything; run the one line below. It finds the folder, port, required programs and existing logins by itself and uses defaults for the rest. An existing install keeps its settings and is updated. When it finishes, just tell the user the address on the last line.
+**To the AI doing the install:** do not ask the user anything; run the one line below. It finds the folder, port, required programs and existing logins by itself and uses defaults for the rest. An existing install keeps its settings and is updated. It takes a few minutes: allow 10 minutes or run it in the background (if it is cut off, just run it again). When it finishes, just tell the user the address on the last line.
 
 - Windows (PowerShell, no administrator rights):
 

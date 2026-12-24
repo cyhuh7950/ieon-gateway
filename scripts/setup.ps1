@@ -94,6 +94,9 @@ Keep this file ASCII: Windows PowerShell 5.1 reads it without a BOM.
   $a = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $dir 'scripts\install.ps1'), '-Name', $name)
   if ($env:IEON_PORT) { $a += @('-Port', $env:IEON_PORT) }
   if ($env:IEON_NO_BROWSER) { $a += '-NoBrowser' }
-  & $pwsh @a
+  $enc = [Console]::OutputEncoding
+  try { [Console]::OutputEncoding = New-Object Text.UTF8Encoding $false } catch { } # install.ps1 prints Korean as UTF-8
+  try { & $pwsh @a } finally { try { [Console]::OutputEncoding = $enc } catch { } }
   if ($LASTEXITCODE -ne 0) { throw "Ieon setup did not finish (code $LASTEXITCODE). See the lines above." }
+  Write-Output "Ieon is ready: http://127.0.0.1:$((Get-Content (Join-Path $dir '.local\s2\server.json') -Raw | ConvertFrom-Json).port)/"
 }
