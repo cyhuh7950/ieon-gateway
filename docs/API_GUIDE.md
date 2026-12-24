@@ -68,6 +68,7 @@ Invoke-RestMethod http://127.0.0.1:28760/v1/conversations -Headers @{ Authorizat
 | --- | --- | --- |
 | `GET /v1/conversations` | 내가 쓸 수 있는 세션 목록 | 200 `{ conversations: [...] }` |
 | `POST /v1/conversations/{id}/requests` | 질문 접수 | 202 `{ requestId }` |
+| `POST /v1/conversations/{id}/files` | 개인비서에게 보낼 파일 하나 올리기(본문 그대로, `x-ieon-file`에 URL 인코딩한 이름). 받은 번호를 질문의 `files` 배열에 넣음 | 201 `{ fileId, name, type, size }` |
 | `GET /v1/requests/{requestId}` | 결과 조회 | 200 `{ requestId, status, answer, errorCode, usage }` |
 | `POST /v1/requests/{requestId}/review` | 결과 불명 질문 정리 | 200 `{ requestId, status, errorCode }` |
 | `GET /v1/tasks?filter=active\|all` | 작업(질문 단위) 목록 — 미리보기만, 새것부터 | 200 `{ tasks: [...] }` |

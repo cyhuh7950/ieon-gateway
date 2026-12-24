@@ -14,6 +14,8 @@ import { botAppId, botApps, tokenEnvNames } from './bots.mjs';
 import { createAssistants, isAssistant } from './assistants.mjs';
 import { createHandover } from './assistant-handover.mjs';
 import { createAssistantAccess } from './assistant-access.mjs';
+import { fileName } from './itmaru-client.mjs';
+import { UPLOAD, typeOf } from './upload-types.mjs';
 import { createAssistantRoutes, roomOf } from './assistants-http.mjs';
 import { createAssistantSecrets } from './assistant-secrets.mjs';
 import { isAssistantHost } from './assistant-store.mjs';
@@ -542,12 +544,22 @@ export function createApp(config) {
   const memberLimits = () => store.getSetting('member_limits')?.value ?? {};
   const memberLimitOf = (userId) => { if (!store.user(userId)) return null; const m = memberLimits(); const v = m.users?.[userId] !== undefined ? m.users[userId] : m.perDay; return Number.isInteger(v) && v > 0 ? v : null; };
   const kstDayStart = (now = Date.now()) => new Date(Math.floor((now + 9 * 3600_000) / 86400_000) * 86400_000 - 9 * 3600_000).toISOString();
-  const askConversation = (principal, conv, key, question, { with: together } = {}) => {
+  const uploaderOf = (p) => [p.userId, p.appId, p.room ?? '', p.sender ?? ''].join('|'); // 올린 사람과 자리가 같아야 쓸 수 있다
+  const askConversation = (principal, conv, key, question, { with: together, files: fileIds } = {}) => {
     if (hubModeOn()) return { status: 409, body: { error: 'hub_mode' } };
     if (!online(conv.hostId)) return { status: 503, body: { error: isAssistant(conv) ? assistants.notReady(conv.hostId) : 'device_unavailable' } };
     // PA: 함께 부른 비서들(이 자리에서 볼 수 있고 쓸 수 있는 비서만)
     const participants = together === undefined ? [] : isAssistant(conv) ? assistants.participants(principal, conv.conversationId, together) : null;
     if (!participants) return { status: 409, body: { error: 'assistant_not_ready' } };
+    // F52-k: 함께 보내는 파일. 하나라도 보낼 수 없으면 아무것도 맡기지 않는다
+    let files = [];
+    if (fileIds?.length) {
+      files = isAssistant(conv) ? store.assistants.freshUploads(fileIds, conv.conversationId, uploaderOf(principal)) : null;
+      if (!files) return { status: 409, body: { error: 'files_gone' } };
+      if (files.reduce((n, f) => n + f.size, 0) > UPLOAD.bytes) return { status: 413, body: { error: 'assistant_files_big' } };
+      const no = assistants.refusesFiles(conv.hostId, files.map((f) => f.type), participants); if (no) return { status: 415, body: { error: no } };
+    }
+    const alone = files.length > 0 && !question; if (alone) question = i18nT('assistants.attached_only', { names: files.map((f) => f.name).join(', ') }).slice(0, MAX_QUESTION);
     if (engineReady(conv) === false) return { status: 503, body: { error: conv.engine === 'claude_channel' ? 'session_not_running' : 'shared_server_down' } };
     if (serviceBlocked(principal, conv)) return { status: 409, body: { error: 'service_needs_api_key' } };
     // M4: 가입자의 하루 질문 한도(관리자가 정함, 기본은 없음). 오늘 = 한국 시간 0시부터. 넘으면 보내지 않고 알림(자동으로 다시 보내지 않음)
@@ -555,7 +567,8 @@ export function createApp(config) {
     if (ml) { const used = store.userQuestionsSince(principal.userId, kstDayStart()); if (used >= ml) { process.stderr.write(JSON.stringify({ ch: 'server', event: 'member_limit' }) + '\n'); return { status: 429, body: { error: 'member_limit', limit: ml, used } }; } }
     const over = accountOver(conv);
     if (over) { process.stderr.write(JSON.stringify({ ch: 'server', event: 'account_limit', reason: over.reason }) + '\n'); return { status: 429, body: { error: 'account_limit_reached', reason: over.reason, usage: over.usage, limit: over.limit } }; }
-    const r = store.submit(principal, conv.conversationId, key, { question, ...(participants.length ? { with: participants } : {}) }, { accountKey: accountKeyOf(conv) });
+    const r = store.submit(principal, conv.conversationId, key, { question, ...(participants.length ? { with: participants } : {}), ...(files.length ? { files: files.map((f) => [f.name, f.type, f.sha256]) } : {}) }, { accountKey: accountKeyOf(conv) });
+    if (r.http === 202 && files.length) store.assistants.bindUploads(r.requestId, files.map((f) => f.fileId), alone);
     if (r.http === 202 && isAssistant(conv)) assistants.accepted(r.requestId, conv.conversationId, { participants, room: principal.room ?? null, askedBy: conv.guest ? principal.sender : null });
     if (r.http === 202) notify(conv.conversationId, { type: 'request', requestId: r.requestId, status: 'queued' });
     const web = config.publicUrl ?? store.getSetting('web_url')?.value ?? null; // RC3: 작업 열기 링크(공개 주소를 알 때만)
@@ -598,7 +611,7 @@ export function createApp(config) {
         res.setHeader('access-control-allow-origin', origin);
         res.setHeader('vary', 'Origin');
         if (req.method === 'OPTIONS') {
-          res.writeHead(204, { 'access-control-allow-methods': 'GET, POST, PUT, DELETE', 'access-control-allow-headers': 'authorization, content-type, idempotency-key, accept', 'access-control-max-age': '600' });
+          res.writeHead(204, { 'access-control-allow-methods': 'GET, POST, PUT, DELETE', 'access-control-allow-headers': 'authorization, content-type, idempotency-key, accept, x-ieon-file', 'access-control-max-age': '600' });
           return res.end();
         }
       }
@@ -1653,6 +1666,7 @@ export function createApp(config) {
           ...(engineReady(c) === undefined ? {} : { engineReady: engineReady(c) }),
           attention: c.guest ? 0 : cardsFor(c, live, principal).length,
           account: accountOf(c),
+          ...(isAssistant(c) ? { takesFiles: assistants.takesFiles(c.hostId) } : {}), // F52-k
           ...(isAssistant(c) && principal.room ? { assistant: assistants.roomView(principal, c.conversationId) } : {}), // PA: 이 방에서 부르는 이름
           staff: staffView(c), // AP-1: AI 직원 이름·역할·아이콘(이름이 없으면 대화 이름)
           ...(store.workMode(c.conversationId) ? { workMode: true } : {}), // W2
@@ -1857,16 +1871,35 @@ export function createApp(config) {
         } catch (e) { return json(res, e.http ?? 400, { error: e.message }); }
         return json(res, 404, { error: 'not_found' });
       }
-      let m = path.match(/^\/v1\/conversations\/([\w-]+)\/requests$/);
+      // F52-k: 비서에게 보낼 파일 하나를 올린다(본문 그대로, 이름은 x-ieon-file). 받은 번호를 질문의 files에 넣는다
+      let m = path.match(/^\/v1\/conversations\/([\w-]+)\/files$/);
+      if (req.method === 'POST' && m) {
+        // 거절할 때도 남은 본문을 흘려보낸 뒤 답한다(올리는 도중에 끊으면 까닭이 전해지지 않는다). 너무 길면 끊는다
+        let read = 0; const no = async (status, error) => { try { for await (const c of req.iterator({ destroyOnReturn: false })) { read += c.length; if (read > UPLOAD.bytes * 4) break; } } catch { return undefined; } res.setHeader('connection', 'close'); return json(res, status, { error }); };
+        const conv = [...store.conversations(principal), ...store.guestConversations(principal)].find((c) => c.conversationId === m[1]);
+        if (!conv || hubModeOn()) return no(conv ? 409 : 404, conv ? 'hub_mode' : 'not_found');
+        let name; try { name = fileName(decodeURIComponent(String(req.headers['x-ieon-file'] ?? ''))); } catch { return no(400, 'bad_request'); }
+        if (!req.headers['x-ieon-file']) return no(400, 'bad_request');
+        const type = typeOf(name, req.headers['content-type']);
+        const why = isAssistant(conv) ? assistants.refusesFiles(conv.hostId, [type]) : 'files_not_here'; if (why) return no(415, why);
+        if (Number(req.headers['content-length']) > UPLOAD.bytes) return no(413, 'assistant_files_big');
+        const chunks = []; let size = 0; for await (const c of req.iterator({ destroyOnReturn: false })) { size += c.length; if (size > UPLOAD.bytes) break; chunks.push(c); }
+        if (size > UPLOAD.bytes) return no(413, 'assistant_files_big');
+        if (!size) return no(400, 'file_empty');
+        return json(res, 201, store.assistants.addUpload({ conversationId: conv.conversationId, sender: uploaderOf(principal), name, type, bytes: Buffer.concat(chunks), max: UPLOAD }));
+      }
+      m = path.match(/^\/v1\/conversations\/([\w-]+)\/requests$/);
       if (req.method === 'POST' && m) {
         const key = req.headers['idempotency-key'];
         const body = await readJson(req);
         const question = typeof body.question === 'string' ? body.question.trim() : '';
-        if (!key || !/^[\w-]{8,64}$/.test(key) || !question || question.length > MAX_QUESTION) return json(res, 400, { error: 'bad_request' });
+        const files = body.files === undefined ? [] : body.files;
+        if (!Array.isArray(files) || files.length > UPLOAD.count || new Set(files).size !== files.length || !files.every((x) => typeof x === 'string')) return json(res, 400, { error: files.length > UPLOAD.count ? 'assistant_files_many' : 'bad_request' });
+        if (!key || !/^[\w-]{8,64}$/.test(key) || (!question && !files.length) || question.length > MAX_QUESTION) return json(res, 400, { error: 'bad_request' });
         const conv = [...store.conversations(principal), ...store.guestConversations(principal)].find((c) => c.conversationId === m[1]);
         if (!conv || (conv.guest && body.with !== undefined)) return json(res, 404, { error: 'not_found' }); // F52: 더 허용된 사람은 다른 비서와 함께 부르지 못한다
         // 허브 연결 중(U2)·PC 끊김·엔진 꺼짐·서비스용(SV3)·계정 한도(SV3-b)·동시 질문 수 검사는 askConversation 한 곳에서
-        const r = askConversation(principal, conv, key, question, { with: body.with });
+        const r = askConversation(principal, conv, key, question, { with: body.with, files });
         return json(res, r.status, r.body);
       }
       // --- W3 예약 작업: 만들기·켜기(= 사람의 승인)·끄기·지우기는 주인의 웹 화면만, 보기는 주인 ---

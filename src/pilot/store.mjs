@@ -266,7 +266,7 @@ export function openStore(path) {
     const gathering = task.participants.length && !task.remoteId && !task.sent?.text; // 맡은 비서에게는 아직 보내지 않음 → 그냥 멈출 수 있다
     return task.cancelRefused || (!gathering && featureOf(assistants.link(task.linkId), 'cancel') === 'unsupported');
   }
-  const filesOf = (requestId) => { const files = assistants.files(requestId); return files.length ? { files } : {}; }; // 비서가 만든 파일(주소 없이)
+  const filesOf = (requestId) => { const files = assistants.files(requestId); const sent = assistants.uploads(requestId).filter((x) => !x.alone).map((x) => x.name); return { ...(files.length ? { files } : {}), ...(sent.length ? { attached: sent } : {}) }; }; // 비서가 만든 파일(주소 없이)
   // 비서 의뢰에만 붙는 것: 승인 대기, 비서가 알린 실패 이유
   function assistantInfo(row, b) {
     const k = b.engine === ASSISTANT_ENGINE ? assistants.task(row.request_id) : null; const live = [STATUS.dispatching, STATUS.running].includes(row.status);
@@ -1112,7 +1112,7 @@ export function openStore(path) {
       tx(() => {
         db.prepare('UPDATE bindings SET generation = generation + 1 WHERE conversation_id = ?').run(conversationId);
         db.prepare('UPDATE requests SET question = NULL, answer = NULL WHERE conversation_id = ?').run(conversationId);
-        db.prepare('DELETE FROM assistant_files WHERE conversation_id = ?').run(conversationId);
+        for (const table of ['assistant_files', 'assistant_uploads']) db.prepare(`DELETE FROM ${table} WHERE conversation_id = ?`).run(conversationId);
       });
       return { http: 204 };
     },

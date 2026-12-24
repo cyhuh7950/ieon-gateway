@@ -332,6 +332,13 @@ Tabs members see in Settings: **PC settings, Work, Account (My password), Messen
 2. Call it by name: `Dots, make a shopping list`. It does not answer messages that don't call it.
 3. To have two work together, put the names side by side: `Dots Duet, plan a trip`. The result ends with who handed work to whom.
 
+**Send files to an assistant**
+
+- Telegram, Discord, Slack, LINE: just send a document, photo, voice message, or video in the chat you use with the assistant. Text is optional. In a group, write the assistant's name in the caption.
+- Ieon web: press **📎** next to the message box, drop files, or paste a picture, then press **Send**. Press a name to remove it. The app doesn't have this button yet.
+- Up to 20 MB and 10 files at a time. If the assistant can't receive that kind of file, nothing is sent and one line tells you. **Itmaru doesn't accept files yet, so for now you will see "This assistant can't receive files yet."** Once Itmaru does, you don't need to change anything in Ieon.
+- A Slack app made earlier needs `files:read` added, then a reinstall ([Messenger manual 6.7](MESSENGER_MANUAL.md)).
+
 **Get files an assistant made**
 
 - Telegram, Discord, and Slack 1:1 chats: the files arrive as attachments after the answer (up to 50 MB each; usually 20 MB on Discord). There is nothing to do. Only a Slack app made earlier needs one more permission ([Messenger manual 6.7](MESSENGER_MANUAL.md)).

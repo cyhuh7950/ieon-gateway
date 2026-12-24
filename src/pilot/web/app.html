@@ -76,6 +76,9 @@ details.arch { margin:8px 4px 0; } details.arch summary { cursor:pointer; color:
 .bubble { max-width:min(680px,88%); padding:10px 14px; border-radius:14px; white-space:pre-wrap; overflow-wrap:anywhere; }
 .files { display:flex; flex-wrap:wrap; align-items:center; gap:6px; align-self:flex-start; max-width:min(680px,88%); }
 .files button { overflow-wrap:anywhere; text-align:left; }
+.files.picked { align-self:stretch; max-width:none; padding:8px 18px 0; }
+.files.picked[hidden] { display:none; }
+.bubble.me .sent { display:block; margin-top:4px; font-size:13px; opacity:.85; overflow-wrap:anywhere; }
 .me { align-self:flex-end; background:var(--accent); color:var(--on-accent); border-bottom-right-radius:4px; }
 .ai { align-self:flex-start; background:var(--surface); border:1px solid var(--border); border-bottom-left-radius:4px; }
 .ai.wait { color:var(--muted); }
@@ -418,8 +421,11 @@ details.adv[open] summary { margin-bottom:10px; }
     </div>
     <div class="cards" id="cards" aria-live="polite" aria-label="{{web.html_cards.1}}"></div>
     <div class="msgs" id="msgs" aria-live="polite"><div class="welcome" id="welcome">{{web.html_speak_btn.2}}</div></div>
+    <div class="files picked" id="picked" hidden></div>
     <form class="compose" id="compose">
       <button type="button" class="mic" id="micBtn" aria-label="{{web.html_mic_btn.1}}" title="{{web.html_mic_btn.2}}" hidden>🎤</button>
+      <button type="button" class="mic" id="attachBtn" aria-label="{{common.attach.add}}" title="{{common.attach.add}}" hidden>📎</button>
+      <input type="file" id="attachIn" multiple hidden>
       <textarea id="question" rows="1" placeholder="{{web.html_question.1}}" aria-label="{{web.html_question.1}}" disabled></textarea>
       <button id="send" disabled>{{web.html_welcome.1}}</button>
     </form>
@@ -739,11 +745,13 @@ function fileRow(list) {
   }
   return box.childElementCount ? box : '';
 }
+// 내가 보낸 글과 함께 보낸 파일 이름
+function mine(text, names) { const b = el('div', text, 'bubble me'); if (names?.length) b.append(el('span', '📎 ' + names.join(', '), 'sent')); return b; }
 function drawMsgs(ms) {
   msgsKey = keyOf(ms);
   const box = $('msgs'); box.replaceChildren();
   if (!ms.length) box.append(el('div', t('web.select.1'), 'welcome'));
-  for (const m of ms) { box.append(el('div', m.question, 'bubble me')); box.append(el('div', m.answer ?? t('web.select.2'), 'bubble ai'), fileRow(m.files)); }
+  for (const m of ms) { box.append(mine(m.question, m.attached)); box.append(el('div', m.answer ?? t('web.select.2'), 'bubble ai'), fileRow(m.files)); }
 }
 async function refreshMsgs() {
   const id = current;
@@ -1094,7 +1102,7 @@ function retryCard() {
   const acct = conv()?.account && tFrom(conv().account.label, conv().account.labelKey, conv().account.labelVars);
   const text = retry.reason ? base + ' ' + reasonText(retry.reason) : code === 'usage_limit' ? t('web.retry_card.2', { base, acct: (acct ?? t('web.card_view.78')) }) : base;
   const acts = ['desktop_holds_thread', 'thread_busy', 'conversation_busy', 'host_busy', 'active_limit', 'usage_limit', 'session_in_use'].includes(code)
-    ? [btn(t('web.retry_card.3'), () => { const q = retry.question; retry = null; renderCards(true); send(q); }), btn(t('web.html_tasks_close.1'), () => { retry = null; renderCards(true); })]
+    ? [btn(t('web.retry_card.3'), () => { const q = retry.ask ?? retry.question; const files = retry.files; retry = null; renderCards(true); send(q, { files }); }), btn(t('web.html_tasks_close.1'), () => { retry = null; renderCards(true); })]
     : [btn(t('web.html_tasks_close.1'), () => { retry = null; renderCards(true); })];
   return makeCard(kind, t('web.retry_card.4'), t('web.retry_card.5', { text, question: (question.length > 40 ? question.slice(0, 40) + '…' : question) }), acts);
 }
@@ -1123,7 +1131,38 @@ function renderSendable() {
   const c = conv(); if (!c) return;
   const blocked = cards.some((k) => BLOCKING.has(k.kind));
   const can = c.deviceOnline && c.engineReady !== false && !c.busy && !pending && !blocked;
-  $('question').disabled = !can; $('send').disabled = !can;
+  $('question').disabled = !can; $('send').disabled = !can; drawPicked();
+}
+// F52-k: 비서에게 보낼 파일(고르기·붙여넣기·끌어다 놓기). 대화를 옮기면 비운다
+let picked = []; let pickedFor = null;
+const MAX_ATTACH = { bytes: 20 * 1024 * 1024, count: 10 };
+function drawPicked() {
+  const c = currentRoom ? null : conv(); const on = Boolean(c && c.takesFiles !== undefined);
+  if (pickedFor !== (c?.conversationId ?? null)) { picked = []; pickedFor = c?.conversationId ?? null; }
+  $('attachBtn').hidden = !on; $('attachBtn').disabled = !on || !c.takesFiles || $('question').disabled;
+  const why = on && !c.takesFiles ? t('errors.assistant_no_files') : t('common.attach.add'); $('attachBtn').title = why; $('attachBtn').setAttribute('aria-label', why);
+  const box = $('picked'); box.replaceChildren(); box.hidden = !picked.length;
+  picked.forEach((f, i) => { const b = el('button', f.name + ' ✕'); b.type = 'button'; b.setAttribute('aria-label', t('common.attach.remove', { name: f.name })); b.onclick = () => { picked.splice(i, 1); drawPicked(); }; box.append(b); });
+}
+function pick(list) {
+  if (!list.length || $('attachBtn').hidden) return false;
+  if ($('attachBtn').disabled) { if (!conv().takesFiles) toast('warn', t('errors.assistant_no_files')); return true; }
+  const next = [...picked, ...list];
+  if (next.length > MAX_ATTACH.count) toast('warn', t('errors.assistant_files_many'));
+  else if (next.reduce((n, f) => n + f.size, 0) > MAX_ATTACH.bytes) toast('warn', t('errors.assistant_files_big'));
+  else picked = next;
+  drawPicked(); return true;
+}
+// 하나라도 올리지 못하면 보내지 않는다
+async function uploadPicked(id, files) {
+  const ids = [];
+  for (const f of files) {
+    const r = await fetch('/v1/conversations/' + id + '/files', { method: 'POST', credentials: 'same-origin', headers: { 'content-type': f.type || 'application/octet-stream', 'x-ieon-file': encodeURIComponent(f.name) }, body: f }).catch(() => null);
+    const b = await r?.json().catch(() => null);
+    if (r?.status !== 201) { const code = b?.error || 'file_send_failed'; toast('err', (ERR[code]?.[1] || t('errors.file_send_failed')) + ' (' + f.name + ')'); return null; }
+    ids.push(b.fileId);
+  }
+  return ids;
 }
 function renderHead() {
   const c = conv(); if (!c) return;
@@ -1373,13 +1412,18 @@ $('micBtn').onclick = async () => {
   rec.onend = () => { $('micBtn').classList.remove('on'); if (got) { qa.value = (qa.value.trim() ? qa.value.trim() + ' ' : '') + got.trim(); qa.dispatchEvent(new Event('input')); qa.focus(); } };
   rec.start();
 };
+$('attachBtn').onclick = () => $('attachIn').click();
+$('attachIn').onchange = () => { pick([...$('attachIn').files]); $('attachIn').value = ''; qa.focus(); };
+qa.addEventListener('paste', (e) => { const list = [...(e.clipboardData?.files || [])]; if (list.length && !e.clipboardData.getData('text/plain') && pick(list)) e.preventDefault(); });
+for (const k of ['dragover', 'drop']) document.querySelector('main').addEventListener(k, (e) => { if (!e.dataTransfer?.types?.includes('Files') || $('attachBtn').hidden) return; e.preventDefault(); if (k === 'drop') pick([...e.dataTransfer.files]); });
 $('compose').onsubmit = (e) => {
   e.preventDefault();
-  const question = qa.value.trim(); if (!question || pending) return;
+  const question = qa.value.trim(); if ((!question && (currentRoom || !picked.length)) || pending || sending) return;
   if (currentRoom) { qa.value = ''; qa.style.height = 'auto'; sendRoom(question); return; }
   if (!current) return;
+  const files = picked; picked = []; drawPicked();
   qa.value = ''; qa.style.height = 'auto';
-  send(question);
+  send(question, { files });
 };
 // 질문은 사용자가 보내기·다시 보내기를 누를 때만 나간다(매번 새 중복 방지 키). 결과 불명은 다시 보내지 않는다.
 function askFirst() {
@@ -1390,19 +1434,27 @@ function askFirst() {
   });
 }
 // o(V2 실시간 대화): { onId(requestId), onFail(code), voice } — 음성 통역사가 보낸 질문도 화면에 평소처럼 쌓인다
+let sending = false;
 async function send(question, o = {}) {
-  const id = current;
+  const id = current; const files = o.files || [];
   if (pending && o.voice) { o.onFail?.('busy'); return; }
   if (device && device.live === false) {
     if (!(await askFirst())) { if (o.voice) o.onFail?.('cancelled'); else qa.value = question; return; }
     if (!(await setLive(true, { confirmed: true }))) { if (o.voice) o.onFail?.('cancelled'); else qa.value = question; return; }
   }
-  const { status, body } = await api('/v1/conversations/' + id + '/requests', { method: 'POST', headers: { 'idempotency-key': crypto.randomUUID() }, body: JSON.stringify({ question }) });
-  if (status !== 202) { o.onFail?.(body.error); retry = { conversationId: id, question, code: body.error }; renderCards(true); return; }
+  let fileIds = [];
+  if (files.length) {
+    sending = true; $('send').disabled = true;
+    try { fileIds = await uploadPicked(id, files); } finally { sending = false; $('send').disabled = false; }
+    if (fileIds && current !== id) { toast('warn', t('errors.file_send_failed')); return; }
+    if (!fileIds) { if (current === id) { qa.value = qa.value || question; picked = files; drawPicked(); } return; }
+  }
+  const { status, body } = await api('/v1/conversations/' + id + '/requests', { method: 'POST', headers: { 'idempotency-key': crypto.randomUUID() }, body: JSON.stringify({ question, ...(fileIds.length ? { files: fileIds } : {}) }) });
+  if (status !== 202) { o.onFail?.(body.error); retry = { conversationId: id, question: question || files.map((f) => f.name).join(', '), code: body.error, ask: question, files }; renderCards(true); return; }
   retry = null;
   pending = body.requestId; o.onId?.(body.requestId); renderHead();
   document.querySelectorAll('#msgs .welcome').forEach((w) => w.remove());
-  $('msgs').append(el('div', (o.voice ? '🎤 ' : '') + question, 'bubble me'));
+  $('msgs').append(mine((o.voice ? '🎤 ' : '') + question, files.map((f) => f.name)));
   const steps = el('div', null, 'steps'); const s1 = el('span', t('web.send.1'), 'done'); const s2 = el('span', t('web.send.2')); steps.append(s1, s2);
   // RC2: 이 질문만 멈추기 — 대기 중이면 바로 취소, 실행 중이면 엔진이 멈춘 것을 확인한 뒤 "중지됨"
   const stopBtn = el('button', t('web.send.3'), 'linkbtn'); stopBtn.type = 'button'; steps.append(stopBtn);
@@ -1598,7 +1650,7 @@ async function selectRoom(id) {
   }
   box.scrollTop = box.scrollHeight;
   $('question').placeholder = t('web.select_room.7', { lead: (staffName(room.lead) || '') });
-  $('question').disabled = hubMode; $('send').disabled = hubMode;
+  $('question').disabled = hubMode; $('send').disabled = hubMode; drawPicked();
   if (waiting) roomTimer = setTimeout(() => { if (currentRoom === id) selectRoom(id).catch(() => {}); }, 2500);
 }
 // 다시 보내기: 서버가 "보내지 않은 것이 확실"하다고 표시한 글에만, 누를 때만, 한 번만(자동으로 다시 보내지 않음)

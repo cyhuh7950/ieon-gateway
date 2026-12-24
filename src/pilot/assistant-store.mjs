@@ -31,21 +31,24 @@ CREATE TABLE IF NOT EXISTS itmaru_key_events (event_id TEXT NOT NULL, room_key T
   notice_state TEXT, notice_at INTEGER, PRIMARY KEY (event_id, room_key));
 CREATE TABLE IF NOT EXISTS assistant_files (file_id TEXT PRIMARY KEY, request_id TEXT NOT NULL, conversation_id TEXT NOT NULL, link_id TEXT NOT NULL, n INTEGER NOT NULL, name TEXT NOT NULL, type TEXT, size INTEGER, sha256 TEXT, url TEXT,
   state TEXT NOT NULL, reason TEXT, told TEXT, tries INTEGER NOT NULL DEFAULT 0, touched_at INTEGER NOT NULL, UNIQUE (request_id, link_id, n));
+CREATE TABLE IF NOT EXISTS assistant_uploads (file_id TEXT PRIMARY KEY, conversation_id TEXT NOT NULL, sender TEXT NOT NULL, request_id TEXT, n INTEGER NOT NULL DEFAULT 0, name TEXT NOT NULL, type TEXT NOT NULL, size INTEGER NOT NULL, sha256 TEXT NOT NULL,
+  bytes BLOB, alone INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS assistant_uploads_req ON assistant_uploads (request_id);
 CREATE TABLE IF NOT EXISTS assistant_room_offs (room_key TEXT NOT NULL, user_id TEXT NOT NULL, assistant TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (room_key, user_id, assistant));
 `;
 const LINK = { linkId: 'link_id', userId: 'user_id', assistant: 'assistant', name: 'name', callName: 'call_name', state: 'state', step: 'step', error: 'error', seq: 'seq',
   connectionId: 'connection_id', consentUrl: 'consent_url', a2aUrl: 'a2a_url', primaryContext: 'primary_context', path: 'path', capabilities: 'capabilities',
   remoteSettings: 'remote_settings', settings: 'settings', verifyId: 'verify_id', verifyNonce: 'verify_nonce', verifyTask: 'verify_task', verifySince: 'verify_since', verifyContext: 'verify_context',
-  verifiedAt: 'verified_at', grade: 'grade', streaming: 'streaming', nextAt: 'next_at', tries: 'tries' };
+  verifiedAt: 'verified_at', grade: 'grade', streaming: 'streaming', inputModes: 'input_modes', nextAt: 'next_at', tries: 'tries' };
 const ACCOUNT = { state: 'state', pairingId: 'pairing_id', approveUrl: 'approve_url', userCode: 'user_code', expiresAt: 'expires_at', organization: 'organization', account: 'account', mode: 'mode', credentialId: 'credential_id', error: 'error', nextAt: 'next_at', tries: 'tries' };
-const JSON_COLS = new Set(['capabilities', 'remoteSettings', 'settings', 'grade']);
+const JSON_COLS = new Set(['capabilities', 'remoteSettings', 'settings', 'grade', 'inputModes']);
 const TERMINAL = "('completed', 'failed', 'cancelled', 'abandoned')";
 
 export function createAssistantStore(db, { tx }) {
   const firstOffs = !db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'assistant_room_offs'").get();
   db.exec(SCHEMA);
   // A2A 표준 연결(2026-12-22): 이미 있는 표에 열 더하기
-  for (const [table, col] of [['assistant_links', 'verify_context'], ['assistant_tasks', 'steps'], ['assistant_tasks', 'sent'], ['itmaru_accounts', 'mode'], ['itmaru_accounts', 'credential_id'], ['assistant_links', 'grade'], ['assistant_links', 'streaming'], ['assistant_rooms', 'files'], ['assistant_tasks', 'asked_by'], ['assistant_convs', 'pending_by'], ['assistant_tasks', 'sent_at'], ['assistant_tasks', 'cancel_refused'], ['assistant_tasks', 'waiting'], ['assistant_tasks', 'reason'], ['assistant_deliveries', 'notice_state'], ['assistant_deliveries', 'notice_at']]) {
+  for (const [table, col] of [['assistant_links', 'verify_context'], ['assistant_tasks', 'steps'], ['assistant_tasks', 'sent'], ['itmaru_accounts', 'mode'], ['itmaru_accounts', 'credential_id'], ['assistant_links', 'grade'], ['assistant_links', 'streaming'], ['assistant_links', 'input_modes'], ['assistant_rooms', 'files'], ['assistant_tasks', 'asked_by'], ['assistant_convs', 'pending_by'], ['assistant_tasks', 'sent_at'], ['assistant_tasks', 'cancel_refused'], ['assistant_tasks', 'waiting'], ['assistant_tasks', 'reason'], ['assistant_deliveries', 'notice_state'], ['assistant_deliveries', 'notice_at']]) {
     if (!db.prepare(`PRAGMA table_info(${table})`).all().some((c) => c.name === col)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${col} TEXT`);
   }
   const now = () => new Date().toISOString();
@@ -267,7 +270,43 @@ export function createAssistantStore(db, { tx }) {
       S.setPendingTask(k.conversationId, null, k.askedBy); S.setWaiting(requestId, null); S.setSent(requestId, null); S.setSteps(requestId, k.steps.map((s) => ({ ...s, text: '' })));
       if (drop) db.prepare("UPDATE assistant_deliveries SET state = 'dropped' WHERE request_id = ? AND state = 'pending'").run(requestId);
     },
-    setRemote(requestId, remoteId) { db.prepare('UPDATE assistant_tasks SET remote_id = ? WHERE request_id = ?').run(remoteId, requestId); },
+    setRemote(requestId, remoteId) { db.prepare('UPDATE assistant_tasks SET remote_id = ? WHERE request_id = ?').run(remoteId, requestId); S.emptyUploads(requestId); },
+
+    // --- 비서에게 보내는 파일(F52-k): 비서가 받았다고 할 때까지만 내용을 두고, 그 뒤에는 이름만 남긴다 ---
+    // 아직 의뢰에 붙이지 않은 파일은 한도를 넘으면 오래된 것부터 버린다
+    addUpload({ conversationId, sender, name, type, bytes, max }) {
+      const fileId = randomUUID();
+      tx(() => {
+        db.prepare('INSERT INTO assistant_uploads (file_id, conversation_id, sender, name, type, size, sha256, bytes, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+          .run(fileId, conversationId, sender, name, type, bytes.length, createHash('sha256').update(bytes).digest('hex'), bytes, Date.now());
+        let size = 0; let count = 0;
+        for (const r of db.prepare('SELECT file_id, size FROM assistant_uploads WHERE conversation_id = ? AND sender = ? AND request_id IS NULL ORDER BY rowid DESC').all(conversationId, sender)) {
+          size += r.size; count += 1; if (size > max.bytes || count > max.count) db.prepare('DELETE FROM assistant_uploads WHERE file_id = ?').run(r.file_id);
+        }
+      });
+      return { fileId, name, type, size: bytes.length };
+    },
+    // 올린 사람이 이 대화에 올렸고 아직 쓰지 않은 것만. 하나라도 없으면 null
+    freshUploads(ids, conversationId, sender) {
+      const got = ids.map((id) => db.prepare('SELECT file_id, name, type, size, sha256 FROM assistant_uploads WHERE file_id = ? AND conversation_id = ? AND sender = ? AND request_id IS NULL').get(id, conversationId, sender));
+      return got.every(Boolean) ? got.map((r) => ({ fileId: r.file_id, name: r.name, type: r.type, size: r.size, sha256: r.sha256 })) : null;
+    },
+    // 같은 글이 다시 온 의뢰면 이미 붙은 파일을 그대로 두고 새로 올라온 것을 버린다
+    bindUploads(requestId, ids, alone) {
+      tx(() => {
+        const had = db.prepare('SELECT 1 FROM assistant_uploads WHERE request_id = ?').get(requestId);
+        ids.forEach((id, n) => (had ? db.prepare('DELETE FROM assistant_uploads WHERE file_id = ? AND request_id IS NULL').run(id)
+          : db.prepare('UPDATE assistant_uploads SET request_id = ?, n = ?, alone = ? WHERE file_id = ?').run(requestId, n, alone ? 1 : 0, id)));
+      });
+    },
+    uploads(requestId) { return db.prepare('SELECT name, type, size, alone FROM assistant_uploads WHERE request_id = ? ORDER BY n').all(requestId).map((r) => ({ name: r.name, type: r.type, size: r.size, alone: r.alone === 1 })); },
+    // 비서에게 넘길 내용. 이미 지웠으면 null
+    uploadBytes(requestId) { const all = db.prepare('SELECT name, type, bytes FROM assistant_uploads WHERE request_id = ? ORDER BY n').all(requestId); return all.every((r) => r.bytes) ? all.map((r) => ({ name: r.name, type: r.type, bytes: Buffer.from(r.bytes) })) : null; },
+    emptyUploads(requestId) { db.prepare('UPDATE assistant_uploads SET bytes = NULL WHERE request_id = ? AND bytes IS NOT NULL').run(requestId); },
+    sweepUploads(before) {
+      db.prepare('DELETE FROM assistant_uploads WHERE request_id IS NULL AND created_at < ?').run(before);
+      db.prepare(`UPDATE assistant_uploads SET bytes = NULL WHERE bytes IS NOT NULL AND request_id IN (SELECT request_id FROM requests WHERE status IN ${TERMINAL})`).run();
+    },
     setApprovals(requestId, approvals) { db.prepare('UPDATE assistant_tasks SET approvals = ? WHERE request_id = ?').run(JSON.stringify(approvals), requestId); },
     request(requestId) { const r = db.prepare('SELECT status, stop_requested_at FROM requests WHERE request_id = ?').get(requestId); return r ? { status: r.status, stopRequested: Boolean(r.stop_requested_at) } : null; },
     // 잇마루에 물어 정리할 결과 불명 질문

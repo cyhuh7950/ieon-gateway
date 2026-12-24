@@ -3,6 +3,7 @@
 // - 길은 둘: 잇마루 연결 관리 API(짝맺기), 또는 호출 열쇠 하나로 A2A 표준만(mode 'a2a'). 업무는 둘 다 A2A로 보낸다.
 // - 질문은 한 번만 보낸다(messageId = 요청 ID). 답을 잃으면 다시 보내지 않고 잇마루에 묻는다.
 // - 로그에는 단계·오류 코드만 남긴다(질문·답·열쇠·주소 없음).
+import { accepts as takesType } from './upload-types.mjs';
 import { createHash, randomUUID, randomBytes } from 'node:crypto';
 import { t } from '../i18n/index.mjs';
 import { DEFAULT_BOT, normalizeCallName, validCallName } from './bots.mjs';
@@ -13,7 +14,7 @@ import { ASSISTANT_ENGINE, HOST_PREFIX, isAssistantHost } from './assistant-stor
 export const ASSISTANTS = Object.freeze(['dots', 'duet', 'pickle', 'muse', 'bird']);
 export const DEFAULT_ITMARU_URL = 'https://itmaru.sinsan.kr';
 export const isAssistant = (c) => c?.engine === ASSISTANT_ENGINE;
-const TIMING = { tickMs: 2000, pairMs: 3000, stepMs: 3000, pollMs: 1000, quickMs: 180_000, pollMaxMs: 15_000, askMaxMs: 300_000, livePollMs: 15_000, subIdleMs: 45_000, subGoodMs: 30_000, fileMaxMs: 300_000, retryMs: 5000, retryMaxMs: 300_000, healthMs: 300_000, verifyMs: 300_000, catalogMs: 60_000, misses: 5, resendMs: 300_000, abandonMs: 6 * 86_400_000, slowAfterMs: 600_000, slowPollMs: 60_000 }; // abandonMs: 연결기·잇마루의 7일 기한보다 먼저 닫는다
+const TIMING = { tickMs: 2000, pairMs: 3000, stepMs: 3000, pollMs: 1000, quickMs: 180_000, pollMaxMs: 15_000, askMaxMs: 300_000, livePollMs: 15_000, subIdleMs: 45_000, subGoodMs: 30_000, fileMaxMs: 300_000, retryMs: 5000, retryMaxMs: 300_000, sweepMs: 60_000, fileBusyMs: 120_000, healthMs: 300_000, verifyMs: 300_000, catalogMs: 60_000, misses: 5, resendMs: 300_000, abandonMs: 6 * 86_400_000, slowAfterMs: 600_000, slowPollMs: 60_000 }; // abandonMs: 연결기·잇마루의 7일 기한보다 먼저 닫는다
 const TRANSIENT = new Set(['itmaru_unreachable', 'itmaru_busy', 'itmaru_bad_response']);
 const DONE = new Set(['completed', 'failed', 'rejected', 'canceled', 'unknown', 'input_required']); // 더 기다릴 것이 없는 상태. auth_required는 비서 앱의 승인을 기다리는 중(F52)
 // 결정·멈추기를 아직 전하지 못한 것(닿지 않음·바쁨·열쇠 문제) → 다음 차례에 다시 전한다
@@ -319,7 +320,7 @@ export function createAssistants({ store, secrets, url: defaultUrl = DEFAULT_ITM
   const failLink = (l, error) => { log({ event: 'assistant_link', assistant: l.assistant, state: 'failed', error }); return save(l, { state: 'failed', error, nextAt: 0, tries: 0 }); };
   // 잇마루의 연결 상태를 이어온 단계로 옮긴다
   function applyConnection(l, c) {
-    const f = { connectionId: c.connectionId, consentUrl: null, error: null, tries: 0, remoteSettings: c.settings, ...(c.grade !== undefined ? { grade: c.grade } : {}), streaming: c.streaming ? '1' : null, ...(Object.keys(c.capabilities).length ? { capabilities: c.capabilities } : {}) };
+    const f = { connectionId: c.connectionId, consentUrl: null, error: null, tries: 0, remoteSettings: c.settings, ...(c.grade !== undefined ? { grade: c.grade } : {}), streaming: c.streaming ? '1' : null, inputModes: c.inputModes ?? [], ...(Object.keys(c.capabilities).length ? { capabilities: c.capabilities } : {}) };
     if (c.state === 'provisioning') return save(l, { ...f, state: 'connecting', step: 'register', nextAt: Date.now() + T.stepMs });
     if (c.state === 'needs_consent') return save(l, { ...f, state: 'consent', step: 'register', consentUrl: c.consentUrl, nextAt: Date.now() + T.stepMs });
     if (c.state === 'failed') return failLink(save(l, f), 'assistant_setup_failed');
@@ -397,7 +398,7 @@ export function createAssistants({ store, secrets, url: defaultUrl = DEFAULT_ITM
       throw e;
     }
     if (r.state !== 'ready') return applyConnection(l, r);
-    return save(l, { a2aUrl: r.a2aUrl, ...(r.grade !== undefined ? { grade: r.grade } : {}), streaming: r.streaming ? '1' : null, capabilities: std(c) ? l.capabilities : r.capabilities, remoteSettings: r.settings, error: null, tries: 0, nextAt: Date.now() + T.healthMs });
+    return save(l, { a2aUrl: r.a2aUrl, ...(r.grade !== undefined ? { grade: r.grade } : {}), streaming: r.streaming ? '1' : null, inputModes: r.inputModes ?? [], capabilities: std(c) ? l.capabilities : r.capabilities, remoteSettings: r.settings, error: null, tries: 0, nextAt: Date.now() + T.healthMs });
   }
   // 해제 2단계: 잇마루에서 지우고(닿을 때까지) 이어온 기록·열쇠를 지운다. 짝이 이미 끊겼으면 잇마루의 열쇠도 이미 무효다.
   async function removeRemote(l) {
@@ -464,14 +465,14 @@ export function createAssistants({ store, secrets, url: defaultUrl = DEFAULT_ITM
     let v; A.markSent(requestId);
     try {
       if (plain(task, c)) {
-        A.setSent(requestId, { question: job.question, at: Date.now() });
+        A.setSent(requestId, { question: task.participants.length ? job.question : ownText(requestId, job.question), at: Date.now() });
         v = await sendStandard(l, requestId);
         if (!v) return;
       } else if (task.kind === 'collaboration') {
         const others = task.participants.map((id) => A.link(id)).filter(available).map((x) => x.connectionId);
         if (others.length !== task.participants.length) return failed(l, requestId, 'assistant_not_ready');
         v = await withToken(l.userId, (x, token) => client.collaborate(x.base, token, { messageId: requestId, initiatorConnectionId: l.connectionId, participantConnectionIds: others, message: job.question, ...(conv.contextId ? { contextId: conv.contextId } : {}), maxSteps: l.settings.maxSteps }));
-      } else v = await forLink(l, (_, token) => client.sendMessage(l, token, { messageId: requestId, text: job.question, contextId: conv.contextId, taskId: pendingOf(conv, task) }));
+      } else v = await forLink(l, (_, token) => client.sendMessage(l, token, { messageId: requestId, text: ownText(requestId, job.question), files: filesFor(requestId), contextId: conv.contextId, taskId: pendingOf(conv, task) }));
     } catch (e) {
       if (!(e instanceof ItmaruError)) throw e;
       alive();
@@ -497,6 +498,10 @@ export function createAssistants({ store, secrets, url: defaultUrl = DEFAULT_ITM
   // 표준 길로 보내기: 함께 부른 비서가 있으면 먼저 각자에게 묻고, 그 답을 모아 맡은 비서에게 맡긴다. 모두 잇마루를 지나는 실제 A2A 업무다.
   // 번호가 요청에서 정해지므로(요청 ID, 요청 ID_p1…) 다시 불러도 같은 업무를 잇는다.
   // resend=false: 보냈는지 모르는 의뢰는 다시 보내지 않는다(번호를 받은 것만 조회)
+  // 글 없이 파일만 보냈으면 화면에 보이는 "보낸 파일: …"은 비서에게 보내지 않는다
+  const ownText = (requestId, question) => (A.uploads(requestId)[0]?.alone ? '' : question);
+  // 내용을 이미 지웠으면 보내지 않는다(글만 보내 다른 일이 되지 않게)
+  const filesFor = (requestId) => { const f = A.uploadBytes(requestId); if (!f) throw new ItmaruError('assistant_outcome_unknown', { definite: true }); return f; };
   async function sendStandard(l, requestId, { resend = true } = {}) {
     let task = A.task(requestId); const { conversationId } = task;
     if (task.participants.length && !task.sent.text) {
@@ -505,14 +510,24 @@ export function createAssistants({ store, secrets, url: defaultUrl = DEFAULT_ITM
       task = A.task(requestId);
     }
     const conv = A.conv(conversationId);
-    if (!task.sent.text) {
+    if (typeof task.sent.text !== 'string') {
       const heard = task.steps.map((s) => `[${s.name}] ${s.text ? s.text.slice(0, 1500) + (s.text.length > 1500 ? t('assistants.cut') : '') : t('assistants.collab_none', { state: stateWord(s.state) })}`);
       const sent = { ...task.sent, text: heard.length ? t('assistants.collab_final', { question: task.sent.question, answers: heard.join('\n\n') }) : task.sent.question,
         at: heard.length ? Date.now() : task.sent.at, contextId: l.capabilities.multiTurn === 'unsupported' ? null : conv.contextId, taskId: pendingOf(conv, task) };
       A.setSent(requestId, sent); task = A.task(requestId);
     }
-    const { text, contextId, taskId } = task.sent;
-    const send = (ctx) => forLink(l, (c, token) => via(c).sendMessage(l, token, { messageId: requestId, text, contextId: ctx, taskId }));
+    const { text, contextId, taskId } = task.sent; const files = filesFor(requestId);
+    const once1 = (ctx) => forLink(l, (c, token) => via(c).sendMessage(l, token, { messageId: requestId, text, files, contextId: ctx, taskId }));
+    // 잇마루는 큰 요청을 동시에 몇 건만 받는다. 429는 받지 않았다는 답이므로, 파일이 있으면 잠시 기다렸다 같은 번호로 이어 보낸다
+    const send = async (ctx) => {
+      for (const until = Date.now() + T.fileBusyMs; ;) {
+        try { return await once1(ctx); } catch (e) {
+          const wait = Math.min(Math.max((e.retryAfter ?? 1) * 1000, T.pollMs), 30_000);
+          if (!files.length || !(e instanceof ItmaruError) || e.code !== 'itmaru_busy' || Date.now() + wait > until || A.request(requestId)?.stopRequested) throw e;
+          await new Promise((r) => setTimeout(r, wait)); alive();
+        }
+      }
+    };
     try { return await send(contextId); } catch (e) {
       // 이어지는 대화를 받지 않는 비서(실행 전에 분명히 거절): 그렇게 적어 두고 새 대화로 한 번 보낸다
       if (!(e instanceof ItmaruError) || !e.definite || e.code !== 'assistant_unsupported_op' || !contextId || taskId || !std(cred(l.userId))) throw e;
@@ -535,7 +550,7 @@ export function createAssistants({ store, secrets, url: defaultUrl = DEFAULT_ITM
         if (stopped()) { if (s.remoteId) await forLink(p, (c, token) => via(c).cancelTask(p, token, s.remoteId)).catch(() => {}); s.state = 'canceled'; break; }
         try {
           const v = s.remoteId ? await forLink(p, (c, token) => via(c).getTask(p, token, s.remoteId))
-            : await forLink(p, (c, token) => via(c).sendMessage(p, token, { messageId: `${requestId}_p${i + 1}`, text: t('assistants.collab_ask', { name: l.name, question: task.sent.question }) }));
+            : await forLink(p, (c, token) => via(c).sendMessage(p, token, { messageId: `${requestId}_p${i + 1}`, text: t('assistants.collab_ask', { name: l.name, question: task.sent.question }), files: filesFor(requestId) }));
           beat.ok(); s.remoteId = v.remoteId ?? s.remoteId; s.state = v.state;
           if (DONE.has(v.state)) { s.text = v.text; keepFiles(p, task, v); }
           put(); waitingFor(task, steps.some((x) => x.state === 'auth_required'));
@@ -756,9 +771,11 @@ export function createAssistants({ store, secrets, url: defaultUrl = DEFAULT_ITM
     }
   }
 
+  let swept = 0;
   function tick() {
     if (closed) return;
     const now = Date.now();
+    if (now - swept >= T.sweepMs) { swept = now; A.sweepUploads(now - 3600_000); }
     for (const id of store.expireWaits(new Date(now - T.abandonMs).toISOString())) { nextReconcile.delete(id); poke(id); notify(store.requestConversation(id), { type: 'request', requestId: id, status: 'abandoned' }); log({ event: 'assistant_request', status: 'abandoned', code: 'assistant_wait_expired' }); }
     for (const a of A.accounts()) if (a.state === 'pairing' && a.nextAt <= now) once(`acct:${a.userId}`, () => pollAccount(a));
     for (const a of A.accounts()) if ((settleAt.get(a.userId)?.at ?? 0) <= now && secrets.get(nextKey(a.userId))) once(`swap:${a.userId}`, async () => { if (!(await finishKey(a.userId))) { const tries = settleAt.get(a.userId)?.tries ?? 0; settleAt.set(a.userId, { at: Date.now() + backoff(tries), tries: tries + 1 }); } });
@@ -804,6 +821,13 @@ export function createAssistants({ store, secrets, url: defaultUrl = DEFAULT_ITM
       A.addTask({ requestId, linkId: l.linkId, conversationId, participants, askedBy });
       if (room) A.addDelivery(requestId, conversationId, room);
       setImmediate(tick);
+    },
+    // 파일을 받는 비서인가 / 이 종류들을 모두 받는가(F52-k). 보낼 수 있으면 null, 아니면 까닭
+    takesFiles: (hostId) => Boolean(A.link(String(hostId).slice(HOST_PREFIX.length))?.inputModes?.length),
+    refusesFiles(hostId, types, participants = []) {
+      const links = [A.link(String(hostId).slice(HOST_PREFIX.length)), ...participants.map((id) => A.link(id))];
+      if (links.some((l) => !l?.inputModes?.length) || (participants.length && !std(cred(links[0].userId)))) return 'assistant_no_files';
+      return types.every((x) => links.every((l) => takesType(l.inputModes, x))) ? null : 'assistant_file_type';
     },
     // 함께 부른 비서들(대화 ID) → 연결 ID. 하나라도 이 자리에서 쓸 수 없으면 null
     participants(principal, conversationId, list) {

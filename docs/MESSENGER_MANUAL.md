@@ -97,6 +97,7 @@ oauth_config:
       - channels:history
       - groups:history
       - im:history
+      - files:read
       - files:write
 settings:
   event_subscriptions:
@@ -217,6 +218,7 @@ settings:
         - channels:history
         - groups:history
         - im:history
+        - files:read
         - files:write
   settings:
     event_subscriptions:
@@ -302,6 +304,8 @@ settings:
 | 디스코드·슬랙 | ○ | ○ | 끝나면 저절로 옴 |
 | 라인 | ○ | — | 끝나면 저절로 옴 |
 | 카카오톡 | ○ | —(채널 챗봇은 1:1만) | `/last`로 받기 |
+
+비서에게 파일을 보내려면 그 방에 문서·사진·음성·영상을 그대로 보내요(텔레그램·디스코드·슬랙·라인, 한 번에 20MB·10개까지, 카카오톡은 안 돼요). **전에 만든 슬랙 앱**은 **Bot Token Scopes**에 `files:read`를 더하고 다시 설치해요. 비서가 파일을 받지 못하면 한 줄로 알려요.
 
 비서가 만든 파일은 텔레그램·디스코드·슬랙 1:1 방에 첨부로 와요(하나에 50MB까지, 디스코드는 보통 20MB까지). 라인·카카오톡은 봇이 문서 파일을 보낼 수 없어 받을 곳만 한 줄로 알려요. 다른 사람이 있는 방도 기본은 한 줄 안내예요. **전에 만든 슬랙 앱**은 슬랙 앱 설정의 **OAuth & Permissions → Bot Token Scopes**에 `files:write`를 더하고 다시 설치해야 첨부가 와요. 그 전에는 한 줄 안내가 와요. 이어온 웹의 그 답 아래에서 받아요.
 

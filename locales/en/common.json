@@ -17,6 +17,8 @@
   "wait.seconds": "{n} seconds",
   "wait.minutes": "{n} minutes",
   "wait.hours": "{n} hours",
+  "attach.add": "Choose files to send to the assistant",
+  "attach.remove": "Remove {name}",
   "file.get": "Download {name}",
   "file.app": "{name} — get it in the {label} app",
   "file.assistant": "assistant",
