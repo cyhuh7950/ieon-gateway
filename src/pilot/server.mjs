@@ -534,7 +534,7 @@ export function createApp(config) {
     const over = accountOver(conv);
     if (over) { process.stderr.write(JSON.stringify({ ch: 'server', event: 'account_limit', reason: over.reason }) + '\n'); return { status: 429, body: { error: 'account_limit_reached', reason: over.reason, usage: over.usage, limit: over.limit } }; }
     const r = store.submit(principal, conv.conversationId, key, { question, ...(participants.length ? { with: participants } : {}) }, { accountKey: accountKeyOf(conv) });
-    if (r.http === 202 && isAssistant(conv)) assistants.accepted(r.requestId, conv.conversationId, { participants, room: principal.room ?? null });
+    if (r.http === 202 && isAssistant(conv)) assistants.accepted(r.requestId, conv.conversationId, { participants, room: principal.room ?? null, askedBy: conv.guest ? principal.sender : null });
     if (r.http === 202) notify(conv.conversationId, { type: 'request', requestId: r.requestId, status: 'queued' });
     const web = config.publicUrl ?? store.getSetting('web_url')?.value ?? null; // RC3: 작업 열기 링크(공개 주소를 알 때만)
     return r.http === 202 ? { status: 202, body: { requestId: r.requestId, ...(web ? { taskUrl: `${web}/#task=${r.requestId}` } : {}) } } : { status: r.http, body: { error: r.code } };
@@ -1622,13 +1622,13 @@ export function createApp(config) {
         const hostNames = access ? new Map(store.listDevices().map((d) => [d.hostId, d.name])) : null;
         if (access) refreshHubCodex();
         // hubMode: 이 PC가 허브에 연결돼 있어 여기서는 질문을 받지 않음(목록·상단 상태가 카드와 같은 말을 하도록).
-        return json(res, 200, { ...(hubModeOn() ? { hubMode: true } : {}), ...(modePath ? { mode: mode() } : {}), conversations: store.conversations(principal).map((c) => ({
+        return json(res, 200, { ...(hubModeOn() ? { hubMode: true } : {}), ...(modePath ? { mode: mode() } : {}), conversations: [...store.conversations(principal), ...store.guestConversations(principal)].map((c) => ({
           conversationId: c.conversationId, label: labelOf(c), engine: c.engine,
           deviceOnline: online(c.hostId), busy: c.busy, ...(c.connectMode ? { connectMode: c.connectMode } : {}),
           ...(c.heldBy ? { heldBy: c.heldBy } : {}),
           ...(c.newSession ? { newSession: c.newSession } : {}),
           ...(engineReady(c) === undefined ? {} : { engineReady: engineReady(c) }),
-          attention: cardsFor(c, live, principal).length,
+          attention: c.guest ? 0 : cardsFor(c, live, principal).length,
           account: accountOf(c),
           ...(isAssistant(c) && principal.room ? { assistant: assistants.roomView(principal, c.conversationId) } : {}), // PA: 이 방에서 부르는 이름
           staff: staffView(c), // AP-1: AI 직원 이름·역할·아이콘(이름이 없으면 대화 이름)
@@ -1840,8 +1840,8 @@ export function createApp(config) {
         const body = await readJson(req);
         const question = typeof body.question === 'string' ? body.question.trim() : '';
         if (!key || !/^[\w-]{8,64}$/.test(key) || !question || question.length > MAX_QUESTION) return json(res, 400, { error: 'bad_request' });
-        const conv = store.conversations(principal).find((c) => c.conversationId === m[1]);
-        if (!conv) return json(res, 404, { error: 'not_found' });
+        const conv = [...store.conversations(principal), ...store.guestConversations(principal)].find((c) => c.conversationId === m[1]);
+        if (!conv || (conv.guest && body.with !== undefined)) return json(res, 404, { error: 'not_found' }); // F52: 더 허용된 사람은 다른 비서와 함께 부르지 못한다
         // 허브 연결 중(U2)·PC 끊김·엔진 꺼짐·서비스용(SV3)·계정 한도(SV3-b)·동시 질문 수 검사는 askConversation 한 곳에서
         const r = askConversation(principal, conv, key, question, { with: body.with });
         return json(res, r.status, r.body);

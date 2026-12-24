@@ -24,7 +24,7 @@ export function createAssistantRoutes({ assistants, access, store, json, readJso
     }
     if (path === '/v1/assistant-rooms/reserved' && req.method === 'GET') {
       if (!fromMessenger || !principal.bot || !principal.room) { json(res, 403, { error: 'messenger_only' }); return true; }
-      json(res, 200, { assistants: assistants.reserved(principal.room) }); return true;
+      access.sawPerson(principal); json(res, 200, { assistants: assistants.reserved(principal.room) }); return true;
     }
     if (path === '/v1/assistant-deliveries' || path.startsWith('/v1/assistant-deliveries/')) {
       if (!fromMessenger || !principal.bot) { json(res, 403, { error: 'messenger_only' }); return true; }
@@ -44,7 +44,7 @@ export function createAssistantRoutes({ assistants, access, store, json, readJso
     if (principal.appId !== 'app_web' || principal.bot || principal.viaMessenger || appDevice) { json(res, 403, { error: 'admin_only' }); return true; }
     const u = principal.userId;
     if (path === '/v1/assistants') {
-      if (req.method === 'GET') { json(res, 200, { ...assistants.view(u), keyEntry: isAdmin, ...(isAdmin ? { itmaruUrl: assistants.baseUrl(), owners: access.view() } : {}) }); return true; }
+      if (req.method === 'GET') { json(res, 200, { ...assistants.view(u, { people: (roomKey) => access.people(u, roomKey) }), keyEntry: isAdmin, ...(isAdmin ? { itmaruUrl: assistants.baseUrl(), owners: access.view() } : {}) }); return true; }
       if (req.method === 'POST') { const r = await assistants.connect(u, String((await readJson(req)).assistant ?? '')); reply(res, r, r.link && { linkId: r.link.linkId }); return true; }
     }
     if (path === '/v1/assistants/account') {
@@ -62,10 +62,11 @@ export function createAssistantRoutes({ assistants, access, store, json, readJso
       if (v) store.setSetting('itmaru.url', validBaseUrl(v)); else store.deleteSetting('itmaru.url');
       json(res, 200, { itmaruUrl: assistants.baseUrl() }); return true;
     }
-    const m = path.match(/^\/v1\/assistants\/([0-9a-f]{16})(?:\/(retry|rooms))?$/);
+    const m = path.match(/^\/v1\/assistants\/([0-9a-f]{16})(?:\/(retry|rooms|guests))?$/);
     if (m) {
       if (req.method === 'POST' && m[2] === 'retry') { reply(res, await assistants.retry(u, m[1])); return true; }
       if (req.method === 'PUT' && m[2] === 'rooms') { const b = await readJson(req); reply(res, assistants.setRoom(u, m[1], String(b.roomKey ?? ''), b.on === true)); return true; }
+      if (req.method === 'PUT' && m[2] === 'guests') { const b = await readJson(req); const room = String(b.roomKey ?? ''); const id = String(b.senderId ?? ''); reply(res, assistants.setGuest(u, m[1], room, id, b.on === true, () => access.canInvite(u, room, id))); return true; }
       if (req.method === 'PUT' && !m[2]) { reply(res, await assistants.saveSettings(u, m[1], await readJson(req))); return true; }
       if (req.method === 'DELETE' && !m[2]) { reply(res, assistants.disconnect(u, m[1])); return true; }
     }

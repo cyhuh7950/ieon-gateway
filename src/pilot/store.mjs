@@ -3,7 +3,7 @@ import { t as i18nT, normLang } from '../i18n/index.mjs';
 import { DatabaseSync } from 'node:sqlite';
 import { createHash, randomUUID } from 'node:crypto';
 import { STATUS, RELEASING, EngineError, STOP_UNSUPPORTED } from './contracts.mjs';
-import { canAccess, sessionKey } from './guard.mjs';
+import { canAccess, isGuest, sessionKey } from './guard.mjs';
 import { NEW_ENGINES, SESSION_STATES, resolveProfile, validateName, workspacePath, appAllowed } from './new-sessions.mjs';
 import { PLATFORMS, DEFAULT_BOT, validBotId, validCallName, normalizeCallName, botAppId, BOT_SCOPES } from './bots.mjs';
 import { createAssistantStore, ASSISTANT_ENGINE } from './assistant-store.mjs';
@@ -314,7 +314,7 @@ export function openStore(path) {
     assistants,
     submit(principal, conversationId, key, payload, { prefix = null, roomId = null, accountKey = null } = {}) {
       const b = binding(conversationId);
-      if (!canAccess(principal, b)) return { http: 404, code: 'not_found' };
+      if (!canAccess(principal, b) && !isGuest(principal, b)) return { http: 404, code: 'not_found' };
       // 새 세션은 첫 질문 때 연결부가 엔진 세션을 만든다(Codex N1, Claude N2: 채널이 아닌 claude_cli 엔진).
       const ns = newSession(conversationId);
       const payloadHash = hash(payload);
@@ -583,6 +583,12 @@ export function openStore(path) {
       return Boolean(row.stop_requested_at) && [STATUS.dispatching, STATUS.running].includes(row.status);
     },
 
+    // F52: 이 방에서 더 허용된 비서 대화(의뢰만). 막힌 이유 같은 주인의 사정은 싣지 않는다
+    guestConversations(principal) {
+      if (!principal.room) return [];
+      return db.prepare('SELECT conversation_id FROM assistant_rooms WHERE room_key = ? ORDER BY created_at').all(principal.room).map((r) => binding(r.conversation_id)).filter((b) => isGuest(principal, b))
+        .map((b) => ({ conversationId: b.conversationId, label: b.label, engine: b.engine, hostId: b.hostId, sessionRef: b.sessionRef, guest: true, busy: Boolean(db.prepare('SELECT 1 FROM locks WHERE session_key = ?').get(sessionKey(b))) }));
+    },
     conversations(principal) {
       return db.prepare('SELECT conversation_id FROM bindings ORDER BY rowid').all()
         .map((r) => binding(r.conversation_id))
@@ -857,7 +863,8 @@ export function openStore(path) {
 
     getRequest(principal, requestId) {
       const row = request(requestId);
-      if (!row || !canAccess(principal, binding(row.conversation_id))) return null;
+      const b = row && binding(row.conversation_id);
+      if (!b || !(canAccess(principal, b) || (isGuest(principal, b) && assistants.task(row.request_id)?.askedBy === principal.sender))) return null;
       return view(row);
     },
 

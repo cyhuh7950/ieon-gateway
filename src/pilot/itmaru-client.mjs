@@ -21,6 +21,20 @@ export function validBaseUrl(raw) {
 const sameOrigin = (raw, base) => { try { return new URL(raw).origin === base ? String(raw) : null; } catch { return null; } };
 const webUrl = (raw) => { try { const u = new URL(raw); return u.protocol === 'https:' || (u.protocol === 'http:' && LOOPBACK.has(u.hostname)) ? u.href : null; } catch { return null; } };
 
+// 카드의 선택 확장 "비서 등급"(잇마루 연결기가 정함). 모르는 값·형식이 틀린 값은 버리고 null로 둔다 — 부르는 쪽은 null을 "확인 안 됨"으로 본다.
+const GRADE_URI = 'https://itmaru.sinsan.kr/a2a/extensions/assistant-grade/v1';
+export function gradeOf(card) {
+  const list = card?.capabilities?.extensions; const x = (Array.isArray(list) ? list : []).find((e) => e?.uri === GRADE_URI)?.params;
+  if (!x || typeof x !== 'object') return null;
+  const rows = (Array.isArray(x.features) ? x.features : []).slice(0, 50).filter((v) => text(v?.name, 100));
+  const once = (v) => typeof v === 'string' && /^[a-z][a-z0-9-]{0,39}$/.test(v) && rows.filter((o) => o.id === v).length === 1; // 같은 id가 둘이면 어느 쪽도 믿지 않는다
+  const features = rows.map((v) => ({ id: once(v.id) ? v.id : null, name: text(v.name, 100), state: ['confirmed', 'unverified', 'unsupported'].includes(v.state) ? v.state : 'unverified', reason: text(v.reason, 500) }));
+  const grade = ['checking', 'realtime', 'delayed', 'unsupported'].includes(x.grade) ? x.grade : null;
+  if (!grade && !features.length) return null;
+  return { grade, expectedWaitSeconds: Number.isInteger(x.expectedWaitSeconds) && x.expectedWaitSeconds > 0 && x.expectedWaitSeconds <= 2_592_000 ? x.expectedWaitSeconds : null,
+    measuredAt: typeof x.measuredAt === 'string' && x.measuredAt.length <= 40 && Date.parse(x.measuredAt) ? x.measuredAt : null, reason: text(x.reason, 500), features };
+}
+
 const caps = (c) => Object.fromEntries(Object.entries(c && typeof c === 'object' ? c : {}).filter(([k, v]) => /^\w{1,40}$/.test(k) && CAP.has(v)).slice(0, 30));
 const settingDef = ({ key, label, type, options, default: value }) => ({ key, label: text(label, 60) ?? key, type, default: value ?? null,
   ...(type === 'select' ? { options: (Array.isArray(options) ? options : []).slice(0, 20).map((o) => ({ value: String(o.value), label: text(o.label, 60) ?? String(o.value) })) } : {}) });
@@ -122,8 +136,16 @@ export function createItmaruClient({ timeoutMs = 30_000, fetchFn = fetch } = {})
     const i = (Array.isArray(c?.supportedInterfaces) ? c.supportedInterfaces : []).find((x) => x?.protocolBinding === 'JSONRPC' && /^1\./.test(String(x.protocolVersion ?? '')));
     const a2aUrl = i && sameOrigin(i.url, new URL(url).origin);
     if (!text(c?.name, 60) || !a2aUrl) throw new ItmaruError('a2a_bad_card', { definite: true });
-    return { name: text(c.name, 60), a2aUrl };
+    return { name: text(c.name, 60), a2aUrl, grade: gradeOf(c) };
   };
+  // 목록의 카드에서 등급을 읽는다(한 번에 5개, 모두 합쳐 10초까지). 읽지 못한 카드는 grade 없이 둔다(null은 "등급을 밝히지 않음")
+  async function readGrades(items, token) {
+    const queue = [...items]; let timer;
+    const worker = async () => { for (let it = queue.shift(); it; it = queue.shift()) { try { it.grade = (await card(it.cardUrl, token)).grade; } catch (e) { if (!(e instanceof ItmaruError)) throw e; } } };
+    const work = Promise.all(Array.from({ length: 5 }, worker)); work.catch(() => {});
+    try { await Promise.race([work, new Promise((r) => { timer = setTimeout(r, 10_000); })]); } finally { clearTimeout(timer); queue.length = 0; }
+    return items.map((it) => ({ ...it }));
+  }
   const standardRpc = async (link, token, params) => { const v = await sendA2a(link, token, params); return { ...v, approval: null, approvalResults: [] }; };
   const standard = {
     async catalog(base, token) {
@@ -132,12 +154,12 @@ export function createItmaruClient({ timeoutMs = 30_000, fetchFn = fetch } = {})
       if (r.status !== 404 && r.status !== 405) {
         const list = check(r)?.cards;
         if (!Array.isArray(list)) throw new ItmaruError('itmaru_bad_response');
-        return list.slice(0, 50).map((c) => item(c, sameOrigin(c?.url, base), 'itmaru_a2a')).filter((c) => c.cardUrl && c.name);
+        return readGrades(list.slice(0, 50).map((c) => item(c, sameOrigin(c?.url, base), 'itmaru_a2a')).filter((c) => c.cardUrl && c.name), token);
       }
       const url = `${base}/.well-known/agent-card.json`;
-      try { return [item(await card(url, token), url, 'a2a')]; } catch (e) { if (e.code === 'assistant_gone') throw new ItmaruError('a2a_no_card', { definite: true }); throw e; }
+      try { const c = await card(url, token); return [{ ...item(c, url, 'a2a'), grade: c.grade }]; } catch (e) { if (e.code === 'assistant_gone') throw new ItmaruError('a2a_no_card', { definite: true }); throw e; }
     },
-    connection: async (base, token, cardUrl) => ({ connectionId: cardUrl, state: 'ready', consentUrl: null, a2aUrl: (await card(cardUrl, token)).a2aUrl, primaryContextId: null, capabilities: {}, settings: {} }),
+    async connection(base, token, cardUrl) { const c = await card(cardUrl, token); return { connectionId: cardUrl, state: 'ready', consentUrl: null, a2aUrl: c.a2aUrl, grade: c.grade, primaryContextId: null, capabilities: {}, settings: {} }; },
     credential: async (base, token) => token,
     findConnection: async () => null, remove: async () => {}, unpair: async () => {}, retry: async () => {},
     sendMessage: standardRpc,

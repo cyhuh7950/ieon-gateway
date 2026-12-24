@@ -403,6 +403,7 @@ export function createBridge(opts) {
       if (!la) return send(t('messenger.stop.none'));
       if (la.askedBy !== String(m.userId) && !isOwner(m)) return send(t('messenger.stop.not_allowed'));
       const r = await opts.api({ method: 'POST', path: `/v1/requests/${la.requestId}/stop` });
+      if (la.assistant && r.status === 404) return send(t('messenger.stop.not_allowed'));
       if (r.status === 200) return send(t('messenger.stop.cancelled', { label: la.label }));
       if (r.status === 202) return send(t('messenger.stop.stopping', { label: la.label }));
       if (r.body?.error === 'stop_unsupported') return send(t('messenger.stop.unsupported', { label: la.label }));
@@ -415,11 +416,12 @@ export function createBridge(opts) {
       // PA: 메신저를 다시 켠 뒤에도 비서의 마지막 답은 서버 장부에서 찾는다
       if (!la && here.length) { const r = await opts.api({ method: 'GET', path: '/v1/assistant-deliveries/last' }); if (r.status === 200) la = { requestId: r.body.requestId, label: r.body.name ?? '', assistant: true }; }
       if (!la) return send(t('messenger.last.none'));
-      const s = (await opts.api({ method: 'GET', path: `/v1/requests/${la.requestId}` })).body ?? {};
+      const got = await opts.api({ method: 'GET', path: `/v1/requests/${la.requestId}` }); const s = got.body ?? {};
+      if (la.assistant && got.status === 404) return send(t('messenger.last.none')); // F52: 이 방에서 남이 부른 비서의 답
       if (s.status === 'completed' && la.assistant) {
-        const got = (await mark(la.requestId, 'sending')).status === 200; // 아직 안 보낸 답이면 장부도 끝낸다(늦은 답이 또 오지 않게)
+        const held = (await mark(la.requestId, 'sending')).status === 200; // 아직 안 보낸 답이면 장부도 끝낸다(늦은 답이 또 오지 않게)
         const ok = await deliver(m, send, { label: la.label }, la.requestId, s.answer);
-        if (got) await mark(la.requestId, ok ? 'delivered' : 'failed');
+        if (held) await mark(la.requestId, ok ? 'delivered' : 'failed');
         return ok;
       }
       if (s.status === 'completed') return deliver(m, send, { label: la.label }, la.requestId, s.answer);
