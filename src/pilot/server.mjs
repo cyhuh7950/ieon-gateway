@@ -12,6 +12,7 @@ import { openStore } from './store.mjs';
 import { loadNewSessionsConfig, removeWorkspace } from './new-sessions.mjs';
 import { botAppId, botApps, tokenEnvNames } from './bots.mjs';
 import { createAssistants, isAssistant } from './assistants.mjs';
+import { createHandover } from './assistant-handover.mjs';
 import { createAssistantRoutes, roomOf } from './assistants-http.mjs';
 import { createAssistantSecrets } from './assistant-secrets.mjs';
 import { isAssistantHost } from './assistant-store.mjs';
@@ -261,6 +262,9 @@ export function createApp(config) {
   // PA: 개인비서(잇마루) 연결·질문 실행. 열쇠는 DB 옆 비밀 파일에만.
   const assistants = createAssistants({ store, secrets: createAssistantSecrets(config.itmaruSecretsFile ?? join(dirname(config.dbPath), 'itmaru-credentials.json')),
     url: config.itmaruUrl, timing: config.assistantTiming, notify, approvalTtl: () => approvalTtl(), log: (e) => process.stderr.write(JSON.stringify({ ch: 'server', ...e }) + '\n') });
+  // F52: 잇마루 운영자 명령이 보호 폴더로 넘기는 가입자 열쇠(설정이 있을 때만)
+  const handover = config.itmaruHandoverDir ? createHandover({ dir: config.itmaruHandoverDir, assistants, pollMs: config.assistantTiming?.handoverMs, log: (e) => process.stderr.write(JSON.stringify({ ch: 'server', ...e }) + '\n'),
+    resolveUser: (u) => (u === 'admin' ? adminUserId : store.user(u)?.status === 'approved' ? u : null) }) : null;
   // AP-4b 휴대폰 알림: 웹 설정에 서비스 계정 키가 있으면 같은 새 소식으로 그 대화 주인의 앱 기기에 원문 없는 알림을 보낸다.
   const pusher = config.pusher ?? createPusher({ log: (x) => process.stderr.write(JSON.stringify({ ch: 'server', ...x }) + '\n') });
   // 웹 알림(탭을 닫아도): 키는 처음 쓸 때 허브가 스스로 만든다
@@ -1973,7 +1977,7 @@ export function createApp(config) {
     listen: (port) => new Promise((r) => server.listen(port, '127.0.0.1', () => r(server.address().port))),
     hubLink, localConnector, mode,
     runSchedules, // 시험용(시계를 넘겨 바로 실행)
-    close: () => new Promise((r) => { clearInterval(cleanupTimer); if (scheduleTimer) clearInterval(scheduleTimer); assistants.close(); relay?.close(); hubLink?.close(); localConnector?.stop(); extra.forEach((s2) => s2.close()); server.close(() => { store.close(); r(); }); }),
+    close: () => new Promise((r) => { clearInterval(cleanupTimer); if (scheduleTimer) clearInterval(scheduleTimer); handover?.close(); assistants.close(); relay?.close(); hubLink?.close(); localConnector?.stop(); extra.forEach((s2) => s2.close()); server.close(() => { store.close(); r(); }); }),
   };
 }
 

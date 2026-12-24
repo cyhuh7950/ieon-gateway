@@ -12,16 +12,16 @@ export async function until(fn, ms = 6000) {
   const end = Date.now() + ms;
   for (;;) { const v = await fn(); if (v) return v; if (Date.now() > end) throw new Error('timeout: ' + fn.toString().slice(0, 160)); await new Promise((r) => setTimeout(r, 15)); }
 }
-const TIMING = { tickMs: 20, pairMs: 20, stepMs: 20, pollMs: 20, pollMaxMs: 60, retryMs: 20, retryMaxMs: 100, healthMs: 60_000, misses: 3 };
+const TIMING = { tickMs: 20, pairMs: 20, stepMs: 20, pollMs: 20, pollMaxMs: 60, retryMs: 20, retryMaxMs: 100, healthMs: 60_000, misses: 3, handoverMs: 20 };
 
-export async function world(t, { fake: fakeOpts, timing, members = [], start = () => startFakeItmaru(fakeOpts) } = {}) {
+export async function world(t, { fake: fakeOpts, timing, members = [], config: more = () => ({}), start = () => startFakeItmaru(fakeOpts) } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'ieon-pa-'));
   const fake = await start();
   const config = { dbPath: join(dir, 'pilot.db'), itmaruUrl: fake.url, assistantTiming: { ...TIMING, ...timing }, schedulesOff: true,
     users: [{ tokenSha256: sha('web'), userId: 'u_sinsan', appId: 'app_web' }, { tokenSha256: sha('msg'), userId: 'u_sinsan', appId: 'app_messenger' },
       ...members.map((u) => ({ tokenSha256: sha(`web:${u}`), userId: u, appId: 'app_web' }))],
     devices: [{ tokenSha256: sha('dev'), hostId: 'h_sinsan' }],
-    bindings: [{ conversationId: 'c_codex', ownerUserId: 'u_sinsan', appIds: ['app_web', 'app_messenger'], hostId: 'h_sinsan', engine: 'codex_thread', sessionRef: 'ref-codex' }] };
+    bindings: [{ conversationId: 'c_codex', ownerUserId: 'u_sinsan', appIds: ['app_web', 'app_messenger'], hostId: 'h_sinsan', engine: 'codex_thread', sessionRef: 'ref-codex' }], ...more(dir) };
   let app; let base;
   const boot = async () => { app = createApp(config); base = `http://127.0.0.1:${await app.listen(0)}`; };
   await boot();

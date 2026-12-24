@@ -140,6 +140,18 @@ export function createAssistants({ store, secrets, url: defaultUrl = DEFAULT_ITM
     setImmediate(tick);
     return { http: 200, count: list.length };
   }
+  // 운영자가 보호 폴더로 넘긴 열쇠(F52): 옛 열쇠로 나간 요청이 모두 끝난 뒤에 돌아온다 → 그 뒤에는 잇마루가 옛 열쇠를 회수해도 된다
+  async function takeKey(userId, raw, credentialId) {
+    if (credentialOf(userId) === credentialId) return { http: 200, count: catalogs.get(userId)?.list?.length ?? null }; // 저장한 뒤 꺼졌다 켜짐
+    const before = cred(userId)?.token;
+    const r = await useKey(userId, raw, { credentialId });
+    if (r.http === 200 && before && before !== cred(userId)?.token) await idle(before);
+    alive();
+    return r;
+  }
+  const credentialOf = (userId) => (paired(userId) ? A.account(userId).credentialId : null);
+  // 이 열쇠들 가운데 하나를 쓰고 있는 다른 사람이 있나(한 호출자를 둘이 쓰지 않게)
+  const heldByOther = (userId, ids) => A.accounts().some((a) => a.userId !== userId && ids.includes(credentialOf(a.userId)));
   // 카드 이름으로 다섯 비서를 알아본다. 그 밖의 카드도 그 이름 그대로 고를 수 있다.
   function identify(cards) {
     const words = (s) => String(s ?? '').toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
@@ -587,7 +599,7 @@ export function createAssistants({ store, secrets, url: defaultUrl = DEFAULT_ITM
   const own = (userId, linkId) => { const l = A.link(linkId); return l && l.userId === userId ? l : null; };
 
   return {
-    tick, poke, pokeAll, available: (hostId) => available(A.link(String(hostId).slice(HOST_PREFIX.length))), isAssistantHost, startAccount, useKey, idle, baseUrl,
+    tick, poke, pokeAll, available: (hostId) => available(A.link(String(hostId).slice(HOST_PREFIX.length))), isAssistantHost, startAccount, useKey, takeKey, credentialOf, heldByOther, idle, baseUrl,
     // 이 대화를 이 메신저 방에서 볼 때 붙는 정보(부르는 이름·방 종류)
     roomView(principal, conversationId) {
       const g = principal.room ? A.roomGrant(principal.room, conversationId) : null; const l = g && A.link(g.linkId);
