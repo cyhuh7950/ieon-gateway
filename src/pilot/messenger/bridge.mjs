@@ -186,8 +186,9 @@ export function createBridge(opts) {
     return r.status === 200 ? r.body.conversations : null;
   }
   // F52: 이 방에 더한 비서 가운데 보낸 사람이 볼 수 없는 것들. 읽지 못하면 null
-  async function hiddenAssistants(visible) {
-    const r = visible && await opts.api({ method: 'GET', path: '/v1/assistant-rooms/reserved' }).catch(() => null);
+  async function hiddenAssistants(m, visible) {
+    const name = String(m.userName ?? m.name ?? '').slice(0, 100).toWellFormed(); // 잘린 이모지가 있어도 글을 놓치지 않게
+    const r = visible && await opts.api({ method: 'GET', path: '/v1/assistant-rooms/reserved', ...(name ? { headers: { 'x-ieon-sender-name': encodeURIComponent(name) } } : {}) }).catch(() => null);
     return r?.status === 200 && Array.isArray(r.body?.assistants) ? r.body.assistants.filter((a) => !visible.some((c) => a.conversationIds.includes(c.conversationId))) : null;
   }
   // 볼 수 없는 비서를 부른 글, 그 비서에 묶인 방의 글, 그 비서가 받은 마지막 의뢰를 건드리는 명령은 답 없이 버린다(비서가 있다는 것도 알리지 않는다).
@@ -333,7 +334,7 @@ export function createBridge(opts) {
     }
     if (!allowed(m)) return; // 허용되지 않은 발신자에게는 아무것도 하지 않는다.
     // F52: 방 알림·자동 연결·명령보다 먼저. 단체방에서 확인하지 못하면 답하지 않는다(1:1은 아래의 안내대로).
-    const hidden = await hiddenAssistants(await visible());
+    const hidden = await hiddenAssistants(m, await visible());
     if (hidden ? notForSender(m, text, m.called || call.called, await load(), hidden) : m.isGroup) return;
     lastSend.set(roomKey(m), send);
     { const k = roomKey(m); const addr = { chatId: String(m.chatId), ...(m.threadKey ? { threadKey: String(m.threadKey) } : {}), ...(routes[k]?.grants ? { grants: routes[k].grants } : {}), ...(routes[k]?.prev ? { prev: routes[k].prev } : {}) };

@@ -34,7 +34,7 @@ export function createAssistantAccess({ store, adminUserId, ownerCandidates }) {
     // 그 방에서 더 허용할 수 있는 사람: 봇이 받는 사람 가운데 주인이 아닌 사람. 목록으로는 그 방에서 본 사람만 보인다(봇의 다른 사용자를 알리지 않음)
     canInvite: (userId, roomKey, senderId) => { const [platform, botId] = splitRoom(roomKey); return allowed(platform, botId).includes(senderId) && !isSelf(userId, platform, senderId); },
     people(userId, roomKey) { return store.assistants.people(roomKey).filter((id) => this.canInvite(userId, roomKey, id)); },
-    sawPerson(principal) { const { bot, room, sender } = principal; if (sender && store.assistants.roomLinks(room).length && allowed(bot.platform, bot.botId).includes(sender)) store.assistants.sawPerson(room, sender); },
+    sawPerson(principal, name) { const { bot, room, sender } = principal; if (sender && store.assistants.roomLinks(room).length && allowed(bot.platform, bot.botId).includes(sender)) store.assistants.sawPerson(room, sender, name); },
     view: () => [...new Set(store.listBots().filter((b) => b.enabled).map((b) => b.platform))].map((platform) => ({ platform, senderId: ownerSender(platform), choices: choices(platform) })),
     chooseOwner(platform, senderId) {
       if (!choices(platform).includes(senderId)) return { http: 400, code: 'owner_not_allowed' };

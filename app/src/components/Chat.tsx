@@ -4,10 +4,11 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { RETRYABLE, newKey, type Card, type Client, type Conversation } from "../lib/api";
 import { ROOM_ERR, staffName } from "../lib/rooms";
 import { ENGINE, errText } from "../lib/texts";
+import { failText, progressOf } from "../lib/wait";
 import { Avatar, BLOCKING, CardView, Composer, codeOf, type OnEvent } from "./common";
 import { LiveBar, MicButton, ReadButton, SpeakerToggle, useAutoRead, useVoice } from "./Voice";
 
-type Item = { id: string; question: string; key: string; requestId?: string; state: "sending" | "queued" | "done" | "failed" | "unknown" | "rejected" | "stopped"; stopping?: boolean; answer?: string; errorCode?: string | null; retried?: boolean; voice?: boolean };
+type Item = { id: string; question: string; key: string; requestId?: string; state: "sending" | "queued" | "done" | "failed" | "unknown" | "rejected" | "stopped" | "abandoned"; stopping?: boolean; waiting?: boolean; canStopWaiting?: boolean; reason?: string | null; answer?: string; errorCode?: string | null; retried?: boolean; voice?: boolean };
 
 export function ChatScreen({ api, conv: conv0, onBack, onEvent, onLost }: { api: Client; conv: Conversation; onBack: () => void; onEvent: OnEvent; onLost: () => void }) {
   const [conv, setConv] = useState(conv0);
@@ -42,10 +43,7 @@ export function ChatScreen({ api, conv: conv0, onBack, onEvent, onLost }: { api:
     if (!it) return;
     try {
       const r = await api.request(requestId);
-      if (r.status === "completed") patch(it.key, { state: "done", answer: r.answer ?? "" });
-      else if (r.status === "failed") patch(it.key, { state: "failed", errorCode: r.errorCode });
-      else if (r.status === "unknown") patch(it.key, { state: "unknown", errorCode: r.errorCode });
-      else if (r.status === "cancelled") patch(it.key, { state: "stopped" });
+      patch(it.key, progressOf(r));
       if (r.status !== "queued") loadCards();
     } catch (x) { fail(x); }
   }, [api, loadCards, fail]);
@@ -85,9 +83,11 @@ export function ChatScreen({ api, conv: conv0, onBack, onEvent, onLost }: { api:
     if (!it.requestId) return;
     patch(it.key, { stopping: true });
     try { const s = await api.stop(it.requestId); if (s === "cancelled") patch(it.key, { state: "stopped" }); }
-    catch (x) { patch(it.key, { stopping: false }); const c = codeOf(x); setNote(c === "stop_unsupported" ? t('app.chat.14') : c === "not_running" ? t('app.chat.15') : errText(c)); }
+    catch (x) { const c = codeOf(x); patch(it.key, { stopping: false, ...(c === "stop_waiting_offered" ? { canStopWaiting: true } : {}) }); setNote(c === "stop_unsupported" ? t('app.chat.14') : c === "not_running" ? t('app.chat.15') : errText(c)); }
     refresh(it.requestId);
   };
+  // F52: 비서를 그만 기다리기(되돌릴 수 없어 한 번 묻는다)
+  const quit = async (requestId: string) => { if (!confirm(t('common.wait.ask'))) return; try { await api.stopWaiting(requestId); } catch (x) { fail(x); } loadCards(); refresh(requestId); };
   const review = async (requestId: string, executed: boolean) => { try { await api.review(requestId, executed); } catch (x) { fail(x); } loadCards(); refresh(requestId); };
   // V2 실시간 대화(가)의 ask_session: 일반 질문으로 보내고(🎤 표시) 요청 번호를 돌려준다. 처리 중이면 busy
   voiceAsk.current = async (question: string) => {
@@ -117,19 +117,20 @@ export function ChatScreen({ api, conv: conv0, onBack, onEvent, onLost }: { api:
           <div key={it.id} className="turn">
             <p className="bubble me">{it.voice && <span className="via">{t('app.chat.2')}</span>}{it.question}</p>
             {it.state === "sending" && <p className="bubble ai muted">{t('app.chat.3')}</p>}
-            {it.state === "queued" && <div className="ai-wrap"><p className="bubble ai muted">{it.stopping ? t('app.chat.18') : t('app.chat.19')}</p>{!it.stopping && <button className="small" onClick={() => stop(it)}>{t('app.chat.4')}</button>}</div>}
+            {it.state === "queued" && <div className="ai-wrap"><p className="bubble ai muted">{it.waiting ? t('common.wait.approval') : it.stopping && !it.canStopWaiting ? t('app.chat.18') : t('app.chat.19')}</p>{it.canStopWaiting && it.requestId ? <button className="small" onClick={() => quit(it.requestId!)}>{t('common.wait.stop')}</button> : !it.stopping && <button className="small" onClick={() => stop(it)}>{t('app.chat.4')}</button>}</div>}
             {it.state === "stopped" && <p className="bubble ai muted">{t('app.chat.5')}</p>}
+            {it.state === "abandoned" && <p className="bubble ai muted">{t('common.wait.stopped')}</p>}
             {it.state === "done" && <div className="ai-wrap"><p className="bubble ai">{it.answer}</p><ReadButton v={v} text={it.answer ?? ""} /></div>}
             {it.state === "unknown" && <p className="bubble ai warn">{t('app.chat.23')}</p>}
             {(it.state === "failed" || it.state === "rejected") && (
               <div className="bubble ai err">
-                <p>{errText(it.errorCode)}</p>
+                <p>{failText(it.errorCode, it.reason)}</p>
                 {RETRYABLE.has(it.errorCode ?? "") && !it.retried && <button className="small" onClick={() => retry(it)}>{t('app.chat.6')}</button>}
               </div>
             )}
           </div>
         ))}
-        {cards.map((c, i) => <CardView key={c.approvalId ?? c.kind + i} c={c} decide={decide} review={review} />)}
+        {cards.map((c, i) => <CardView key={c.approvalId ?? c.kind + i} c={c} decide={decide} review={review} quit={quit} />)}
         {note && <p className="note err" role="alert">{note}</p>}
         <div ref={endRef} />
       </section>

@@ -60,15 +60,16 @@ export type Conversation = {
 };
 export type Card = { kind: string; approvalId?: string; approvalKind?: string; summary?: string; cwd?: string; expiresAt?: string; requestId?: string; status?: string; errorCode?: string | null; engine?: string;
   n?: number | null; state?: string; agent?: string | null; exitCode?: number | null; // RC1: 승인 번호·상태(승인됨→실행 중→완료/실패/결과 불명)·AI 직원
+  canStopWaiting?: boolean; // F52
   resume?: { verdict: string; sameSession: boolean; historyKept: boolean } }; // RC4: 확인 필요 질문의 그때·지금 세션
 export type Message = { requestId: string; question: string; answer: string };
-export type RequestView = { requestId: string; status: string; errorCode: string | null; answer: string | null };
+export type RequestView = { requestId: string; status: string; errorCode: string | null; answer: string | null; waiting?: string | null; canStopWaiting?: boolean; reason?: string | null }; // F52: 비서 앱 승인 대기·그만두기 가능·비서가 알린 이유
 // V2 OpenAI 음성
 export type VoiceConfig = { mode: "device" | "openai_turn" | "openai_live"; configured: boolean; live: boolean; turn: boolean; dictate?: boolean; reason: string | null; remainingSec: number; hubMode?: boolean };
 export type LiveStart = { liveId: string; clientSecret: string; callUrl: string; tickSec: number; idleSec: number; maxSec: number; remainingSec: number };
 // RC3 작업 화면
 export type Task = { requestId: string; conversationId: string; label: string; icon: string | null; engine: string; status: string; errorCode: string | null;
-  stopRequested: boolean; createdAt: string | null; updatedAt: string | null; canStop: boolean; pendingApprovals: number; preview: string };
+  stopRequested: boolean; createdAt: string | null; updatedAt: string | null; canStop: boolean; pendingApprovals: number; preview: string; waiting?: string | null; canStopWaiting?: boolean; reason?: string | null };
 export type TaskApproval = { approvalId: string; n: number | null; kind: string; summary: string; cwd: string | null; state: string; exitCode: number | null; decidedAt: string | null };
 export type Resume = { known: boolean; verdict?: string; sameSession?: boolean; sameEngine?: boolean; sameHost?: boolean; historyKept?: boolean; deviceOnline?: boolean; then?: { engine: string }; now?: { engine: string } };
 export type TaskDetail = Task & { question: string; answer: string | null; approvals: TaskApproval[]; resume?: Resume | null };
@@ -106,6 +107,8 @@ export function client(conn: Conn, f: Fetch = fetch) {
     pushState: async (state: string) => call("/v1/app/push-state", { method: "POST", body: JSON.stringify({ state }) }),
     // RC2: 이 질문만 멈추기 — cancelled(대기 중이라 바로 취소) 또는 stopping(실행 중, 엔진이 멈춘 것을 확인하면 중지됨)
     stop: async (requestId: string): Promise<string> => (await call(`/v1/requests/${encodeURIComponent(requestId)}/stop`, { method: "POST", body: "{}" })).status,
+    // F52: 비서의 답을 그만 기다리기(비서는 계속할 수 있음)
+    stopWaiting: async (requestId: string): Promise<void> => { await call(`/v1/requests/${encodeURIComponent(requestId)}/stop-waiting`, { method: "POST", body: "{}" }); },
     // AP-5a: 이 기기 연결 끊기(서버에서 이 기기 열쇠를 지움 — 끊은 뒤엔 401)
     // AP-5a: 이 대화의 서버 보관 기록(질문·답) 지우기 — 원래 엔진 세션 기록은 그대로
     deleteMessages: async (id: string) => call(`/v1/conversations/${encodeURIComponent(id)}/messages`, { method: "DELETE" }),

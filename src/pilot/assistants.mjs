@@ -727,6 +727,7 @@ export function createAssistants({ store, secrets, url: defaultUrl = DEFAULT_ITM
       A.setGuest(roomKey, linkId, senderId, true); return { http: 200 };
     },
     view(userId, { people = () => [] } = {}) {
+      const named = (roomKey) => (senderId) => ({ senderId, name: A.personName(roomKey, senderId) });
       const list = catalog(userId); const acc = A.account(userId); const links = A.links(userId);
       const ids = [...new Set([...ASSISTANTS, ...(list ?? []).map((x) => x.assistant), ...links.map((l) => l.assistant)])];
       return {
@@ -737,7 +738,7 @@ export function createAssistants({ store, secrets, url: defaultUrl = DEFAULT_ITM
           return { assistant: id, grade, checkRequests: cred(userId) && !std(cred(userId)) ? 1 : featureOf({ grade }, 'multi-turn') === 'unsupported' ? 1 : 2, name: l?.name ?? (ASSISTANTS.includes(id) ? t(`assistants.name.${id}`) : item?.name ?? id), status: item?.status ?? (list ? 'unsupported' : 'unknown'), reason: item?.reason ?? (list && !item && std(cred(userId)) ? t('assistants.not_registered') : null),
             path: item?.path ?? l?.path ?? null, capabilities: { ...item?.capabilities, ...l?.capabilities }, settings: item?.settings ?? [],
             link: l ? { linkId: l.linkId, state: l.state === 'ready' && !available(l) ? 'paused' : l.state, step: l.step, waiting: l.error === WAIT_APPROVAL ? 'approval' : null, error: l.error === WAIT_APPROVAL ? null : l.error, consentUrl: l.consentUrl, verifiedAt: l.verifiedAt, callNames: callNames(l),
-              ...l.settings, originalConversation: Boolean(l.primaryContext), remoteSettings: l.remoteSettings, conversationId: l.state === 'ready' ? A.primaryConv(l.linkId) : null, rooms: A.roomsOf(l.linkId).map((g) => { const guests = A.guests(g.roomKey, l.linkId); return { roomKey: g.roomKey, kind: g.kind, title: g.title, guests: guests.map((senderId) => ({ senderId })), people: open && guestRoom(A, g) ? people(g.roomKey).filter((x) => !guests.includes(x)) : [] }; }) } : null };
+              ...l.settings, originalConversation: Boolean(l.primaryContext), remoteSettings: l.remoteSettings, conversationId: l.state === 'ready' ? A.primaryConv(l.linkId) : null, rooms: A.roomsOf(l.linkId).map((g) => { const guests = A.guests(g.roomKey, l.linkId); return { roomKey: g.roomKey, kind: g.kind, title: g.title, guests: guests.map(named(g.roomKey)), people: open && guestRoom(A, g) ? people(g.roomKey).filter((x) => !guests.includes(x)).map(named(g.roomKey)) : [] }; }) } : null };
         }),
         rooms: A.knownRooms(userId).filter((r) => r.byOwner),
       };

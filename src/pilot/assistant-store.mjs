@@ -24,7 +24,7 @@ CREATE TABLE IF NOT EXISTS assistant_tasks (request_id TEXT PRIMARY KEY, link_id
 CREATE TABLE IF NOT EXISTS assistant_deliveries (request_id TEXT PRIMARY KEY, room_key TEXT NOT NULL, conversation_id TEXT NOT NULL, state TEXT NOT NULL,
   tries INTEGER NOT NULL DEFAULT 0, touched_at INTEGER NOT NULL, created_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS assistant_guests (room_key TEXT NOT NULL, link_id TEXT NOT NULL, sender_id TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (room_key, link_id, sender_id));
-CREATE TABLE IF NOT EXISTS assistant_room_people (room_key TEXT NOT NULL, sender_id TEXT NOT NULL, last_at TEXT NOT NULL, PRIMARY KEY (room_key, sender_id));
+CREATE TABLE IF NOT EXISTS assistant_room_people (room_key TEXT NOT NULL, sender_id TEXT NOT NULL, name TEXT, last_at TEXT NOT NULL, PRIMARY KEY (room_key, sender_id));
 CREATE TABLE IF NOT EXISTS messenger_rooms (room_key TEXT NOT NULL, user_id TEXT NOT NULL, platform TEXT NOT NULL, bot_id TEXT NOT NULL, kind TEXT NOT NULL,
   title TEXT, by_owner INTEGER NOT NULL, last_at TEXT NOT NULL, PRIMARY KEY (room_key, user_id));
 `;
@@ -161,7 +161,8 @@ export function createAssistantStore(db, { tx }) {
       if (on) db.prepare('INSERT OR IGNORE INTO assistant_guests (room_key, link_id, sender_id, created_at) VALUES (?, ?, ?, ?)').run(roomKey, linkId, senderId, now());
       else db.prepare('DELETE FROM assistant_guests WHERE room_key = ? AND link_id = ? AND sender_id = ?').run(roomKey, linkId, senderId);
     },
-    sawPerson(roomKey, senderId) { db.prepare('INSERT INTO assistant_room_people (room_key, sender_id, last_at) VALUES (?, ?, ?) ON CONFLICT (room_key, sender_id) DO UPDATE SET last_at = excluded.last_at').run(roomKey, senderId, now()); },
+    sawPerson(roomKey, senderId, name = null) { db.prepare('INSERT INTO assistant_room_people (room_key, sender_id, name, last_at) VALUES (?, ?, ?, ?) ON CONFLICT (room_key, sender_id) DO UPDATE SET name = COALESCE(excluded.name, name), last_at = excluded.last_at').run(roomKey, senderId, name, now()); },
+    personName(roomKey, senderId) { return db.prepare('SELECT name FROM assistant_room_people WHERE room_key = ? AND sender_id = ?').get(roomKey, senderId)?.name ?? null; },
     people(roomKey) { return db.prepare('SELECT sender_id FROM assistant_room_people WHERE room_key = ? ORDER BY last_at DESC LIMIT 50').all(roomKey).map((r) => r.sender_id); },
     convsOf(linkId) { return db.prepare('SELECT conversation_id FROM assistant_convs WHERE link_id = ?').all(linkId).map((r) => r.conversation_id); },
     roomGrant(roomKey, conversationId) { return roomView(db.prepare('SELECT * FROM assistant_rooms WHERE room_key = ? AND conversation_id = ?').get(roomKey, conversationId)); },

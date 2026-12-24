@@ -107,7 +107,7 @@ table.list tr.pick:hover { background:var(--surface-alt); }
 .as-head h3 { margin:0; min-width:72px; }
 .as-head .as-st { flex:1 1 auto; } .as-head .tip { margin-right:auto; } .as-head .as-st:has(+ .tip) { flex:0 1 auto; }
 .as-acts { display:flex; gap:8px; margin-left:auto; }
-.as-err { margin:2px 0 4px; } .as-cap { margin:4px 0; }
+.as-err { margin:2px 0 4px; } .as-guests { margin:0 0 6px 28px; } .as-guests .chk { display:flex; margin:0; } .as-cap { margin:4px 0; }
 .as-room { display:flex; margin:0; } .as-room > span:nth-child(2) { min-width:0; overflow-wrap:anywhere; }
 .as-pair { display:flex; flex-wrap:wrap; gap:8px; align-items:center; justify-content:space-between; }
 /* 예전 대화 화면 일부(기록 보기)에 쓰던 칸 */
@@ -305,11 +305,12 @@ table.list tr.pick:hover { background:var(--surface-alt); }
   <section class="atab" data-atab="asst" id="asSection" hidden aria-label="{{assistants.ui.title}}">
     <h2>{{assistants.ui.title}} <span class="tip" tabindex="0" role="note" aria-label="{{assistants.ui.title_tip}}" data-tip="{{assistants.ui.title_tip}}">i</span></h2>
     <div id="asAccount" aria-live="polite"></div>
-    <form id="asKeyForm" class="row" hidden><label for="asKeyIn">{{assistants.ui.callkey}}</label><span class="tip" tabindex="0" role="note" aria-label="{{assistants.ui.callkey_tip}}" data-tip="{{assistants.ui.callkey_tip}}">i</span><input id="asKeyIn" type="password" maxlength="4000" autocomplete="off" spellcheck="false" required><button type="submit">{{assistants.ui.connect}}</button></form>
+    <fieldset id="asOwners" hidden><legend>{{assistants.ui.owner}} <span class="tip" tabindex="0" role="note" aria-label="{{assistants.ui.owner_tip}}" data-tip="{{assistants.ui.owner_tip}}">i</span></legend><div id="asOwnerRows" class="grid2"></div></fieldset>
     <ul id="asRows" class="as-list"></ul>
     <details class="fold" id="asSrvFold" hidden><summary>{{assistants.ui.itmaru}}</summary>
       <div id="asWho" class="muted"></div>
       <form id="asSrv" class="row"><label for="asUrl">{{assistants.ui.url}}</label><input id="asUrl" type="url" maxlength="200" autocomplete="off"><button type="submit">{{assistants.ui.save}}</button></form>
+      <form id="asKeyForm" class="row" hidden><label for="asKeyIn">{{assistants.ui.callkey}}</label><span class="tip" tabindex="0" role="note" aria-label="{{assistants.ui.callkey_tip}}" data-tip="{{assistants.ui.callkey_tip}}">i</span><input id="asKeyIn" type="password" maxlength="4000" autocomplete="off" spellcheck="false" required><button type="submit">{{assistants.ui.connect}}</button></form>
       <button type="button" id="asKeyShow">{{assistants.ui.callkey}}</button>
       <button type="button" id="asUnpair" class="danger">{{assistants.ui.unpair}}</button>
     </details>
@@ -1924,6 +1925,34 @@ async function asDo(path, init, okText) {
   if (r.status >= 300) setStatus('err', errOf(r.body?.error) || t('assistants.ui.failed')); else if (okText) setStatus('ok', okText);
   asKey = ''; await loadAssistants(true); return r;
 }
+/* [허용] 창이 없는 잇마루거나 넣었던 열쇠가 끊김 */
+const asNeedKey = () => { const acc = asData.account; return acc.error === 'itmaru_not_supported' || (acc.state === 'revoked' && acc.mode === 'a2a'); };
+// F52: 메신저마다 비서를 부를 내 계정(관리자만 — 가입자는 자기가 연결한 메신저 계정)
+function asOwners() {
+  const owners = (asData.owners || []).filter((o) => o.senderId || o.choices.length); $('asOwners').hidden = !owners.length; const rows = [];
+  for (const o of owners) {
+    const lb = el('label', PLAT_NAME[o.platform] || o.platform);
+    const ids = [...new Set([...(o.senderId ? [o.senderId] : []), ...o.choices])];
+    const s = el('select'); lb.htmlFor = s.id = 'asOwner_' + o.platform;
+    if (!o.senderId) { const p = el('option', t('assistants.ui.owner_pick')); p.value = ''; p.disabled = true; s.append(p); }
+    for (const id of ids) { const x = el('option', id); x.value = id; s.append(x); }
+    s.value = o.senderId || ''; s.onchange = () => { s.disabled = true; asDo('/owner', { method: 'PUT', body: { platform: o.platform, senderId: s.value } }, t('assistants.ui.saved')).catch(() => { s.disabled = false; }); };
+    rows.push(lb, s);
+  }
+  $('asOwnerRows').replaceChildren(...rows);
+}
+// F52: 이 방에서 비서를 함께 쓸 사람. 비서가 다른 사람의 의뢰를 받는다고 확인됐고, 주인의 1:1과 따로 쓰는 단체방일 때만
+function asGuests(a, g) {
+  const l = a.link; if (!g || g.kind !== 'group' || l.groupContext === 'shared' || !(a.grade?.features || []).some((f) => f.id === 'others' && f.state === 'confirmed')) return null;
+  const box = el('div', null, 'as-guests'); box.setAttribute('role', 'group'); box.setAttribute('aria-label', t('assistants.ui.guests')); const h = el('div', t('assistants.ui.guests') + ' '); h.append(tip(t('assistants.ui.guests_tip'))); box.append(h);
+  for (const { senderId: id, name, on } of [...g.guests.map((x) => ({ ...x, on: true })), ...g.people]) {
+    const lab = el('label', null, 'chk'); const c = el('input'); c.type = 'checkbox'; c.checked = on === true;
+    c.onchange = () => { c.disabled = true; asDo('/' + l.linkId + '/guests', { method: 'PUT', body: { roomKey: g.roomKey, senderId: id, on: c.checked } }, t(c.checked ? 'assistants.ui.guest_added' : 'assistants.ui.guest_removed')).catch(() => { c.disabled = false; }); };
+    lab.append(c, el('span', name ? name + ' (' + id + ')' : id)); box.append(lab);
+  }
+  if (!g.guests.length && !g.people.length) box.append(el('div', t('assistants.ui.guests_none'), 'muted'));
+  return box;
+}
 const asState = (a) => {
   const l = a.link;
   if (!l) return a.status === 'unsupported' ? ['', t(asData.account.mode === 'a2a' ? 'assistants.ui.st_unregistered' : 'assistants.ui.st_unsupported')] : ['', t('assistants.ui.st_none')];
@@ -1932,7 +1961,8 @@ const asState = (a) => {
   if (l.state === 'consent') return ['st-warn', t('assistants.ui.st_consent')];
   if (l.state === 'paused') return ['st-warn', t('assistants.ui.st_paused')];
   if (l.state === 'removing') return ['', t('assistants.ui.st_removing')];
-  if (l.step === 'account' && !$('asKeyForm').hidden) return ['st-warn', t('assistants.ui.st_callkey')];
+  if (l.waiting === 'approval') return ['st-warn', t('common.wait.approval_short')];
+  if (l.step === 'account' && asNeedKey()) return ['st-warn', t(asData.keyEntry ? 'assistants.ui.st_callkey' : 'assistants.ui.ask_admin')];
   return ['', t(`assistants.ui_step.${['account', 'register', 'credential', 'verify'].includes(l.step) ? l.step : 'register'}`)];
 };
 function asRooms(a) {
@@ -1943,7 +1973,7 @@ function asRooms(a) {
     const lab = el('label', null, 'chk as-room'); const c = el('input'); c.type = 'checkbox'; c.checked = l.rooms.some((x) => x.roomKey === r.roomKey);
     c.onchange = () => { c.disabled = true; asDo('/' + l.linkId + '/rooms', { method: 'PUT', body: { roomKey: r.roomKey, on: c.checked } }, c.checked ? t('assistants.ui.room_added', { name: a.name }) : t('assistants.ui.room_removed', { name: a.name })).catch(() => { c.disabled = false; }); };
     lab.append(c, el('span', (PLAT_NAME[r.platform || r.roomKey.split(':')[0]] || r.roomKey.split(':')[0]) + ' · ' + (r.title || t(r.kind === 'group' ? 'assistants.ui.room_group' : 'assistants.ui.room_dm'))), el('span', t(r.kind === 'group' ? 'assistants.ui.kind_group' : 'assistants.ui.kind_dm'), 'badge'));
-    box.append(lab);
+    box.append(lab); const gs = asGuests(a, l.rooms.find((x) => x.roomKey === r.roomKey)); if (gs) box.append(gs);
   }
   return box;
 }
@@ -1977,14 +2007,15 @@ function asAdvanced(a) {
 }
 function renderAssistants() {
   const acc = asData.account; const ab = $('asAccount'); ab.replaceChildren();
-  /* [허용] 창이 없는 잇마루거나 넣었던 열쇠가 끊겼으면 열쇠 칸을 바로 보인다 */
-  const needKey = acc.error === 'itmaru_not_supported' || (acc.state === 'revoked' && acc.mode === 'a2a'); $('asKeyForm').hidden = !needKey && !asKeyOpen;
+  /* 열쇠 칸은 관리자에게만, 필요하면 펼쳐서 보인다 */
+  const needKey = asNeedKey(); $('asKeyForm').hidden = !asData.keyEntry || (!needKey && !asKeyOpen); if (!$('asKeyForm').hidden) $('asSrvFold').open = true;
   if (acc.state === 'pairing' && httpUrl(acc.approveUrl)) {
     const s = el('div', null, 'state warn as-pair'); s.append(el('span', t('assistants.ui.pair_wait', { code: acc.userCode || '' })), outLink(t('assistants.ui.pair_open'), acc.approveUrl)); ab.append(s);
-  } else if (needKey) ab.append(el('div', acc.state === 'revoked' ? errOf(acc.error) : t('assistants.ui.callkey_need'), 'state warn as-pair'));
+  } else if (needKey) ab.append(el('div', acc.state === 'revoked' ? errOf(acc.error) : t(asData.keyEntry ? 'assistants.ui.callkey_need' : 'assistants.ui.ask_admin'), 'state warn as-pair'));
   else if (acc.error) {
     const s = el('div', null, 'state err as-pair'); s.append(el('span', errOf(acc.error))); const b = el('button', t('assistants.ui.pair_again')); b.type = 'button'; b.onclick = () => pairOpen(() => asDo('/account', { method: 'POST', body: {} })); s.append(b); ab.append(s);
   }
+  asOwners();
   const rows = asData.assistants.map((a) => {
     const l = a.link; const item = el('li', null, 'as-item'); const head = el('div', null, 'as-head');
     const [cls, word] = asState(a); const name = el('h3', a.name); const st = el('span', word, 'as-st ' + (cls || 'muted')); const acts = el('div', null, 'as-acts'); head.append(name, st);
@@ -1997,6 +2028,8 @@ function renderAssistants() {
     else if (l.state === 'consent' && httpUrl(l.consentUrl)) acts.append(outLink(t('assistants.ui.consent'), l.consentUrl));
     else if (l.state === 'failed') { const b = el('button', t('assistants.ui.retry')); b.type = 'button'; b.onclick = () => asDo('/' + l.linkId + '/retry', { method: 'POST', body: {} }); acts.append(b); }
     head.append(acts); item.append(head);
+    if ((!l && a.status !== 'unsupported' && !needKey) || l?.state === 'failed') item.append(el('div', t('assistants.ui.checks', { n: a.checkRequests }), 'muted small'));
+    if (l?.waiting === 'approval') item.append(el('div', errOf('assistant_waiting_approval'), 'st-warn as-err'));
     if (l?.error && l.state !== 'ready') item.append(el('div', errOf(l.error), 'st-err as-err'));
     if (l && l.state !== 'removing') {
       if (l.state === 'ready') item.append(asRooms(a), asAdvanced(a));
@@ -2005,7 +2038,7 @@ function renderAssistants() {
     return item;
   });
   $('asRows').replaceChildren(...rows);
-  $('asKeyShow').hidden = acc.mode === 'api' || !$('asKeyForm').hidden; $('asKeyShow').textContent = t(acc.mode === 'a2a' ? 'assistants.ui.callkey_change' : 'assistants.ui.callkey');
+  $('asKeyShow').hidden = !asData.keyEntry || acc.mode === 'api' || !$('asKeyForm').hidden; $('asKeyShow').textContent = t(acc.mode === 'a2a' ? 'assistants.ui.callkey_change' : 'assistants.ui.callkey');
   $('asSrvFold').hidden = false;
   $('asSrv').hidden = asData.itmaruUrl === undefined; if (document.activeElement !== $('asUrl')) $('asUrl').value = asData.itmaruUrl || '';
   $('asUnpair').hidden = acc.state === 'none'; $('asWho').textContent = [acc.mode === 'a2a' && acc.state === 'paired' && t('assistants.ui.mode_a2a'), acc.organization, acc.account].filter(Boolean).join(' · ');

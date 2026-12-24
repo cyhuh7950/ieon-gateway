@@ -95,3 +95,12 @@ test('실제 메신저에서도 허용한 사람은 부르고 답을 받으며, 
   assert.doesNotMatch((await say('/last', '2')).join(), /Dots#/);
   const p = say('도츠 느리게 해', '1'); await until(() => s.executed() === 3); await say('/stop', '2'); assert.ok(!s.w.fake.calls.includes('CancelTask')); s.w.fake.finish('느리게', '끝'); await p;
 });
+
+test('고를 사람은 메신저에서 쓰는 이름과 함께 보인다(허용은 번호로만)', async (t) => {
+  const s = await setup(t); const b = s.w.bot('telegram', { allowed: ['1', '2', '5'] });
+  await b.say(-100, '안녕', { isGroup: true, userId: '2', userName: '민\n수' + '가'.repeat(80) }); await b.say(-100, '안녕', { isGroup: true, userId: '5' });
+  await b.say(-200, '안녕', { isGroup: true, userId: '5', userName: 'a' + '😀'.repeat(60) }); assert.equal((await s.w.assistant('dots')).link.rooms.find((r) => r.roomKey === OTHER).people.length, 1); // 긴 이모지 이름도 받는다
+  const room = async () => (await s.w.assistant('dots')).link.rooms.find((r) => r.roomKey === GROUP); const name = '민 수' + '가'.repeat(57);
+  assert.deepEqual((await room()).people.sort((x, y) => x.senderId - y.senderId), [{ senderId: '2', name }, { senderId: '5', name: null }]);
+  assert.equal(await s.guest('2'), 200); assert.deepEqual((await room()).guests, [{ senderId: '2', name }]);
+});

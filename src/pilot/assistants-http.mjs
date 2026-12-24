@@ -24,7 +24,8 @@ export function createAssistantRoutes({ assistants, access, store, json, readJso
     }
     if (path === '/v1/assistant-rooms/reserved' && req.method === 'GET') {
       if (!fromMessenger || !principal.bot || !principal.room) { json(res, 403, { error: 'messenger_only' }); return true; }
-      access.sawPerson(principal); json(res, 200, { assistants: assistants.reserved(principal.room) }); return true;
+      let name = null; try { name = decodeURIComponent(String(req.headers['x-ieon-sender-name'] ?? '')).replace(/[\p{C}\s]+/gu, ' ').trim().slice(0, 60) || null; } catch { /* 이름 없이 */ }
+      access.sawPerson(principal, name); json(res, 200, { assistants: assistants.reserved(principal.room) }); return true;
     }
     if (path === '/v1/assistant-deliveries' || path.startsWith('/v1/assistant-deliveries/')) {
       if (!fromMessenger || !principal.bot) { json(res, 403, { error: 'messenger_only' }); return true; }
