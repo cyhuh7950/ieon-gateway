@@ -21,7 +21,7 @@ test('덤 주소(이 PC에 없는 Tailscale 주소)를 못 열어도 서버는 �
   child.stderr.on('data', (x) => { err += x; });
   t.after(async () => { child.kill(); await new Promise((r) => (child.exitCode !== null ? r() : child.once('exit', r))); await new Promise((r) => setTimeout(r, 200)); rmSync(d, { recursive: true, force: true }); });
   let ok = false;
-  for (let i = 0; i < 50 && !ok; i += 1) {
+  for (let i = 0; i < 300 && !ok && child.exitCode === null; i += 1) { // PC가 바쁘면 켜지는 데 5초를 넘는다. 꺼졌으면 바로 실패
     await new Promise((r) => setTimeout(r, 100));
     ok = err.includes('extra_listen_failed');
   }
