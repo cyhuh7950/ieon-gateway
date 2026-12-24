@@ -6,7 +6,7 @@
 // 나(turn): 말하는 동안 실시간 받아쓰기(gpt-live-transcribe, 안 되면 녹음 한 번 → 서버 받아쓰기), 답 글 → 서버 목소리(WAV) 재생.
 // 소리·글은 어디에도 저장하지 않는다. 음성으로 승인하지 않는다(승인은 화면 카드).
 const IeonVoiceCore = (() => {
-  const DONE = ['completed', 'failed', 'unknown', 'cancelled', 'approval_required'];
+  const DONE = ['completed', 'failed', 'unknown', 'cancelled', 'abandoned', 'approval_required'];
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const err = (code) => Object.assign(new Error(code), { code });
 

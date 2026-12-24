@@ -15,11 +15,12 @@ export async function startFakeA2a({ agents = { dots: 'Dots', duet: '듀엣 비�
   const f = {
     tokens: new Set(['itm_test.caller-1']), agents: new Map(), tasks: new Map(), byMessage: new Map(), contexts: new Map(), calls: [], requests: [], executed: [], used: [], gate: null, // used: 어느 열쇠로 왔는지, gate: 붙잡아 두기(열쇠 검사 전)
     grades: {}, brokenCards: new Set(), // grades: 비서 → 카드의 등급 확장 값, brokenCards: 읽히지 않는 카드
+    refuseCancel: false, reasons: {}, // refuseCancel: 취소를 거절, reasons: 상태 → 비서가 붙인 상태 글
     cards, multiTurn, down: false, fault: null, cardUrl: null, // cardUrl: 카드가 가리키는 주소를 바꿔 본다
   };
   for (const [id, name] of Object.entries(agents)) f.agents.set(randomUUID(), { id, name });
   const rpcError = (kind, message = kind) => Object.assign(new Error(message), { kind });
-  const view = (t) => ({ id: t.id, contextId: t.contextId, status: { state: `TASK_STATE_${t.state}`, timestamp: new Date().toISOString() }, metadata: { deliveryState: t.state === 'UNSPECIFIED' ? 'unknown' : 'delivered', cancelState: 'none' },
+  const view = (t) => ({ id: t.id, contextId: t.contextId, status: { state: `TASK_STATE_${t.state}`, timestamp: new Date().toISOString(), ...(f.reasons[t.state] ? { message: { messageId: `s-${t.id}`, role: 'ROLE_AGENT', parts: [{ text: f.reasons[t.state] }] } } : {}) }, metadata: { deliveryState: t.state === 'UNSPECIFIED' ? 'unknown' : 'delivered', cancelState: 'none' },
     ...(t.answer ? { artifacts: [{ artifactId: 'a1', parts: [{ text: t.answer }] }] } : {}) });
   function work(t, text) {
     const agent = f.agents.get(t.skill); const log = f.contexts.get(t.contextId) ?? []; log.push(text); f.contexts.set(t.contextId, log);
@@ -51,7 +52,7 @@ export async function startFakeA2a({ agents = { dots: 'Dots', duet: '듀엣 비�
       return view(t);
     }
     const t = f.tasks.get(params.id); if (!t || t.skill !== skill) throw rpcError('gone');
-    if (method === 'CancelTask') { if (!['WORKING', 'INPUT_REQUIRED'].includes(t.state)) throw rpcError('notCancelable'); t.state = 'CANCELED'; }
+    if (method === 'CancelTask') { if (f.refuseCancel || !['WORKING', 'INPUT_REQUIRED'].includes(t.state)) throw rpcError('notCancelable'); t.state = 'CANCELED'; }
     return view(t);
   }
   async function answer(skill, rpc) {
@@ -97,6 +98,7 @@ export async function startFakeA2a({ agents = { dots: 'Dots', duet: '듀엣 비�
   f.url = `http://127.0.0.1:${server.address().port}`;
   f.cardUrlOf = (id) => `${f.url}/a2a/${[...f.agents].find(([, v]) => v.id === id)[0]}/agent-card.json`;
   f.finish = (word, answerText) => { for (const t of f.tasks.values()) if (t.state === 'WORKING' && f.executed.some((e) => e.contextId === t.contextId && e.text.includes(word))) { t.state = 'COMPLETED'; t.answer = answerText; } };
+  f.move = (word, state, answer) => { for (const t of f.tasks.values()) if (f.executed.some((e) => e.contextId === t.contextId && e.text.includes(word))) { t.state = state; if (answer) t.answer = answer; } }; // 비서 앱에서 승인함 등
   f.close = () => { server.closeAllConnections(); return new Promise((r) => server.close(r)); };
   return f;
 }

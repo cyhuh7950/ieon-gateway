@@ -7,6 +7,7 @@ import { canAccess, isGuest, sessionKey } from './guard.mjs';
 import { NEW_ENGINES, SESSION_STATES, resolveProfile, validateName, workspacePath, appAllowed } from './new-sessions.mjs';
 import { PLATFORMS, DEFAULT_BOT, validBotId, validCallName, normalizeCallName, botAppId, BOT_SCOPES } from './bots.mjs';
 import { createAssistantStore, ASSISTANT_ENGINE } from './assistant-store.mjs';
+import { featureOf } from './assistant-access.mjs';
 
 const SCHEMA = `
 PRAGMA journal_mode = WAL;
@@ -256,6 +257,21 @@ export function openStore(path) {
     });
   }
 
+  // F52: 이 비서 의뢰의 답을 그만 기다릴 수 있나 — 멈출 길이 없거나(취소 미지원·거절) 결과를 모를 때만
+  function canStopWaiting(row, b = binding(row.conversation_id)) {
+    if (b?.engine !== ASSISTANT_ENGINE) return false;
+    if (row.status === STATUS.unknown) return true;
+    const task = [STATUS.dispatching, STATUS.running].includes(row.status) && assistants.task(row.request_id);
+    if (!task) return false;
+    const gathering = task.participants.length && !task.remoteId && !task.sent?.text; // 맡은 비서에게는 아직 보내지 않음 → 그냥 멈출 수 있다
+    return task.cancelRefused || (!gathering && featureOf(assistants.link(task.linkId), 'cancel') === 'unsupported');
+  }
+  function abandon(row, errorCode, { drop }) {
+    db.prepare("UPDATE approvals SET status = 'turn_ended', decided_at = ? WHERE request_id = ? AND status = 'pending'").run(new Date().toISOString(), row.request_id);
+    setStatus(row, STATUS.abandoned, { error_code: errorCode });
+    assistants.closeWait(row.request_id, { drop });
+  }
+
   // 답변은 접수 당시 generation이 현재와 같을 때만 저장한다(삭제 후 재생성 방지).
   function keepAnswer(row, answer) {
     return binding(row.conversation_id).generation === row.generation ? answer : null;
@@ -462,6 +478,7 @@ export function openStore(path) {
           setStatus(request(requestId), STATUS.cancelled, { error_code: 'stopped_by_user' });
           return { http: 200, status: STATUS.cancelled };
         }
+        if (canStopWaiting(row, b)) return { http: 409, code: 'stop_waiting_offered', status: row.status }; // F52: 취소를 보내지 않고 묻는다
         if (row.status === STATUS.dispatching || row.status === STATUS.running) {
           if (STOP_UNSUPPORTED.has(b.engine)) return { http: 409, code: 'stop_unsupported', status: row.status };
           if (!row.stop_requested_at) db.prepare('UPDATE requests SET stop_requested_at = ?, stop_by = ? WHERE request_id = ?').run(now, principal.userId, requestId);
@@ -472,6 +489,16 @@ export function openStore(path) {
         return { http: 409, code: 'not_running', status: row.status };
       }
     },
+    // F52: 비서의 답을 그만 기다린다. 비서에는 아무것도 보내지 않고, 늦게 온 답은 쓰지 않는다.
+    stopWaiting(principal, requestId) {
+      const row = request(requestId); const b = row && binding(row.conversation_id);
+      if (!b || b.engine !== ASSISTANT_ENGINE || !canAccess(principal, b)) return { http: 404, code: 'not_found' };
+      if (!canStopWaiting(row, b)) return { http: 409, code: 'not_offered', status: row.status };
+      abandon(row, 'stopped_waiting', { drop: true });
+      return { http: 200, status: STATUS.abandoned };
+    },
+    // 보낸 지 너무 오래된 비서 의뢰를 닫는다. 방에는 전달 장부로 한 번 알린다
+    expireWaits(before) { const ids = assistants.overdue(before); for (const id of ids) abandon(request(id), 'assistant_wait_expired', { drop: false }); return ids; },
     // RC5: "사람이 직접 할 일" 규칙. kinds: command·file·permissions 중 고른 것(그 종류는 전부 넘김), patterns: 명령에 이 글자가 들어 있으면 넘김.
     handoffPolicy(principal, conversationId) {
       const b = binding(conversationId);
@@ -559,7 +586,8 @@ export function openStore(path) {
       const running = [STATUS.dispatching, STATUS.running].includes(row.status);
       const t = { requestId: row.request_id, conversationId: row.conversation_id, label: staff?.name ?? b.label, icon: staff?.icon ?? null, engine: b.engine,
         status: row.status, errorCode: row.error_code, stopRequested: Boolean(row.stop_requested_at), createdAt: row.created_at ?? null, updatedAt: row.updated_at ?? null,
-        canStop: row.status === STATUS.queued || (running && !STOP_UNSUPPORTED.has(b.engine) && !row.stop_requested_at),
+        canStop: row.status === STATUS.queued || (running && !STOP_UNSUPPORTED.has(b.engine) && !row.stop_requested_at && !canStopWaiting(row, b)),
+        canStopWaiting: canStopWaiting(row, b),
         pendingApprovals: approvals.filter((a) => a.state === 'pending').length,
         preview: String(row.question ?? '').replace(/\s+/g, ' ').slice(0, 80) };
       if (brief) return t;
@@ -802,7 +830,7 @@ export function openStore(path) {
     takeScheduleResults() {
       const rows = db.prepare(`SELECT s.schedule_id, s.conversation_id, s.kind, s.spec, s.tz, s.last_request_id, r.status, r.answer, r.error_code FROM schedules s
         JOIN requests r ON r.request_id = s.last_request_id
-        WHERE (s.notified_request_id IS NULL OR s.notified_request_id != s.last_request_id) AND r.status IN ('completed', 'failed', 'unknown', 'cancelled', 'approval_required')`).all();
+        WHERE (s.notified_request_id IS NULL OR s.notified_request_id != s.last_request_id) AND r.status IN ('completed', 'failed', 'unknown', 'cancelled', 'abandoned', 'approval_required')`).all();
       for (const r of rows) db.prepare('UPDATE schedules SET notified_request_id = ? WHERE schedule_id = ?').run(r.last_request_id, r.schedule_id);
       return rows.map((r) => ({ conversationId: r.conversation_id, kind: r.kind, spec: JSON.parse(r.spec), tz: r.tz, requestId: r.last_request_id, status: r.status, answer: r.answer ?? null, errorCode: r.error_code ?? null }));
     },
@@ -863,9 +891,9 @@ export function openStore(path) {
 
     getRequest(principal, requestId) {
       const row = request(requestId);
-      const b = row && binding(row.conversation_id);
-      if (!b || !(canAccess(principal, b) || (isGuest(principal, b) && assistants.task(row.request_id)?.askedBy === principal.sender))) return null;
-      return view(row);
+      const b = row && binding(row.conversation_id); const mine = b && canAccess(principal, b);
+      if (!b || !(mine || (isGuest(principal, b) && assistants.task(row.request_id)?.askedBy === principal.sender))) return null;
+      return { ...view(row), canStopWaiting: Boolean(mine) && canStopWaiting(row, b) };
     },
 
 // --- AP-2 이어온 앱 기기 연결(MESSENGER_EXPANSION B6·AP5): 1회용 연결 코드(10분) → 앱 기기 열쇠(해시만 저장) ---

@@ -504,7 +504,7 @@ export function createApp(config) {
     else if (!online(c.hostId)) cards.push({ kind: isAssistant(c) ? 'assistant_offline' : 'device_offline' });
     else if (engineReady(c) === false) cards.push({ kind: 'engine_off', engine: c.engine });
     // RC4: 확인 필요 카드에 그때 세션과 지금 세션이 같은지(사람이 원래 앱에서 확인할 때 참고)
-    if (c.heldBy) { const rc = store.resumeCheck(c.heldBy.requestId); cards.push({ kind: 'held', requestId: c.heldBy.requestId, status: c.heldBy.status, errorCode: c.heldBy.errorCode ?? null,
+    if (c.heldBy) { const rc = store.resumeCheck(c.heldBy.requestId); cards.push({ kind: 'held', requestId: c.heldBy.requestId, status: c.heldBy.status, errorCode: c.heldBy.errorCode ?? null, ...(isAssistant(c) ? { canStopWaiting: true } : {}),
       ...(rc?.known ? { resume: { verdict: rc.verdict, sameSession: rc.sameSession, historyKept: rc.historyKept } } : {}) }); }
     if (access && c.newSession && c.engine === 'codex_thread' && hubCodex.loggedIn === false) cards.push({ kind: 'hub_codex_login' });
     if (c.newSession?.state === 'archived') cards.push({ kind: 'archived' });
@@ -1918,6 +1918,16 @@ export function createApp(config) {
         }
         return json(res, r.http, { error: r.code, ...(r.status ? { status: r.status } : {}) });
       }
+      // F52: 비서의 답을 그만 기다리기(대화를 다시 연다)
+      m = path.match(/^\/v1\/requests\/([\w-]+)\/stop-waiting$/);
+      if (req.method === 'POST' && m) {
+        const r = store.stopWaiting(principal, m[1]);
+        if (r.http !== 200) return json(res, r.http, { error: r.code, ...(r.status ? { status: r.status } : {}) });
+        process.stderr.write(JSON.stringify({ ch: 'server', event: 'request_stop_waiting', status: r.status }) + '\n');
+        assistants.poke(m[1]);
+        notify(store.requestConversation(m[1]), { type: 'request', requestId: m[1], status: r.status });
+        return json(res, 200, { requestId: m[1], status: r.status });
+      }
       m = path.match(/^\/v1\/requests\/([\w-]+)\/review$/);
       if (req.method === 'POST' && m) {
         const r = store.resolveByReview(principal, m[1], (await readJson(req)).executed);
@@ -1928,7 +1938,7 @@ export function createApp(config) {
       if (req.method === 'GET' && m) {
         const r = store.getRequest(principal, m[1]);
         if (r && principal.room) store.assistants.touchDelivery(m[1], principal.room); // PA: 메신저가 아직 기다리는 중
-        return r ? json(res, 200, { requestId: r.requestId, status: r.status, errorCode: r.errorCode, answer: r.answer, usage: r.usage, stopRequested: r.stopRequested })
+        return r ? json(res, 200, { requestId: r.requestId, status: r.status, errorCode: r.errorCode, answer: r.answer, usage: r.usage, stopRequested: r.stopRequested, canStopWaiting: r.canStopWaiting })
           : json(res, 404, { error: 'not_found' });
       }
       m = path.match(/^\/v1\/conversations\/([\w-]+)\/messages$/);

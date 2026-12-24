@@ -34,12 +34,12 @@ const LINK = { linkId: 'link_id', userId: 'user_id', assistant: 'assistant', nam
   verifiedAt: 'verified_at', grade: 'grade', nextAt: 'next_at', tries: 'tries' };
 const ACCOUNT = { state: 'state', pairingId: 'pairing_id', approveUrl: 'approve_url', userCode: 'user_code', expiresAt: 'expires_at', organization: 'organization', account: 'account', mode: 'mode', credentialId: 'credential_id', error: 'error', nextAt: 'next_at', tries: 'tries' };
 const JSON_COLS = new Set(['capabilities', 'remoteSettings', 'settings', 'grade']);
-const TERMINAL = "('completed', 'failed', 'cancelled')";
+const TERMINAL = "('completed', 'failed', 'cancelled', 'abandoned')";
 
 export function createAssistantStore(db, { tx }) {
   db.exec(SCHEMA);
   // A2A 표준 연결(2026-12-22): 이미 있는 표에 열 더하기
-  for (const [table, col] of [['assistant_links', 'verify_context'], ['assistant_tasks', 'steps'], ['assistant_tasks', 'sent'], ['itmaru_accounts', 'mode'], ['itmaru_accounts', 'credential_id'], ['assistant_links', 'grade'], ['assistant_tasks', 'asked_by'], ['assistant_convs', 'pending_by']]) {
+  for (const [table, col] of [['assistant_links', 'verify_context'], ['assistant_tasks', 'steps'], ['assistant_tasks', 'sent'], ['itmaru_accounts', 'mode'], ['itmaru_accounts', 'credential_id'], ['assistant_links', 'grade'], ['assistant_tasks', 'asked_by'], ['assistant_convs', 'pending_by'], ['assistant_tasks', 'sent_at'], ['assistant_tasks', 'cancel_refused']]) {
     if (!db.prepare(`PRAGMA table_info(${table})`).all().some((c) => c.name === col)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${col} TEXT`);
   }
   const now = () => new Date().toISOString();
@@ -195,11 +195,24 @@ export function createAssistantStore(db, { tx }) {
     },
     task(requestId) {
       const r = db.prepare('SELECT * FROM assistant_tasks WHERE request_id = ?').get(requestId);
-      return r ? { requestId, linkId: r.link_id, conversationId: r.conversation_id, kind: r.kind, remoteId: r.remote_id, participants: JSON.parse(r.participants), approvals: JSON.parse(r.approvals), steps: JSON.parse(r.steps ?? '[]'), sent: JSON.parse(r.sent ?? 'null'), askedBy: r.asked_by } : null;
+      return r ? { requestId, linkId: r.link_id, conversationId: r.conversation_id, kind: r.kind, remoteId: r.remote_id, participants: JSON.parse(r.participants), approvals: JSON.parse(r.approvals), steps: JSON.parse(r.steps ?? '[]'), sent: JSON.parse(r.sent ?? 'null'), askedBy: r.asked_by, sentAt: r.sent_at, cancelRefused: r.cancel_refused === '1' } : null;
     },
     // 표준 연결의 협업 단계와, 보낸 글 그대로(응답을 잃었을 때 같은 번호로 되묻는 데 씀 — 끝나면 지움)
     setSteps(requestId, steps) { db.prepare('UPDATE assistant_tasks SET steps = ? WHERE request_id = ?').run(JSON.stringify(steps), requestId); },
     setSent(requestId, sent) { db.prepare('UPDATE assistant_tasks SET sent = ? WHERE request_id = ?').run(sent ? JSON.stringify(sent) : null, requestId); },
+    // 처음 보낸 시각(한 번만)
+    markSent(requestId) { db.prepare('UPDATE assistant_tasks SET sent_at = ? WHERE request_id = ? AND sent_at IS NULL').run(now(), requestId); },
+    setCancelRefused(requestId) { return db.prepare("UPDATE assistant_tasks SET cancel_refused = '1' WHERE request_id = ? AND cancel_refused IS NULL").run(requestId).changes === 1; },
+    // 답이 오지 않은 채 너무 오래된 의뢰(시각을 적기 전의 것은 접수 시각으로)
+    overdue(before) {
+      return db.prepare("SELECT t.request_id FROM assistant_tasks t JOIN requests r ON r.request_id = t.request_id WHERE r.status IN ('dispatching', 'running', 'unknown') AND COALESCE(t.sent_at, r.created_at) <= ?").all(before).map((r) => r.request_id);
+    },
+    // 더 기다리지 않음: 그 업무에 이어 보내지 않고 보관한 글을 지운다. drop이면 방에 보낼 것도 없앤다
+    closeWait(requestId, { drop }) {
+      const k = S.task(requestId); if (!k) return;
+      S.setPendingTask(k.conversationId, null, k.askedBy); S.setSent(requestId, null); S.setSteps(requestId, k.steps.map((s) => ({ ...s, text: '' })));
+      if (drop) db.prepare("UPDATE assistant_deliveries SET state = 'dropped' WHERE request_id = ? AND state = 'pending'").run(requestId);
+    },
     setRemote(requestId, remoteId) { db.prepare('UPDATE assistant_tasks SET remote_id = ? WHERE request_id = ?').run(remoteId, requestId); },
     setApprovals(requestId, approvals) { db.prepare('UPDATE assistant_tasks SET approvals = ? WHERE request_id = ?').run(JSON.stringify(approvals), requestId); },
     request(requestId) { const r = db.prepare('SELECT status, stop_requested_at FROM requests WHERE request_id = ?').get(requestId); return r ? { status: r.status, stopRequested: Boolean(r.stop_requested_at) } : null; },

@@ -13,7 +13,7 @@ import { ASSISTANT_ENGINE, HOST_PREFIX, isAssistantHost } from './assistant-stor
 export const ASSISTANTS = Object.freeze(['dots', 'duet', 'pickle', 'muse', 'bird']);
 export const DEFAULT_ITMARU_URL = 'https://itmaru.sinsan.kr';
 export const isAssistant = (c) => c?.engine === ASSISTANT_ENGINE;
-const TIMING = { tickMs: 2000, pairMs: 3000, stepMs: 3000, pollMs: 2000, pollMaxMs: 15_000, retryMs: 5000, retryMaxMs: 300_000, healthMs: 300_000, verifyMs: 300_000, catalogMs: 60_000, misses: 5, resendMs: 300_000 };
+const TIMING = { tickMs: 2000, pairMs: 3000, stepMs: 3000, pollMs: 2000, pollMaxMs: 15_000, retryMs: 5000, retryMaxMs: 300_000, healthMs: 300_000, verifyMs: 300_000, catalogMs: 60_000, misses: 5, resendMs: 300_000, abandonMs: 6 * 86_400_000 }; // abandonMs: 연결기·잇마루의 7일 기한보다 먼저 닫는다
 const TRANSIENT = new Set(['itmaru_unreachable', 'itmaru_busy', 'itmaru_bad_response']);
 const DONE = new Set(['completed', 'failed', 'rejected', 'canceled', 'unknown', 'input_required', 'auth_required']); // 더 기다릴 것이 없는 상태
 // 결정·멈추기를 아직 전하지 못한 것(닿지 않음·바쁨·열쇠 문제) → 다음 차례에 다시 전한다
@@ -358,7 +358,7 @@ export function createAssistants({ store, secrets, url: defaultUrl = DEFAULT_ITM
     let task = A.task(requestId) ?? A.addTask({ requestId, linkId: l.linkId, conversationId });
     const c = cred(l.userId);
     if (!c || !tokenOf(l)) return failed(l, requestId, 'assistant_not_ready');
-    let v;
+    let v; A.markSent(requestId);
     try {
       if (plain(task, c)) {
         A.setSent(requestId, { question: job.question, at: Date.now() });
@@ -415,7 +415,7 @@ export function createAssistants({ store, secrets, url: defaultUrl = DEFAULT_ITM
     const steps = task.steps.length ? task.steps : task.participants.map((id) => ({ linkId: id, name: A.link(id)?.name ?? '?', remoteId: null, state: 'submitted', text: '' }));
     const put = () => A.setSteps(requestId, steps);
     put();
-    const stopped = () => A.request(requestId)?.stopRequested === true;
+    const stopped = () => { const r = A.request(requestId); return r?.stopRequested === true || r?.status === 'abandoned'; };
     await Promise.all(steps.map(async (s, i) => {
       let wait = T.pollMs; let misses = 0;
       while (!DONE.has(s.state)) {
@@ -494,7 +494,7 @@ export function createAssistants({ store, secrets, url: defaultUrl = DEFAULT_ITM
     }
     nextReconcile.delete(requestId);
     const st = A.request(requestId);
-    if (st?.status === 'unknown' && !A.reopen(requestId)) return; // 그사이 사람이 정리함
+    if (st?.status === 'abandoned' || (st?.status === 'unknown' && !A.reopen(requestId))) return; // 그사이 사람이 정리함
     store.markRunning(l.hostId, requestId);
     notify(task.conversationId, { type: 'request', requestId, status: 'running' });
     return follow(requestId, v);
@@ -516,8 +516,9 @@ export function createAssistants({ store, secrets, url: defaultUrl = DEFAULT_ITM
         cancelled = true;
         try {
           v = isCollab(task, c) ? await client.cancelCollab(c.base, c.token, task.remoteId) : await forLink(l, (x, token) => via(x).cancelTask(l, token, task.remoteId));
+          if (!DONE.has(v.state)) refusedCancel(task); // 받았다고 하지만 아직 멈추지 않음
           continue;
-        } catch (e) { if (!(e instanceof ItmaruError)) throw e; if (notYet(e)) cancelled = false; } // 멈출 수 없다고 하면 끝까지 지켜본다
+        } catch (e) { if (!(e instanceof ItmaruError)) throw e; if (notYet(e)) cancelled = false; else refusedCancel(task); } // 멈출 수 없다고 하면 끝까지 지켜본다
       }
       const waiting = Object.values(A.task(requestId)?.approvals ?? {}).some((a) => !a.sent);
       await sleep(requestId, waiting ? T.pollMs : wait);
@@ -536,6 +537,8 @@ export function createAssistants({ store, secrets, url: defaultUrl = DEFAULT_ITM
       }
     }
   }
+  // 비서가 취소를 거절함 → 기다리기를 그만둘 수 있게 한다
+  const refusedCancel = ({ requestId, conversationId }) => { alive(); if (A.setCancelRefused(requestId)) notify(conversationId, { type: 'request', requestId, status: 'running' }); };
   // 끝난 상태면 결과를 남기고 true
   function settle(l, task, v, st) {
     const { requestId, conversationId } = task;
@@ -578,6 +581,7 @@ export function createAssistants({ store, secrets, url: defaultUrl = DEFAULT_ITM
   function tick() {
     if (closed) return;
     const now = Date.now();
+    for (const id of store.expireWaits(new Date(now - T.abandonMs).toISOString())) { nextReconcile.delete(id); poke(id); notify(store.requestConversation(id), { type: 'request', requestId: id, status: 'abandoned' }); log({ event: 'assistant_request', status: 'abandoned', code: 'assistant_wait_expired' }); }
     for (const a of A.accounts()) if (a.state === 'pairing' && a.nextAt <= now) once(`acct:${a.userId}`, () => pollAccount(a));
     for (const l of A.links()) {
       if (l.state !== 'failed' && l.nextAt <= now) once(`link:${l.linkId}`, () => advance(l.linkId));
