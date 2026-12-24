@@ -2030,7 +2030,13 @@ function asRooms(a) {
     const lab = el('label', null, 'chk as-room'); const c = el('input'); c.type = 'checkbox'; c.checked = l.rooms.some((x) => x.roomKey === r.roomKey);
     c.onchange = () => { c.disabled = true; asDo('/' + l.linkId + '/rooms', { method: 'PUT', body: { roomKey: r.roomKey, on: c.checked } }, c.checked ? t('assistants.ui.room_added', { name: a.name }) : t('assistants.ui.room_removed', { name: a.name })).catch(() => { c.disabled = false; }); };
     lab.append(c, el('span', (PLAT_NAME[r.platform || r.roomKey.split(':')[0]] || r.roomKey.split(':')[0]) + ' · ' + (r.title || t(r.kind === 'group' ? 'assistants.ui.room_group' : 'assistants.ui.room_dm'))), el('span', t(r.kind === 'group' ? 'assistants.ui.kind_group' : 'assistants.ui.kind_dm'), 'badge'));
-    box.append(lab); const gs = asGuests(a, l.rooms.find((x) => x.roomKey === r.roomKey)); if (gs) box.append(gs);
+    box.append(lab); const g = l.rooms.find((x) => x.roomKey === r.roomKey);
+    if (g && g.kind === 'group') { /* 다른 사람이 보는 방: 파일은 기본으로 올리지 않는다 */
+      const fl = el('label', null, 'chk as-guests'); const fc = el('input'); fc.type = 'checkbox'; fc.checked = g.files === true;
+      fc.onchange = () => { fc.disabled = true; asDo('/' + l.linkId + '/rooms', { method: 'PUT', body: { roomKey: g.roomKey, files: fc.checked } }, t(fc.checked ? 'assistants.ui.files_on' : 'assistants.ui.files_off')).catch(() => { fc.disabled = false; }); };
+      fl.append(fc, el('span', t('assistants.ui.files')), tip(t('assistants.ui.files_tip'))); box.append(fl);
+    }
+    const gs = asGuests(a, l.rooms.find((x) => x.roomKey === r.roomKey)); if (gs) box.append(gs);
   }
   return box;
 }

@@ -74,6 +74,8 @@ details.arch { margin:8px 4px 0; } details.arch summary { cursor:pointer; color:
 @media (max-width: 760px) { #panelBtn .ico { display:inline; font-size:16px; line-height:1; } }
 .msgs { flex:1; overflow:auto; padding:20px 18px; display:flex; flex-direction:column; gap:12px; }
 .bubble { max-width:min(680px,88%); padding:10px 14px; border-radius:14px; white-space:pre-wrap; overflow-wrap:anywhere; }
+.files { display:flex; flex-wrap:wrap; align-items:center; gap:6px; align-self:flex-start; max-width:min(680px,88%); }
+.files button { overflow-wrap:anywhere; text-align:left; }
 .me { align-self:flex-end; background:var(--accent); color:var(--on-accent); border-bottom-right-radius:4px; }
 .ai { align-self:flex-start; background:var(--surface); border:1px solid var(--border); border-bottom-left-radius:4px; }
 .ai.wait { color:var(--muted); }
@@ -718,11 +720,30 @@ async function select(id) {
 // 2026-11-24 인수 시험(신산님 "나갔다가 들어와야 보여"): 예약·메신저·다른 화면에서 온 질문과 답도 열어 둔 대화에 나타나게, 목록을 새로 읽을 때 바뀌었으면 다시 그린다.
 let msgsKey = '';
 const keyOf = (ms) => ms.length + ':' + (ms.at(-1)?.question ?? '') + ':' + (ms.at(-1)?.answer ?? '');
+// 비서가 만든 파일: 누르면 잇마루에서 받아 저장한다
+function fileRow(list) {
+  const box = el('div', null, 'files');
+  for (const f of list || []) {
+    if (!f.ready) { box.append(el('span', t('common.file.app', { name: f.name, label: f.from || t('common.file.assistant') }), 'muted')); continue; }
+    const size = f.size == null ? '' : f.size < 1048576 ? Math.max(1, Math.round(f.size / 1024)) + ' KB' : (f.size / 1048576).toFixed(1) + ' MB';
+    const b = el('button', '⬇ ' + f.name + (size ? ' · ' + size : '')); b.type = 'button'; b.setAttribute('aria-label', t('common.file.get', { name: f.name }));
+    b.onclick = async () => {
+      b.disabled = true;
+      try {
+        const r = await fetch('/v1/assistant-files/' + f.fileId, { credentials: 'same-origin' });
+        if (!r.ok) { toast('err', t(r.status === 404 ? 'common.file.gone' : 'common.file.failed', { name: f.name })); return; }
+        const a = el('a'); a.href = URL.createObjectURL(await r.blob()); a.download = f.name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+      } catch { toast('err', t('common.file.failed', { name: f.name })); } finally { b.disabled = false; }
+    };
+    box.append(b);
+  }
+  return box.childElementCount ? box : '';
+}
 function drawMsgs(ms) {
   msgsKey = keyOf(ms);
   const box = $('msgs'); box.replaceChildren();
   if (!ms.length) box.append(el('div', t('web.select.1'), 'welcome'));
-  for (const m of ms) { box.append(el('div', m.question, 'bubble me')); box.append(el('div', m.answer ?? t('web.select.2'), 'bubble ai')); }
+  for (const m of ms) { box.append(el('div', m.question, 'bubble me')); box.append(el('div', m.answer ?? t('web.select.2'), 'bubble ai'), fileRow(m.files)); }
 }
 async function refreshMsgs() {
   const id = current;
@@ -1405,7 +1426,7 @@ async function send(question, o = {}) {
       if (r.status === 'running' || r.status === 'dispatching') loadCards().catch(() => {}); // W1: 처리 중에 온 승인 카드를 바로 보이게
       if (r.canStopWaiting) { stopBtn.hidden = true; quitBtn.hidden = false; }
       if (r.status === 'running') out.textContent = r.waiting === 'approval' ? t('common.wait.approval') : waitNote;
-      if (r.status === 'completed') { s2.textContent = t('web.send.8'); s2.className = 'done'; out.textContent = r.answer ?? t('web.select.2'); out.classList.remove('wait'); voiceAuto(r.answer); break; }
+      if (r.status === 'completed') { s2.textContent = t('web.send.8'); s2.className = 'done'; out.textContent = r.answer ?? t('web.select.2'); out.classList.remove('wait'); out.after(fileRow(r.files)); voiceAuto(r.answer); break; }
       if (r.status === 'failed') { out.remove(); s2.textContent = t('web.send.9'); retry = { conversationId: id, question, code: r.errorCode, reason: r.reason }; break; }
       if (r.status === 'unknown') { out.remove(); s2.textContent = t('web.state_of.5'); break; }
       if (r.status === 'approval_required') { out.remove(); s2.textContent = t('web.send.10'); break; }
@@ -1566,7 +1587,7 @@ async function selectRoom(id) {
     if (p.kind === 'busy') { box.append(el('div', name + ' — ' + (ROOM_BUSY[p.code] || ERR[p.code]?.[1] || t('web.retry_card.1', { code: p.code })), 'notice')); retryBtn(box, room, p); continue; }
     box.append(el('div', name, 'who'));
     if (p.status === 'completed') {
-      const b = el('div', p.answer ?? t('web.select.2'), 'bubble ai'); box.append(b);
+      const b = el('div', p.answer ?? t('web.select.2'), 'bubble ai'); box.append(b, fileRow(p.files));
       const others = room.members.filter((m) => m !== p.conversationId);
       if (others.length && p.answer) {
         const h = el('div', null, 'hand'); const hb = el('button', t('web.select_room.4'), 'linkbtn'); hb.type = 'button';
@@ -1731,7 +1752,7 @@ function taskRow(tk) {
       kv(t('web.task_row.13'), t('web.task_row.14', { verdict: (VERD[r.verdict] || r.verdict), engine: (ENGINE[r.then.engine] || r.then.engine), engine2: (r.sameEngine ? '' : t('web.task_row.19', { engine: (ENGINE[r.now.engine] || r.now.engine) })), pc: (r.sameHost ? '' : t('web.task_row.20')), history_kept: (r.historyKept ? '' : t('web.task_row.21')), pc2: (r.deviceOnline === false ? t('web.task_row.22') : '') }));
     }
     kv(t('web.task_row.15'), x.answer);
-    more.append(dl);
+    more.append(dl, fileRow(x.files));
   };
   open.onclick = show; ac.append(open);
   if (tk.canStop) {

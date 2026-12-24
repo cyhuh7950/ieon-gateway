@@ -81,7 +81,7 @@ export function createBotRunner(opts) {
     if (!runner) return 'platform_not_supported';
     const entry = { def: b, controller: new AbortController(), state: 'starting', username: null, canReadAll: null };
     entry.bridge = createBridge({ ...opts.bridgeOpts, api: opts.apiFor(b.platform, b.botId), roomStore, botId: b.botId, lang: () => entry.def.lang, // I18N-b: 봇마다 답 언어
-      push: (addr, text) => entry.push(addr, text), canPush: () => Boolean(entry.push), // 메신저가 먼저 보내기를 지원할 때만(카카오 없음)
+      push: (addr, text) => entry.push(addr, text), canPush: () => Boolean(entry.push), pushFile: () => entry.pushFile, // 메신저가 먼저 보내기를 지원할 때만(카카오 없음)
       log: (e) => log({ botId: b.botId, ...e }), // 전달 실패·중복 메시지 기록(내용 없이)
       botInfo: () => ({ name: entry.def.name, callNames: entry.def.callNames ?? [], role: entry.def.role ?? null,
         // 같은 메신저의 다른 봇을 부르는 이름(부르는 이름이 없으면 봇 ID). 그 이름으로 부른 글은 이 봇이 받지 않는다.
@@ -140,7 +140,7 @@ export function createBotRunner(opts) {
         if (!ok && m.userId) opts.api({ method: 'POST', path: '/v1/messenger/denied', body: { platform: b.platform, botId: b.botId, userId: String(m.userId), name: m.userName ?? m.name ?? null } }).catch(() => {});
         return entry.bridge.handle({ ...m, botId: b.botId }, send);
       } });
-    entry.push = typeof handle?.push === 'function' ? handle.push : null;
+    entry.push = typeof handle?.push === 'function' ? handle.push : null; entry.pushFile = handle?.pushFile ?? null;
     running.set(key, entry);
     return 'starting';
   }

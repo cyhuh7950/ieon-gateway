@@ -266,10 +266,11 @@ export function openStore(path) {
     const gathering = task.participants.length && !task.remoteId && !task.sent?.text; // 맡은 비서에게는 아직 보내지 않음 → 그냥 멈출 수 있다
     return task.cancelRefused || (!gathering && featureOf(assistants.link(task.linkId), 'cancel') === 'unsupported');
   }
+  const filesOf = (requestId) => { const files = assistants.files(requestId); return files.length ? { files } : {}; }; // 비서가 만든 파일(주소 없이)
   // 비서 의뢰에만 붙는 것: 승인 대기, 비서가 알린 실패 이유
   function assistantInfo(row, b) {
     const k = b.engine === ASSISTANT_ENGINE ? assistants.task(row.request_id) : null; const live = [STATUS.dispatching, STATUS.running].includes(row.status);
-    return { waiting: (live && k?.waiting) || null, ...(live && k?.waiting ? { waitingNames: assistants.waitingNames(row.request_id) } : {}), reason: (row.status === STATUS.failed && k?.reason) || null };
+    return { waiting: (live && k?.waiting) || null, ...(live && k?.waiting ? { waitingNames: assistants.waitingNames(row.request_id) } : {}), reason: (row.status === STATUS.failed && k?.reason) || null, ...(k ? filesOf(row.request_id) : {}) };
   }
   function abandon(row, errorCode, { drop }) {
     db.prepare("UPDATE approvals SET status = 'turn_ended', decided_at = ? WHERE request_id = ? AND status = 'pending'").run(new Date().toISOString(), row.request_id);
@@ -1092,7 +1093,7 @@ export function openStore(path) {
         FROM room_posts p LEFT JOIN requests q ON q.request_id = p.request_id WHERE p.room_id = ? ORDER BY p.rowid`).all(roomId)
         .map((r) => ({ postId: r.post_id, kind: r.kind, text: r.kind === 'busy' ? null : r.text, conversationId: r.conversation_id, requestId: r.request_id, code: r.code, at: r.at, retried: Boolean(r.retried),
           resend: r.kind === 'busy' ? r.text : r.kind === 'ask' ? r.question : null, // 다시 보내기용 원문(화면에는 내보내지 않음)
-          ...(r.request_id ? { status: r.status, answer: r.status === 'completed' ? r.answer : null, errorCode: r.error_code } : {}) }));
+          ...(r.request_id ? { status: r.status, answer: r.status === 'completed' ? r.answer : null, errorCode: r.error_code, ...filesOf(r.request_id) } : {}) }));
     },
 
     messages(principal, conversationId) {
@@ -1101,7 +1102,7 @@ export function openStore(path) {
       return db.prepare(`SELECT request_id, question, answer FROM requests
         WHERE conversation_id = ? AND generation = ? AND status = 'completed' ORDER BY rowid`)
         .all(conversationId, b.generation)
-        .map((r) => ({ requestId: r.request_id, question: r.question, answer: r.answer }));
+        .map((r) => ({ requestId: r.request_id, question: r.question, answer: r.answer, ...(b.engine === ASSISTANT_ENGINE ? filesOf(r.request_id) : {}) }));
     },
 
     // 서버 보관 원문만 지운다. 원래 세션 기록에는 손대지 않는다.
@@ -1111,6 +1112,7 @@ export function openStore(path) {
       tx(() => {
         db.prepare('UPDATE bindings SET generation = generation + 1 WHERE conversation_id = ?').run(conversationId);
         db.prepare('UPDATE requests SET question = NULL, answer = NULL WHERE conversation_id = ?').run(conversationId);
+        db.prepare('DELETE FROM assistant_files WHERE conversation_id = ?').run(conversationId);
       });
       return { http: 204 };
     },

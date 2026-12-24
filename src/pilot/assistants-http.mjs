@@ -1,4 +1,6 @@
 // 개인비서 HTTP 경로. 웹(주인)은 /v1/assistants*, 메신저 봇은 /v1/assistant-rooms/seen · /v1/assistant-deliveries*.
+import { createHash } from 'node:crypto';
+import { once } from 'node:events';
 import { validBaseUrl } from './itmaru-client.mjs';
 
 const ROOM = /^[a-z]+:[\w-]+:[\w.@=+/-]{1,120}$/;
@@ -8,6 +10,22 @@ export function roomOf(req, bot) {
   if (!raw || !bot) return null;
   let v; try { v = decodeURIComponent(String(raw)); } catch { return null; }
   return ROOM.test(v) && v.startsWith(`${bot.platform}:${bot.botId}:`) ? v : null;
+}
+
+// 받는 대로 넘기되 마지막 조각은 크기·지문을 확인한 뒤에 보낸다. 다르면 끊어, 받는 쪽이 완전한 파일로 알지 않게 한다
+async function pass(res, body, f, ac) {
+  const hash = createHash('sha256'); let n = 0; let held = null;
+  res.writeHead(200, { 'content-type': 'application/octet-stream', 'content-disposition': `attachment; filename="file"; filename*=UTF-8''${encodeURIComponent(f.name).replace(/['()*]/g, (c) => '%' + c.charCodeAt(0).toString(16).toUpperCase())}`,
+    'x-content-type-options': 'nosniff', 'cache-control': 'no-store', ...(f.size === null ? {} : { 'content-length': f.size }) });
+  try {
+    for await (const c of body) {
+      n += c.length; if (f.size !== null && n > f.size) throw new Error('size'); hash.update(c);
+      if (held && !res.write(held)) await once(res, 'drain', { signal: ac.signal });
+      held = c;
+    }
+    if ((f.size !== null && n !== f.size) || (f.sha256 && hash.digest('hex') !== f.sha256)) throw new Error('mismatch');
+    res.end(held ?? undefined);
+  } catch { res.destroy(); }
 }
 
 export function createAssistantRoutes({ assistants, access, store, json, readJson }) {
@@ -28,15 +46,32 @@ export function createAssistantRoutes({ assistants, access, store, json, readJso
       let name = null; try { name = decodeURIComponent(String(req.headers['x-ieon-sender-name'] ?? '')).replace(/[\p{C}\s]+/gu, ' ').trim().slice(0, 60) || null; } catch { /* 이름 없이 */ }
       access.sawPerson(principal, name); json(res, 200, { assistants: assistants.reserved(principal.room) }); return true;
     }
+    // 비서가 만든 파일(F52-h): 웹·앱은 볼 수 있는 의뢰의 것, 메신저는 지금 보내는 중인 것만
+    const file = path.match(/^\/v1\/assistant-files\/([\w-]+)$/);
+    if (file) {
+      const f = A.file(file[1]); const prefix = fromMessenger && (principal.bot ? `${principal.bot.platform}:${principal.bot.botId}:` : null);
+      if (req.method === 'POST' && prefix) { const b = await readJson(req); const r = A.markFile(file[1], prefix, String(b.state ?? ''), /^[a-z_]{1,30}$/.test(b.reason ?? '') ? b.reason : null); json(res, r.http, r.http === 200 ? { state: r.state } : { error: r.code }); return true; }
+      if (req.method !== 'GET' || !f?.url || (fromMessenger ? !prefix : !store.getRequest(principal, f.requestId))) { json(res, 404, { error: 'not_found' }); return true; }
+      if (fromMessenger && !A.mayFetch(f.fileId, prefix)) { json(res, 409, { error: 'not_deliverable' }); return true; }
+      const ac = new AbortController(); res.on('close', () => ac.abort());
+      const r = await assistants.openFile(f, ac.signal); if (res.destroyed) return true;
+      if (r.http !== 200) { if (r.retryAfter) res.setHeader('retry-after', String(r.retryAfter)); json(res, r.http, { error: r.code }); return true; }
+      await pass(res, r.body, f, ac); return true;
+    }
     if (path === '/v1/assistant-deliveries' || path.startsWith('/v1/assistant-deliveries/')) {
       if (!fromMessenger || !principal.bot) { json(res, 403, { error: 'messenger_only' }); return true; }
       const prefix = `${principal.bot.platform}:${principal.bot.botId}:`;
+      const g = path.match(/^\/v1\/assistant-deliveries\/([\w-]+)\/files$/);
+      if (g) {
+        if (req.method === 'GET') { const r = A.roomFiles(g[1], prefix); json(res, r ? 200 : 404, r ?? { error: 'not_found' }); return true; }
+        if (req.method === 'POST') { if ((await readJson(req)).told === false) { A.untellFiles(g[1], prefix); json(res, 204); return true; } json(res, 200, { left: A.tellFiles(g[1], prefix) ?? [] }); return true; }
+      }
       const m = path.match(/^\/v1\/assistant-deliveries\/([\w-]+)$/);
       if (req.method === 'GET' && !m) {
         const lease = Number(new URL(req.url, 'http://x').searchParams.get('lease'));
         const list = A.dueDeliveries(prefix, Number.isFinite(lease) && lease >= 0 ? lease : 60_000).map((d) => ({ ...d, name: A.linkOf(d.conversationId)?.name ?? null, reason: d.status === 'failed' ? A.task(d.requestId)?.reason ?? null : null }));
         const notices = A.dueNotices(prefix, Number.isFinite(lease) && lease >= 0 ? lease : 60_000).map((d) => ({ ...d, names: A.waitingNames(d.requestId) }));
-        json(res, 200, { deliveries: list, notices }); return true;
+        json(res, 200, { deliveries: list, notices, files: A.dueFiles(prefix, Number.isFinite(lease) && lease >= 0 ? lease : 60_000) }); return true;
       }
       if (req.method === 'GET' && m[1] === 'last') { const last = principal.room && A.lastDelivery(principal.room); const d = last && store.getRequest(principal, last.requestId) ? last : null; json(res, d ? 200 : 404, d ? { requestId: d.requestId, name: A.linkOf(d.conversationId)?.name ?? null } : { error: 'not_found' }); return true; }
       if (req.method === 'POST' && m) { const r = A.markDelivery(m[1], prefix, String((await readJson(req)).state ?? '')); json(res, r.http, r.http === 200 ? { state: r.state } : { error: r.code, ...(r.state ? { state: r.state } : {}) }); return true; }
@@ -79,7 +114,7 @@ export function createAssistantRoutes({ assistants, access, store, json, readJso
     const m = path.match(/^\/v1\/assistants\/([0-9a-f]{16})(?:\/(retry|rooms|guests))?$/);
     if (m) {
       if (req.method === 'POST' && m[2] === 'retry') { reply(res, await assistants.retry(u, m[1])); return true; }
-      if (req.method === 'PUT' && m[2] === 'rooms') { const b = await readJson(req); reply(res, assistants.setRoom(u, m[1], String(b.roomKey ?? ''), b.on === true)); return true; }
+      if (req.method === 'PUT' && m[2] === 'rooms') { const b = await readJson(req); reply(res, typeof b.files === 'boolean' ? assistants.setRoomFiles(u, m[1], String(b.roomKey ?? ''), b.files) : assistants.setRoom(u, m[1], String(b.roomKey ?? ''), b.on === true)); return true; }
       if (req.method === 'PUT' && m[2] === 'guests') { const b = await readJson(req); const room = String(b.roomKey ?? ''); const id = String(b.senderId ?? ''); reply(res, assistants.setGuest(u, m[1], room, id, b.on === true, () => access.canInvite(u, room, id))); return true; }
       if (req.method === 'PUT' && !m[2]) { reply(res, await assistants.saveSettings(u, m[1], await readJson(req))); return true; }
       if (req.method === 'DELETE' && !m[2]) { reply(res, assistants.disconnect(u, m[1])); return true; }

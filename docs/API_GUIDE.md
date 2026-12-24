@@ -431,7 +431,7 @@ Content-Type: application/json
 
 **개인비서(웹 화면 전용)**
 
-`/v1/assistants…`는 주인의 웹 화면에서만 쓴다(API 키·앱·메신저는 403 `admin_only`). 연결된 비서와의 대화는 다른 대화와 같은 `/v1/conversations`·`/requests`로 하며 `engine`은 `itmaru_a2a`다. 비서끼리 함께 시키려면 질문 본문에 `with: ["<다른 비서의 conversationId>"]`를 넣는다.
+`/v1/assistants…`는 주인의 웹 화면에서만 쓴다(API 키·앱·메신저는 403 `admin_only`). 연결된 비서와의 대화는 다른 대화와 같은 `/v1/conversations`·`/requests`로 하며 `engine`은 `itmaru_a2a`다. 비서끼리 함께 시키려면 질문 본문에 `with: ["<다른 비서의 conversationId>"]`를 넣는다. 비서가 파일을 만들었으면 `/v1/requests/{id}`와 `/messages`의 `files: [{ fileId, name, size, type, ready, from }]`에 나오고, `ready`인 것은 `GET /v1/assistant-files/{fileId}`로 받는다(404 보관 끝, 503 잠시 뒤 다시).
 
 ## 9. 내 프로그램을 만들 때 체크리스트
 

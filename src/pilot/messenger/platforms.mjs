@@ -94,6 +94,15 @@ export function runTelegram({ token, onMessage, log, signal, retryMs = 5000 }) {
   const api = (method, body) => fetch(`https://api.telegram.org/bot${token}/${method}`, {
     method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
   }).then((r) => r.json());
+  // 파일은 바꾸지 않게 문서로 보낸다. 받았는지 모르는 실패(unsure)는 다시 보내지 않게 가린다. 오류 글에 주소(토큰)를 남기지 않는다
+  const fileTo = async (chatId, threadKey, f) => {
+    const fd = new FormData(); fd.set('chat_id', String(chatId)); if (threadKey) fd.set('message_thread_id', String(threadKey));
+    fd.set('disable_content_type_detection', 'true'); fd.set('document', new Blob([f.bytes], { type: f.type ?? 'application/octet-stream' }), f.name);
+    const b = await fetch(`https://api.telegram.org/bot${token}/sendDocument`, { method: 'POST', body: fd }).then((r) => r.json())
+      .catch((e) => { const never = ['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN'].includes(e.cause?.code); throw Object.assign(new Error('telegram_file_no_response'), { retryable: never, unsure: !never }); });
+    if (b?.ok !== true) { const c = b?.error_code; throw Object.assign(new Error(`telegram_file_${c ?? 'no_response'}`), { retryable: c === 429, retryAfter: b?.parameters?.retry_after, tooLarge: c === 413, unsure: !c || c >= 500 }); }
+  };
+  const FILE_MAX = { max: 50 * 1024 * 1024 }; // 텔레그램 봇이 보낼 수 있는 파일 크기
   (async () => {
     let offset = 0;
     let conflict = false; // 409: 다른 곳에서 같은 봇을 받고 있다
@@ -123,6 +132,7 @@ export function runTelegram({ token, onMessage, log, signal, retryMs = 5000 }) {
           if (!msg?.text || msg.from?.is_bot) continue;
           const threadKey = msg.is_topic_message ? msg.message_thread_id : undefined;
           const send = (text) => api('sendMessage', { chat_id: msg.chat.id, text, ...(threadKey ? { message_thread_id: threadKey } : {}) }).then((b) => messengerOk('telegram', b), (e) => { throw Object.assign(e, { retryable: true }); });
+          send.file = Object.assign((f) => fileTo(msg.chat.id, threadKey, f), FILE_MAX);
           const a = telegramAddress(msg, me?.ok ? me.result.username : null);
           onMessage({ platform: 'telegram', userName: [msg.from.first_name, msg.from.last_name].filter(Boolean).join(' ') || null, title: msg.chat.title ?? null, userId: msg.from.id, chatId: msg.chat.id, threadKey, msgId: telegramMsgId(msg), ...a }, send).catch((e) => log({ platform: 'telegram', event: 'handle_error', error: String(e.message).slice(0, 80) }));
         }
@@ -133,7 +143,7 @@ export function runTelegram({ token, onMessage, log, signal, retryMs = 5000 }) {
     }
   })();
   // 메신저를 다시 켠 뒤에도 저장한 방에 먼저 보내기(예약 답·보관 예고)
-  return { push: (addr, text) => api('sendMessage', { chat_id: addr.chatId, text, ...(addr.threadKey ? { message_thread_id: Number(addr.threadKey) } : {}) }).then((b) => messengerOk('telegram', b)) };
+  return { pushFile: Object.assign((addr, f) => fileTo(addr.chatId, addr.threadKey, f), FILE_MAX), push: (addr, text) => api('sendMessage', { chat_id: addr.chatId, text, ...(addr.threadKey ? { message_thread_id: Number(addr.threadKey) } : {}) }).then((b) => messengerOk('telegram', b)) };
 }
 
 export function runDiscord({ token, onMessage, log, signal }) {

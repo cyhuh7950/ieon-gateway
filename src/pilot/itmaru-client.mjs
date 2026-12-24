@@ -50,9 +50,20 @@ function connection(base, c) {
 }
 
 // --- A2A 응답을 이어온이 쓰는 모양으로: { remoteId, contextId, state, text, approval, approvalResults, steps } ---
+// 파일 이름: 경로·제어 문자·글자 방향 바꾸기를 빼고 확장자를 남겨 줄인다
+export function fileName(raw) {
+  const s = String(raw ?? '').normalize('NFC').replace(/\p{C}/gu, '').replace(/[\\/:*?"<>|]/g, '_').replace(/\s+/g, ' ').trim().replace(/^\.+/, '').replace(/[. ]+$/, '');
+  const ext = /\.[A-Za-z0-9]{1,10}$/.exec(s)?.[0] ?? ''; return [...s.slice(0, s.length - ext.length)].slice(0, 100).join('') + ext || 'file';
+}
+const LOST_FILE = ['too_large', 'too_many', 'unavailable', 'not_allowed', 'storage_full'];
+const MAX_FILES = 50;
+// 주소로 온 파일들. 주소는 글로 내보내지 않는다(받을 때만 쓴다)
+const filesOf = (parts) => parts.filter((p) => p?.url).slice(0, MAX_FILES).map((p) => ({ name: fileName(p.filename), url: webUrl(p.url), type: /^[\w.+-]+\/[\w.+-]+$/.test(p.mediaType ?? '') ? p.mediaType : 'application/octet-stream',
+  size: Number.isSafeInteger(p.metadata?.size) && p.metadata.size >= 0 ? p.metadata.size : null, sha256: /^[0-9a-f]{64}$/.test(p.metadata?.sha256 ?? '') ? p.metadata.sha256 : null, reason: null }));
+const lostFiles = (list) => (Array.isArray(list) ? list : []).slice(0, MAX_FILES).map((x) => ({ name: fileName(x?.name), url: null, type: null, size: null, sha256: null, reason: LOST_FILE.includes(x?.reason) ? x.reason : 'unavailable' }));
 function partText(p) {
   if (typeof p?.text === 'string') return p.text;
-  if (p?.url && webUrl(p.url)) return [text(p.filename, 80), webUrl(p.url)].filter(Boolean).join(': ');
+  if (p?.url) return '';
   if (p?.data !== undefined) return JSON.stringify(p.data);
   return p?.filename ? `[${text(p.filename, 80)}]` : '';
 }
@@ -65,7 +76,8 @@ function fromTask(task) {
   const state = String(task.status?.state ?? '').replace(/^TASK_STATE_/, '').toLowerCase();
   const out = (Array.isArray(task.artifacts) ? task.artifacts : []).map((a) => partsText(a?.parts)).filter(Boolean);
   if (state !== 'completed' || !out.length) out.push(partsText(task.status?.message?.parts));
-  return { remoteId: task.id, contextId: id(task.contextId), state: lost ? 'unknown' : state, text: out.filter(Boolean).join('\n\n'), note: partsText(task.status?.message?.parts),
+  const parts = [...(Array.isArray(task.artifacts) ? task.artifacts : []).map((a) => a?.parts), task.status?.message?.parts].flatMap((x) => (Array.isArray(x) ? x : []));
+  return { files: [...filesOf(parts), ...lostFiles(m.missingFiles)], remoteId: task.id, contextId: id(task.contextId), state: lost ? 'unknown' : state, text: out.filter(Boolean).join('\n\n'), note: partsText(task.status?.message?.parts),
     approval: approvalOf(m['itmaru.approval']), approvalResults: results(m['itmaru.approvalResults']), steps: [] };
 }
 function fromCollab(c) {
@@ -143,6 +155,18 @@ export function createItmaruClient({ timeoutMs = 30_000, fetchFn = fetch } = {})
     } catch (e) { if (e instanceof ItmaruError) throw e; throw new ItmaruError('itmaru_unreachable'); } finally { clearTimeout(timer); }
   }
 
+  // 파일 하나를 받는다: 본문 흐름을 그대로 돌려준다. 열쇠는 비서의 주소와 같은 곳에만 보내고, 다른 곳으로 넘기는 응답은 따라가지 않는다
+  async function download(link, token, file, { signal, maxMs }) {
+    if (!file.url || !sameOrigin(file.url, new URL(link.a2aUrl).origin)) throw new ItmaruError('assistant_file_gone', { definite: true });
+    const slow = new AbortController(); const timer = setTimeout(() => slow.abort(), timeoutMs); let r;
+    try { r = await fetchFn(file.url, { redirect: 'manual', signal: AbortSignal.any([signal, slow.signal, AbortSignal.timeout(maxMs)]), headers: { authorization: `Bearer ${token}` } }); } catch { throw new ItmaruError('itmaru_unreachable'); } finally { clearTimeout(timer); }
+    if (r.status === 200) return r.body ?? [];
+    await r.body?.cancel().catch(() => {});
+    if (r.status === 401) throw new ItmaruError('itmaru_unauthorized', { definite: true });
+    if (r.status === 429 || r.status >= 500) throw new ItmaruError('itmaru_busy', { retryAfter: Number(r.headers.get('retry-after')) || null });
+    throw new ItmaruError('assistant_file_gone', { definite: true });
+  }
+
   async function sendA2a(link, token, { messageId, text: body, contextId, taskId, metadata }) {
     const message = { messageId, role: 'ROLE_USER', parts: [{ text: body }], ...(contextId ? { contextId } : {}), ...(taskId ? { taskId } : {}), ...(metadata ? { metadata } : {}) };
     const r = await rpc(link, token, 'SendMessage', { message, configuration: { returnImmediately: true } });
@@ -200,7 +224,7 @@ export function createItmaruClient({ timeoutMs = 30_000, fetchFn = fetch } = {})
     cancelTask: async (link, token, taskId) => ({ ...fromTask(await rpc(link, token, 'CancelTask', { id: taskId })), approval: null, approvalResults: [] }),
   };
 
-  return {
+  return { download,
     standard,
     async startPairing(base, name) {
       const r = await api(base, '/pairings', { method: 'POST', body: { name, scopes: ['connections', 'tasks', 'collaborations'] } }, { missing: 'itmaru_not_supported' });

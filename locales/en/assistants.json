@@ -115,5 +115,10 @@
   "ui.guests_none": "People appear here after they speak once in this room.",
   "ui.guest_added": "They can now use it in this room",
   "ui.guest_removed": "They can no longer use it in this room",
-  "ui.checks": "Sends {n} test request(s) to check the connection"
+  "ui.checks": "Sends {n} test request(s) to check the connection",
+  "files_only": "Files: {names}",
+  "ui.files": "Also post files the assistant makes here",
+  "ui.files_tip": "Everyone in this chat can see the files. When off, files are not posted; one line tells you to get them on Ieon web.",
+  "ui.files_on": "Files will be posted in this chat",
+  "ui.files_off": "Files will not be posted in this chat"
 }
