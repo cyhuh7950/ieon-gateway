@@ -9,7 +9,11 @@ import { createHmac, timingSafeEqual } from 'node:crypto';
 import { splitText, botT } from './bridge.mjs';
 import { t } from '../../i18n/index.mjs';
 
+import { grab, incoming, fileError } from './incoming.mjs';
+
 const API = 'https://api.line.me';
+const CONTENT = 'https://api-data.line.me';
+const KIND = { image: ['photo', 'jpg', 'image/jpeg'], video: ['video', 'mp4', 'video/mp4'], audio: ['voice', 'm4a', 'audio/mp4'], file: ['file', 'bin', null] };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 export const LINE_TEXT_MAX = 4800; // 라인 글 한 칸은 5000자까지
 const PER_CALL = 5; // 한 번에 보낼 수 있는 말풍선 수
@@ -36,11 +40,25 @@ export function runLine(opts) {
     ...(body ? { body: JSON.stringify(body) } : {}), signal: AbortSignal.timeout(10_000) });
   const msgs = (texts) => texts.map((t) => ({ type: 'text', text: t }));
 
+  // 라인 글에 붙은 파일. 영상은 라인이 준비하는 동안 202를 주므로 잠깐 다시 묻는다
+  const lineFile = (x) => {
+    const k = KIND[x?.type]; if (!k || (x.contentProvider?.type ?? 'line') !== 'line') return null;
+    return incoming(x.fileName ?? `${k[0]}_${x.id}.${k[1]}`, k[2], x.fileSize, async () => {
+      for (let i = 0; ; i++) {
+        try { return await grab(`${CONTENT}/v2/bot/message/${encodeURIComponent(x.id)}/content`, { headers: { authorization: `Bearer ${accessToken}` }, fetchImpl: async (...a) => { const r = await f(...a); if (r.status === 202) throw Object.assign(new Error('wait'), {}); return r; } }); } catch (e) {
+          if (e.code !== 'failed' || i >= 4) throw e.code ? e : fileError('failed'); await sleep(opts.contentRetryMs ?? 1500);
+        }
+      }
+    });
+  };
+  const sets = new Map(); // 한 번에 고른 사진 묶음 → 모으는 중인 파일들
   async function handleEvent(ev) {
     const id = ev?.webhookEventId;
     if (id) { if (seen.has(id)) return log({ platform: 'line', event: 'duplicate' }); seen.set(id, Date.now()); }
     for (const [k, at] of seen) if (Date.now() - at > 10 * 60_000) seen.delete(k);
-    if (ev?.type !== 'message' || ev.message?.type !== 'text' || typeof ev.message.text !== 'string') return; // 따라 하기·스티커 등은 무시
+    const file = ev?.type === 'message' ? lineFile(ev.message) : null;
+    if (file && (ev.source?.type !== 'user' || !ev.source.userId)) return;
+    if (!file && (ev?.type !== 'message' || ev.message?.type !== 'text' || typeof ev.message.text !== 'string')) return; // 따라 하기·스티커 등은 무시
     const reply = { token: ev.replyToken ?? null, at: Date.now(), used: false };
     const useReply = async (texts) => {
       reply.used = true;
@@ -52,7 +70,9 @@ export function runLine(opts) {
       if (reply.token) await useReply([T('messenger.line.only_direct')]);
       return log({ platform: 'line', event: 'group_ignored' });
     }
-    const user = ev.source.userId;
+    const user = ev.source.userId; const files = file ? [file] : [];
+    const set = file && ev.message.imageSet?.id;
+    if (set) { if (sets.has(set)) { sets.get(set).push(file); return; } sets.set(set, files); const until = Date.now() + (opts.albumMs ?? 3000); while (Date.now() < until && files.length < (ev.message.imageSet.total ?? 2)) await sleep(50); sets.delete(set); }
     const out = []; let timer = null; let flushing = Promise.resolve();
     const flush = () => {
       flushing = flushing.then(async () => {
@@ -71,7 +91,7 @@ export function runLine(opts) {
       clearTimeout(timer); timer = setTimeout(flush, flushMs);
     };
     try {
-      await onMessage({ platform: 'line', userId: user, chatId: user, isGroup: false, called: true, text: ev.message.text, ...(id ? { msgId: `ln-${id}` } : {}) }, send);
+      await onMessage({ platform: 'line', userId: user, chatId: user, isGroup: false, called: true, text: file ? '' : ev.message.text, ...(file ? { files, fileOnly: true } : {}), ...(id ? { msgId: `ln-${id}` } : {}) }, send);
     } catch (e) {
       log({ platform: 'line', event: 'handle_error', error: String(e.message).slice(0, 80) });
       out.push(T('messenger.handle_error'));

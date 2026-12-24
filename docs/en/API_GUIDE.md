@@ -69,6 +69,7 @@ If a session list appears, it worked. If you get `401`, the key is wrong or revo
 | --- | --- | --- |
 | `GET /v1/conversations` | List of sessions you can use | 200 `{ conversations: [...] }` |
 | `POST /v1/conversations/{id}/requests` | Submit a question | 202 `{ requestId }` |
+| `POST /v1/conversations/{id}/files` | Upload one file for a personal assistant (raw body, URL-encoded name in `x-ieon-file`). Put the ID in the question's `files` array | 201 `{ fileId, name, type, size }` |
 | `GET /v1/requests/{requestId}` | Check the result | 200 `{ requestId, status, answer, errorCode, usage }` |
 | `POST /v1/requests/{requestId}/review` | Clear a result-unknown question | 200 `{ requestId, status, errorCode }` |
 | `GET /v1/tasks?filter=active\|all` | Task (per-question) list — previews only, newest first | 200 `{ tasks: [...] }` |

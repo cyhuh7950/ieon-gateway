@@ -2,6 +2,8 @@
 // 텔레그램: long polling / 디스코드: Gateway WebSocket / 슬랙: Socket Mode.
 // 토큰은 받은 그대로 쓰고 로그에 남기지 않는다. 로그에는 플랫폼·이벤트·오류 종류만 남긴다.
 
+import { albums, fileError as takeError, grab, incoming } from './incoming.mjs';
+
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // 메신저 전송 API 응답 확인(2026-11-14): 텔레그램·슬랙은 실패해도 HTTP 200에 ok:false를 돌려준다 → 성공으로 보지 않는다.
@@ -95,7 +97,22 @@ const FILE_MAX = { max: 50 * 1024 * 1024 }; // 텔레그램 봇이 보낼 수 �
 const noAnswer = (where, e) => { const never = ['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN'].includes(e.cause?.code); return Object.assign(new Error(`${where}_file_no_response`), { retryable: never, unsure: !never }); };
 const fileError = (where, code, retryAfter) => Object.assign(new Error(`${where}_file_${code ?? 'no_response'}`), { retryable: code === 429, retryAfter, tooLarge: code === 413, unsure: !code || code >= 500 });
 
-export function runTelegram({ token, onMessage, log, signal, retryMs = 5000 }) {
+// 텔레그램 글에 붙은 파일 하나(사진은 가장 큰 것). 스티커 등은 없음
+function telegramFile(msg, api, token) {
+  const id = msg.message_id; const photo = msg.photo?.at(-1);
+  const [f, name, type] = msg.document ? [msg.document, msg.document.file_name ?? `file_${id}`, msg.document.mime_type] : photo ? [photo, `photo_${id}.jpg`, 'image/jpeg']
+    : msg.voice ? [msg.voice, `voice_${id}.ogg`, msg.voice.mime_type ?? 'audio/ogg'] : msg.audio ? [msg.audio, msg.audio.file_name ?? `audio_${id}.mp3`, msg.audio.mime_type]
+      : msg.video ? [msg.video, msg.video.file_name ?? `video_${id}.mp4`, msg.video.mime_type ?? 'video/mp4'] : msg.video_note ? [msg.video_note, `video_${id}.mp4`, 'video/mp4'] : [];
+  if (!f) return null;
+  return incoming(name, type, f.file_size, async () => {
+    const r = await api('getFile', { file_id: f.file_id }).catch(() => null);
+    if (!r?.ok || !r.result?.file_path) throw takeError(/too big/i.test(r?.description ?? '') ? 'too_large' : 'failed');
+    return grab(`https://api.telegram.org/file/bot${token}/${r.result.file_path}`);
+  });
+}
+
+export function runTelegram({ token, onMessage, log, signal, retryMs = 5000, albumMs }) {
+  const handle = albums((m, send) => onMessage(m, send).catch((e) => log({ platform: 'telegram', event: 'handle_error', error: String(e.message).slice(0, 80) })), albumMs);
   const api = (method, body) => fetch(`https://api.telegram.org/bot${token}/${method}`, {
     method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
   }).then((r) => r.json());
@@ -133,12 +150,13 @@ export function runTelegram({ token, onMessage, log, signal, retryMs = 5000 }) {
         for (const u of r.result) {
           offset = u.update_id + 1;
           const msg = u.message;
-          if (!msg?.text || msg.from?.is_bot) continue;
+          const file = msg && telegramFile(msg, api, token);
+          if ((!msg?.text && !file) || msg.from?.is_bot) continue;
           const threadKey = msg.is_topic_message ? msg.message_thread_id : undefined;
           const send = (text) => api('sendMessage', { chat_id: msg.chat.id, text, ...(threadKey ? { message_thread_id: threadKey } : {}) }).then((b) => messengerOk('telegram', b), (e) => { throw Object.assign(e, { retryable: true }); });
           send.file = Object.assign((f) => fileTo(msg.chat.id, threadKey, f), FILE_MAX);
-          const a = telegramAddress(msg, me?.ok ? me.result.username : null);
-          onMessage({ platform: 'telegram', userName: [msg.from.first_name, msg.from.last_name].filter(Boolean).join(' ') || null, title: msg.chat.title ?? null, userId: msg.from.id, chatId: msg.chat.id, threadKey, msgId: telegramMsgId(msg), ...a }, send).catch((e) => log({ platform: 'telegram', event: 'handle_error', error: String(e.message).slice(0, 80) }));
+          const a = telegramAddress(file ? { ...msg, text: msg.caption } : msg, me?.ok ? me.result.username : null);
+          handle(file && msg.media_group_id ? `${msg.chat.id}:${msg.media_group_id}` : null, { platform: 'telegram', userName: [msg.from.first_name, msg.from.last_name].filter(Boolean).join(' ') || null, title: msg.chat.title ?? null, userId: msg.from.id, chatId: msg.chat.id, threadKey, msgId: telegramMsgId(msg), ...a, ...(file ? { files: [file], fileOnly: true } : {}) }, send);
         }
       } catch (e) {
         log({ platform: 'telegram', event: 'network_error', error: String(e.cause?.code ?? e.message).slice(0, 60) });
@@ -198,9 +216,10 @@ export function runDiscord({ token, onMessage, log, signal }) {
       if (p.op === 0 && p.t === 'GUILD_CREATE') for (const c of p.d.channels ?? []) channels.set(c.id, `${p.d.name ?? p.d.properties?.name ?? ''} #${c.name}`.trim());
       if (p.op === 0 && p.t === 'MESSAGE_CREATE') {
         const d = p.d;
-        if (d.author?.bot || !d.content) return;
+        const files = (d.attachments ?? []).map((a) => incoming(a.filename ?? 'file', a.content_type, a.size, () => grab(a.url)));
+        if (d.author?.bot || (!d.content && !files.length)) return;
         const send = Object.assign((text) => rest(`/channels/${d.channel_id}/messages`, { content: text }), { file: Object.assign((f) => fileTo(d.channel_id, f), FILE_MAX) });
-        onMessage({ platform: 'discord', userName: d.author.global_name ?? d.author.username ?? null, title: channels.get(d.channel_id) ?? null, userId: d.author.id, chatId: d.channel_id, msgId: discordMsgId(d), ...discordAddress(d, botUserId, roles) }, send)
+        onMessage({ platform: 'discord', userName: d.author.global_name ?? d.author.username ?? null, title: channels.get(d.channel_id) ?? null, userId: d.author.id, chatId: d.channel_id, msgId: discordMsgId(d), ...discordAddress(d, botUserId, roles), ...(files.length ? { files, fileOnly: !d.content } : {}) }, send)
           .catch((err) => log({ platform: 'discord', event: 'handle_error', error: String(err.message).slice(0, 80) }));
       }
       if (p.op === 7 || p.op === 9) ws.close();
@@ -258,10 +277,14 @@ export function runSlack({ appToken, botToken, onMessage, log, signal, recheckMs
       }
       if (p.type === 'disconnect') ws.close();
       const ev = p.payload?.event;
-      if (p.type !== 'events_api' || ev?.type !== 'message' || ev.bot_id || ev.subtype || !ev.text) return;
+      if (p.type !== 'events_api' || ev?.type !== 'message' || ev.bot_id || (ev.subtype && ev.subtype !== 'file_share')) return;
+      const files = (ev.files ?? []).filter((x) => x.mode !== 'tombstone' && x.mode !== 'external').map((x) => incoming(x.name ?? x.title ?? 'file', x.mimetype, x.size, async () => { const u = x.url_private_download ?? x.url_private;
+        if (!u || !/^https:\/\/[\w.-]+\.slack\.com\//.test(u)) throw takeError('scope'); // 토큰은 슬랙 주소에만 보낸다
+        return grab(u, { headers: { authorization: `Bearer ${botToken}` }, notHtml: !/html/.test(x.mimetype ?? '') }); }));
+      if (!ev.text && !files.length) return;
       const send = Object.assign((text) => web('chat.postMessage', { channel: ev.channel, text, ...(ev.thread_ts ? { thread_ts: ev.thread_ts } : {}) }, botToken)
         .then((b) => messengerOk('slack', b), (e) => { throw Object.assign(e, { retryable: true }); }), { file: Object.assign((f) => fileTo(ev.channel, ev.thread_ts, f), FILE_MAX) });
-      onMessage({ platform: 'slack', userId: ev.user, chatId: ev.channel, threadKey: slackThreadKey(ev), msgId: slackMsgId(ev), ...slackAddress(ev, botUserId) }, send)
+      onMessage({ platform: 'slack', userId: ev.user, chatId: ev.channel, threadKey: slackThreadKey(ev), msgId: slackMsgId(ev), ...slackAddress(ev, botUserId), ...(files.length ? { files, fileOnly: true } : {}) }, send)
         .catch((err) => log({ platform: 'slack', event: 'handle_error', error: String(err.message).slice(0, 80) }));
     };
     ws.onclose = () => { clearTimeout(recheck); forget(); log({ platform: 'slack', event: 'closed' }); setTimeout(() => connect(attempt + 1), Math.min(60000, 2000 * 2 ** attempt)); };

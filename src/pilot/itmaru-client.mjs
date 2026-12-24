@@ -1,6 +1,8 @@
 // 잇마루 호출. 길은 둘: 연결 관리 API(계약 docs/handoff/ITMARU_API_CONTRACT.md)와, 그 API 없이 A2A 1.0 표준만(standard).
 // 업무 의뢰·조회·멈추기는 두 길 모두 A2A 표준이다. 받은 값은 모양을 검사한 것만 쓴다. 질문·답·열쇠는 기록하지 않는다.
 // definite: 잇마루가 "실행하지 않음"을 분명히 한 거절. false면 닿았는지 모르므로 다시 보내지 않고 조회한다.
+import { fileModes } from './upload-types.mjs';
+
 export class ItmaruError extends Error {
   constructor(code, { definite = false, retryAfter = null } = {}) { super(code); this.code = code; this.definite = definite; this.retryAfter = retryAfter; }
 }
@@ -88,13 +90,13 @@ function fromCollab(c) {
 }
 
 const KNOWN = { assistant_unsupported: 'assistant_unsupported', policy_denied: 'assistant_policy', forbidden: 'assistant_policy', expired: 'itmaru_pair_expired', denied: 'itmaru_pair_denied', closed: 'assistant_closed', not_ready: 'assistant_not_ready' };
-const RPC = { '-32001': 'assistant_task_gone', '-32002': 'assistant_not_cancelable', '-32004': 'assistant_unsupported_op' };
+const RPC = { '-32001': 'assistant_task_gone', '-32002': 'assistant_not_cancelable', '-32004': 'assistant_unsupported_op', '-32005': 'assistant_file_type' };
 
 export function createItmaruClient({ timeoutMs = 30_000, fetchFn = fetch } = {}) {
-  async function send(url, { method = 'GET', token, body, headers = {} }) {
+  async function send(url, { method = 'GET', token, body, headers = {}, waitMs = timeoutMs }) {
     let r; let raw = '';
     try {
-      r = await fetchFn(url, { method, redirect: 'manual', signal: AbortSignal.timeout(timeoutMs),
+      r = await fetchFn(url, { method, redirect: 'manual', signal: AbortSignal.timeout(waitMs),
         headers: { accept: 'application/json', ...(body === undefined ? {} : { 'content-type': 'application/json' }), ...(token ? { authorization: `Bearer ${token}` } : {}), ...headers },
         body: body === undefined ? undefined : JSON.stringify(body) });
       const dec = new TextDecoder(); let n = 0;
@@ -107,6 +109,7 @@ export function createItmaruClient({ timeoutMs = 30_000, fetchFn = fetch } = {})
     if (r.status >= 200 && r.status < 300) return r.json;
     if (r.status >= 500 || r.status < 400 || r.status === 408) throw new ItmaruError('itmaru_unreachable');
     if (r.status === 401) throw new ItmaruError('itmaru_unauthorized', { definite: true });
+    if (r.status === 413) throw new ItmaruError('assistant_files_big', { definite: true });
     if (r.status === 429) throw new ItmaruError('itmaru_busy', { definite: true, retryAfter: r.retryAfter });
     // 연결 관리 API가 없는 판이면 404가 계약의 오류 모양({"error":"not_found"})이 아니다
     if (r.status === 404) throw new ItmaruError(r.json?.error === 'not_found' ? missing : 'itmaru_not_supported', { definite: true });
@@ -115,12 +118,13 @@ export function createItmaruClient({ timeoutMs = 30_000, fetchFn = fetch } = {})
   const api = async (base, path, { idem, ...o } = {}, opt) => check(await send(`${base}/api/gateway/v1${path}`, { ...o, headers: idem ? { 'idempotency-key': idem } : {} }), opt);
   const post = (base, path, token, body = {}, idem) => api(base, path, { method: 'POST', token, body, idem });
 
-  async function rpc(link, token, method, params) {
-    const r = await send(link.a2aUrl, { method: 'POST', token, headers: { 'a2a-version': '1.0' }, body: { jsonrpc: '2.0', id: 1, method, params } });
+  async function rpc(link, token, method, params, waitMs) {
+    const r = await send(link.a2aUrl, { method: 'POST', token, headers: { 'a2a-version': '1.0' }, body: { jsonrpc: '2.0', id: 1, method, params }, waitMs });
     const err = r.json?.error;
     if (err && typeof err === 'object' && r.status < 500) {
       const reason = JSON.stringify(err.data ?? '') + String(err.message ?? '');
       if (r.status === 401) throw new ItmaruError('itmaru_unauthorized', { definite: true });
+      if (r.status === 413) throw new ItmaruError('assistant_files_big', { definite: true });
       if (r.status === 429) throw new ItmaruError('itmaru_busy', { definite: true, retryAfter: r.retryAfter }); // 받지 않았다는 답이 먼저다(본문의 오류 번호는 내부 오류 -32603으로 온다)
       if (err.code === -32603 || /DELIVERY_OUTCOME_UNKNOWN|WAIT_DEADLINE_EXCEEDED/.test(reason)) throw new ItmaruError('itmaru_unreachable'); // 결과 모름 → 조회
       throw new ItmaruError(RPC[err.code] ?? 'itmaru_rejected', { definite: true });
@@ -167,9 +171,11 @@ export function createItmaruClient({ timeoutMs = 30_000, fetchFn = fetch } = {})
     throw new ItmaruError('assistant_file_gone', { definite: true });
   }
 
-  async function sendA2a(link, token, { messageId, text: body, contextId, taskId, metadata }) {
-    const message = { messageId, role: 'ROLE_USER', parts: [{ text: body }], ...(contextId ? { contextId } : {}), ...(taskId ? { taskId } : {}), ...(metadata ? { metadata } : {}) };
-    const r = await rpc(link, token, 'SendMessage', { message, configuration: { returnImmediately: true } });
+  async function sendA2a(link, token, { messageId, text: body, files = [], contextId, taskId, metadata }) {
+    // 파일은 A2A 표준의 raw 파트로 메시지 안에 담는다(F52-k). 이어온이 밖에서 닿지 않는 PC에만 있어도 된다
+    const parts = [...(body || !files.length ? [{ text: body }] : []), ...files.map((f) => ({ raw: f.bytes.toString('base64'), filename: f.name, mediaType: f.type }))];
+    const message = { messageId, role: 'ROLE_USER', parts, ...(contextId ? { contextId } : {}), ...(taskId ? { taskId } : {}), ...(metadata ? { metadata } : {}) };
+    const r = await rpc(link, token, 'SendMessage', { message, configuration: { returnImmediately: true } }, files.length ? Math.max(timeoutMs, 180_000) : undefined);
     if (r.task) return fromTask(r.task);
     if (r.message) return { remoteId: null, contextId: id(r.message.contextId), state: 'completed', text: partsText(r.message.parts), approval: null, approvalResults: [], steps: [] };
     throw new ItmaruError('itmaru_unreachable');
@@ -185,7 +191,7 @@ export function createItmaruClient({ timeoutMs = 30_000, fetchFn = fetch } = {})
     const i = (Array.isArray(c?.supportedInterfaces) ? c.supportedInterfaces : []).find((x) => x?.protocolBinding === 'JSONRPC' && /^1\./.test(String(x.protocolVersion ?? '')));
     const a2aUrl = i && sameOrigin(i.url, new URL(url).origin);
     if (!text(c?.name, 60) || !a2aUrl) throw new ItmaruError('a2a_bad_card', { definite: true });
-    return { name: text(c.name, 60), a2aUrl, grade: gradeOf(c), streaming: c.capabilities?.streaming === true };
+    return { name: text(c.name, 60), a2aUrl, grade: gradeOf(c), streaming: c.capabilities?.streaming === true, inputModes: fileModes(c.defaultInputModes) };
   };
   // 목록의 카드에서 등급을 읽는다(한 번에 5개, 모두 합쳐 10초까지). 읽지 못한 카드는 grade 없이 둔다(null은 "등급을 밝히지 않음")
   async function readGrades(items, token) {
@@ -208,7 +214,7 @@ export function createItmaruClient({ timeoutMs = 30_000, fetchFn = fetch } = {})
       const url = `${base}/.well-known/agent-card.json`;
       try { const c = await card(url, token); return [{ ...item(c, url, 'a2a'), grade: c.grade }]; } catch (e) { if (e.code === 'assistant_gone') throw new ItmaruError('a2a_no_card', { definite: true }); throw e; }
     },
-    async connection(base, token, cardUrl) { const c = await card(cardUrl, token); return { connectionId: cardUrl, state: 'ready', consentUrl: null, a2aUrl: c.a2aUrl, grade: c.grade, streaming: c.streaming, primaryContextId: null, capabilities: {}, settings: {} }; },
+    async connection(base, token, cardUrl) { const c = await card(cardUrl, token); return { connectionId: cardUrl, state: 'ready', consentUrl: null, a2aUrl: c.a2aUrl, grade: c.grade, streaming: c.streaming, inputModes: c.inputModes, primaryContextId: null, capabilities: {}, settings: {} }; },
     credential: async (base, token) => token,
     // 이 열쇠가 지금 받아들여지는가만 본다
     probe: async (base, token) => { check(await send(`${base}/a2a/cards`, { token }), { missing: 'itmaru_not_supported' }); },

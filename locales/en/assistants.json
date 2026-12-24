@@ -116,6 +116,7 @@
   "ui.guest_added": "They can now use it in this room",
   "ui.guest_removed": "They can no longer use it in this room",
   "ui.checks": "Sends {n} test request(s) to check the connection",
+  "attached_only": "Files sent: {names}",
   "files_only": "Files: {names}",
   "ui.files": "Also post files the assistant makes here",
   "ui.files_tip": "Everyone in this chat can see the files. When off, files are not posted; one line tells you to get them on Ieon web.",

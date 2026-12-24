@@ -5,6 +5,7 @@
 import { readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { createHash, randomUUID } from 'node:crypto';
 import { DEFAULT_BOT, migrateRooms } from '../bots.mjs';
+import { UPLOAD } from '../upload-types.mjs';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { t as tServer, makeT, errText } from '../../i18n/index.mjs';
 const senderCtx = new AsyncLocalStorage(); // M3: 지금 처리 중인 메시지의 보낸 사람
@@ -258,10 +259,28 @@ export function createBridge(opts) {
     return `${i + 1}. ${c.label} — ${engine} · ${state}${where}${ns}${c.account?.label ? t('messenger.describe.account', { label: accLabel(c.account) }) : ''}${ws ? t('messenger.describe.workspace', { ws }) : ''}`;
   };
 
+  // F52-k: 받은 파일을 이어온 서버에 올린다. 하나라도 안 되면 아무것도 보내지 않고 까닭 한 줄
+  async function putFiles(m, conv) {
+    const no = (code, names) => { throw Object.assign(new Error(code), { say: `[${conv.label}] ${t.has(`messenger.assistant.send.${code}`) ? t(`messenger.assistant.send.${code}`) : ERR(code)}${names ? ` (${names})` : ''}` }); };
+    if (!conv.takesFiles) no('assistant_no_files');
+    if (m.files.length > UPLOAD.count) no('assistant_files_many');
+    if (m.files.reduce((n, f) => n + (f.size ?? 0), 0) > UPLOAD.bytes) no('assistant_files_big');
+    const ids = [];
+    for (const f of m.files) {
+      let bytes; try { bytes = await f.get(); } catch (e) { log({ platform: m.platform, event: 'file_in_failed', error: e.code ?? 'failed' }); no(e.code === 'too_large' ? 'assistant_files_big' : e.code === 'scope' ? (m.platform === 'slack' ? 'slack_scope' : 'get_failed') : 'get_failed', f.name); }
+      const r = await opts.api({ method: 'POST', path: `/v1/conversations/${conv.conversationId}/files`, bytes, headers: { 'content-type': f.type, 'x-ieon-file': encodeURIComponent(f.name) } }).catch(() => null);
+      if (r?.status !== 201) no(r?.body?.error ?? 'get_failed', f.name);
+      ids.push(r.body.fileId);
+    }
+    return ids;
+  }
+
   async function ask(m, conv, question, send, together = []) {
+    let files = [];
+    if (m.files?.length && conv.engine === 'itmaru_a2a') { try { files = await putFiles(m, conv); } catch (e) { if (!e.say) throw e; return safeSend(m, send, e.say); } }
     const r = await opts.api({
       method: 'POST', path: `/v1/conversations/${conv.conversationId}/requests`,
-      headers: { 'idempotency-key': idemKey(m) }, body: { question, ...(together.length ? { with: together.map((c) => c.conversationId) } : {}) },
+      headers: { 'idempotency-key': idemKey(m) }, body: { question, ...(files.length ? { files } : {}), ...(together.length ? { with: together.map((c) => c.conversationId) } : {}) },
     });
     const asst = conv.engine === 'itmaru_a2a'; const requestId = r.body?.requestId;
     // 비서의 끝난 답은 장부를 거쳐 한 번만
@@ -350,7 +369,7 @@ export function createBridge(opts) {
     let text = (call.called ? call.text : String(m.text ?? '')).trim();
     // 슬랙은 /명령을 앱이 가로채므로 !명령을 쓴다. 부르는 이름을 뗀 뒤에도 같은 뜻으로 바꾼다.
     if (m.platform === 'slack') text = text.replace(/^!(\w+)/, '/$1');
-    if (!text) return;
+    if (!text && !m.files?.length) return;
     // 같은 메신저의 다른 우리 봇을 멘션했거나 그 봇 스레드에 답장했고 이 봇은 안 불렸으면 그 봇 것이다(슬랙).
     const others = new Set(bot.otherBotUserIds ?? []);
     if (m.isGroup && !m.called && !call.called
@@ -513,7 +532,7 @@ export function createBridge(opts) {
     if (here.length && !text.startsWith('/')) {
       const c = calledAssistants(text, here);
       if (c.found.length && (m.isGroup || c.found.length > 1 || c.found[0] !== current)) {
-        if (!c.text) return send(t('messenger.assistant.called', { name: c.found[0].assistant.name }));
+        if (!c.text && !m.files?.length) return send(t('messenger.assistant.called', { name: c.found[0].assistant.name }));
         return ask(m, c.found[0], c.text, send, c.found.slice(1));
       }
       if (m.isGroup && !current) {
@@ -522,6 +541,7 @@ export function createBridge(opts) {
         return send(t('messenger.assistant.which', { names: here.map((x) => x.assistant.callNames[0]).join(', ') }));
       }
     }
+    if (m.fileOnly && !current?.assistant) return m.isGroup && !m.called && !call.called ? undefined : send(t('messenger.assistant.send.not_here')); // 파일은 비서에게만 보낼 수 있다
     if (!current) return send(t('messenger.no_session'));
     if (/^\/status\b/.test(text)) {
       const la = lastAnswer.get(roomKey(m));
@@ -597,10 +617,10 @@ export function createBridge(opts) {
 // botHeader("<메신저>:<봇ID>")를 주면 요청마다 x-ieon-bot을 붙여 서버가 그 봇으로 처리하게 한다(여러 봇 M1).
 export function serverApi(baseUrl, tokenFile, botHeader) {
   const token = readFileSync(tokenFile, 'utf8').trim();
-  return async ({ method, path, body, headers = {}, raw }) => {
+  return async ({ method, path, body, bytes, headers = {}, raw }) => {
     const r = await fetch(baseUrl + path, {
       method, headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json', ...(botHeader ? { 'x-ieon-bot': botHeader } : {}), ...headers },
-      body: body === undefined ? undefined : JSON.stringify(body),
+      body: bytes ?? (body === undefined ? undefined : JSON.stringify(body)),
     });
     if (raw && r.status === 200) return { status: 200, bytes: Buffer.from(await r.arrayBuffer()) }; // 비서가 만든 파일. 중간에 끊기면 오류
     return { status: r.status, retryAfter: Number(r.headers.get('retry-after')) || null, body: r.status === 204 ? null : await r.json().catch(() => null) };

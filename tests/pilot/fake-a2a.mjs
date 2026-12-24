@@ -9,7 +9,7 @@ import { pathToFileURL } from 'node:url';
 
 const load = async (dir, file) => import(pathToFileURL(`${dir}/dist/${file}`).href);
 const SDK = process.env.IEON_A2A_SDK ? { ...(await load(process.env.IEON_A2A_SDK, 'index.js')), ...(await load(process.env.IEON_A2A_SDK, 'server/index.js')), ...(await load(process.env.IEON_A2A_SDK, 'errors/index.js')) } : null;
-const CODE = { gone: -32001, notCancelable: -32002, unsupported: -32004, malformed: -32602 };
+const CODE = { gone: -32001, notCancelable: -32002, unsupported: -32004, malformed: -32602, type: -32005 };
 
 export async function startFakeA2a({ agents = { dots: 'Dots', duet: '듀엣 비서', travel: '여행 도우미' }, cards = true, multiTurn = true } = {}) {
   const f = {
@@ -27,9 +27,12 @@ export async function startFakeA2a({ agents = { dots: 'Dots', duet: '듀엣 비�
   const view = (t) => ({ id: t.id, contextId: t.contextId, status: { state: `TASK_STATE_${t.state}`, timestamp: new Date().toISOString(), ...(f.reasons[t.state] ? { message: { messageId: `s-${t.id}`, role: 'ROLE_AGENT', parts: [{ text: f.reasons[t.state] }] } } : {}) }, metadata: { deliveryState: t.state === 'UNSPECIFIED' ? 'unknown' : 'delivered', cancelState: 'none' },
     ...(t.answer || (t.files && t.state === 'COMPLETED') ? { artifacts: [{ artifactId: 'a1', parts: [...(t.answer ? [{ text: t.answer }] : []), ...(t.state === 'COMPLETED' ? t.files ?? [] : []).map((x) => ({ url: x.url ?? `${f.url}/a2a/${t.id}/files/${x.id}`, filename: x.name, mediaType: x.type, metadata: { size: x.bytes.length, sha256: createHash('sha256').update(x.bytes).digest('hex') } }))] }] } : {}),
     ...(t.missing && t.state === 'COMPLETED' ? { metadata: { missingFiles: t.missing } } : {}) });
-  function work(t, text) {
+  // 파일은 raw(메시지 안에 담음)만 받는다. 카드에 없는 종류는 실행하지 않고 -32005
+  const CONTENT = (skill, parts) => { const modes = f.modes?.[f.agents.get(skill).id] ?? []; for (const p of parts) if (p.raw !== undefined && !modes.includes(p.mediaType)) throw rpcError('type'); };
+  const textOf = (parts) => parts.map((p) => p.text).filter((x) => typeof x === 'string').join('\n');
+  function work(t, text, parts = []) {
     const agent = f.agents.get(t.skill); const log = f.contexts.get(t.contextId) ?? []; log.push(text); f.contexts.set(t.contextId, log);
-    f.executed.push({ assistant: agent.id, text, contextId: t.contextId });
+    f.executed.push({ assistant: agent.id, text, contextId: t.contextId, files: parts.filter((p) => p.raw !== undefined).map((p) => [p.filename, p.mediaType, Buffer.from(p.raw, 'base64')]), parts: parts.length });
     const made = f.makes?.(agent.id, text); if (made) { t.files = (made.files ?? []).map((x) => ({ id: randomUUID(), type: 'text/plain', ...x, bytes: Buffer.from(x.bytes) })); t.missing = made.missing; }
     const done = (answer) => { t.state = 'COMPLETED'; t.answer = made?.answer ?? answer; };
     const ask = text.split('\n\n함께 부른')[0]; // 협업에서 붙은 다른 비서의 답은 낱말로 읽지 않는다
@@ -45,17 +48,18 @@ export async function startFakeA2a({ agents = { dots: 'Dots', duet: '듀엣 비�
   function run(skill, method, params) {
     if (method === 'SendMessage') {
       const m = params.message; const print = JSON.stringify([m.parts, m.taskId ?? null, m.contextId ?? null]);
+      CONTENT(skill, m.parts);
       const prior = f.byMessage.get(`${skill}|${m.messageId}`);
       if (prior) { if (prior.print !== print) throw rpcError('malformed'); return view(prior.task); }
       if (m.taskId) {
         const t = f.tasks.get(m.taskId); if (!t || t.skill !== skill) throw rpcError('gone');
         if (t.state !== 'INPUT_REQUIRED') throw rpcError('unsupported');
-        f.byMessage.set(`${skill}|${m.messageId}`, { print, task: t }); work(t, m.parts[0].text); return view(t);
+        f.byMessage.set(`${skill}|${m.messageId}`, { print, task: t }); work(t, textOf(m.parts), m.parts); return view(t);
       }
       if (m.contextId && !f.multiTurn) throw rpcError('unsupported');
       if (m.contextId && !f.contexts.has(m.contextId)) throw rpcError('gone');
       const t = { id: randomUUID(), skill, contextId: m.contextId ?? randomUUID(), state: 'WORKING' };
-      f.tasks.set(t.id, t); f.byMessage.set(`${skill}|${m.messageId}`, { print, task: t }); work(t, m.parts[0].text);
+      f.tasks.set(t.id, t); f.byMessage.set(`${skill}|${m.messageId}`, { print, task: t }); work(t, textOf(m.parts), m.parts);
       return view(t);
     }
     const t = f.tasks.get(params.id); if (!t || t.skill !== skill) throw rpcError('gone');
@@ -65,7 +69,7 @@ export async function startFakeA2a({ agents = { dots: 'Dots', duet: '듀엣 비�
   async function answer(skill, rpc) {
     const wrap = (r) => (rpc.method === 'SendMessage' ? { task: r } : r);
     if (!SDK) { try { return { jsonrpc: '2.0', id: rpc.id, result: wrap(run(skill, rpc.method, rpc.params)) }; } catch (e) { if (!e.kind) throw e; return { jsonrpc: '2.0', id: rpc.id, error: { code: CODE[e.kind], message: e.message } }; } }
-    const ERR = { gone: SDK.TaskNotFoundError, notCancelable: SDK.TaskNotCancelableError, unsupported: SDK.UnsupportedOperationError, malformed: SDK.RequestMalformedError };
+    const ERR = { gone: SDK.TaskNotFoundError, notCancelable: SDK.TaskNotCancelableError, unsupported: SDK.UnsupportedOperationError, malformed: SDK.RequestMalformedError, type: SDK.ContentTypeNotSupportedError };
     let captured = null; // 라이브러리는 처리기가 던진 오류를 -32603으로 뭉뚱그린다 → 잇마루처럼 따로 잡아 표준 번호로 돌려준다
     const go = async () => { try { return SDK.Task.fromJSON(run(skill, rpc.method, rpc.params)); } catch (e) { const x = e.kind ? new ERR[e.kind]() : e; captured = SDK.toJsonRpcError(x); throw x; } };
     const h = new SDK.JsonRpcTransportHandler({ getAgentCard: async () => SDK.AgentCard.fromJSON(card(skill)), sendMessage: go, getTask: go, cancelTask: go });
@@ -74,7 +78,7 @@ export async function startFakeA2a({ agents = { dots: 'Dots', duet: '듀엣 비�
     const task = out.result?.task ?? out.result; if (task?.status && !task.status.state) task.status.state = 'TASK_STATE_UNSPECIFIED'; // 잇마루의 includeUnspecifiedTaskState
     return out;
   }
-  const card = (skill) => ({ name: f.agents.get(skill).name, description: '', version: '1.0.0', capabilities: { ...(f.streaming ? { streaming: true } : {}), ...(f.agents.get(skill).id in f.grades ? { extensions: [{ uri: 'https://itmaru.sinsan.kr/a2a/extensions/assistant-grade/v1', required: false, params: f.grades[f.agents.get(skill).id] }] } : {}) }, supportedInterfaces: [{ url: f.cardUrl ?? `${f.url}/a2a/${skill}`, protocolBinding: 'JSONRPC', protocolVersion: '1.0' }], defaultInputModes: ['text/plain'], defaultOutputModes: ['text/plain'], skills: [] });
+  const card = (skill) => ({ name: f.agents.get(skill).name, description: '', version: '1.0.0', capabilities: { ...(f.streaming ? { streaming: true } : {}), ...(f.agents.get(skill).id in f.grades ? { extensions: [{ uri: 'https://itmaru.sinsan.kr/a2a/extensions/assistant-grade/v1', required: false, params: f.grades[f.agents.get(skill).id] }] } : {}) }, supportedInterfaces: [{ url: f.cardUrl ?? `${f.url}/a2a/${skill}`, protocolBinding: 'JSONRPC', protocolVersion: '1.0' }], defaultInputModes: f.modes?.[f.agents.get(skill).id] ?? ['text/plain'], defaultOutputModes: ['text/plain'], skills: [] });
   // 첫 이벤트는 지금 업무, 그 뒤 상태가 바뀔 때마다 하나, 끝나면 닫는다. 이미 끝났으면 -32004, 모르는 업무는 -32001
   const FINAL = ['COMPLETED', 'FAILED', 'CANCELED', 'REJECTED', 'UNSPECIFIED'];
   function subscribe(req, res, skill, body, send) {
@@ -117,6 +121,7 @@ export async function startFakeA2a({ agents = { dots: 'Dots', duet: '듀엣 비�
       f.tokens.delete(token); f.prints.delete(token.slice(4, 40)); f.prints.set(body.id, body.digest);
       return fault === 'after' ? req.socket.destroy() : typeof fault === 'number' ? send(fault, {}) : send(200, { id: body.id, expiresAt: new Date(Date.now() + 8760 * 3600_000).toISOString(), movedTasks: f.moved });
     }
+    if (fault === 413) return send(413, { error: 'too_large' });
     if (fault === 429) return send(429, { jsonrpc: '2.0', id: body.id, error: { code: -32603, message: 'RATE_LIMIT_EXCEEDED' } }, { 'retry-after': '1' });
     const got = path.match(/^\/a2a\/([0-9a-f-]{36})\/files\/([0-9a-f-]{36})$/);
     if (got) {

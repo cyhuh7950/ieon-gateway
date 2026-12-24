@@ -17,6 +17,8 @@
   "wait.seconds": "{n}초",
   "wait.minutes": "{n}분",
   "wait.hours": "{n}시간",
+  "attach.add": "비서에게 보낼 파일 고르기",
+  "attach.remove": "{name} 빼기",
   "file.get": "{name} 받기",
   "file.app": "{name} — {label} 앱에서 받으세요",
   "file.assistant": "비서",
