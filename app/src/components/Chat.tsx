@@ -6,9 +6,11 @@ import { ROOM_ERR, staffName } from "../lib/rooms";
 import { ENGINE, errText } from "../lib/texts";
 import { failText, progressOf } from "../lib/wait";
 import { Avatar, BLOCKING, CardView, Composer, codeOf, type OnEvent } from "./common";
+import { Files } from "./Files";
+import type { AFile } from "../lib/files";
 import { LiveBar, MicButton, ReadButton, SpeakerToggle, useAutoRead, useVoice } from "./Voice";
 
-type Item = { id: string; question: string; key: string; requestId?: string; state: "sending" | "queued" | "done" | "failed" | "unknown" | "rejected" | "stopped" | "abandoned"; stopping?: boolean; waiting?: boolean; canStopWaiting?: boolean; reason?: string | null; answer?: string; errorCode?: string | null; retried?: boolean; voice?: boolean };
+type Item = { id: string; question: string; key: string; requestId?: string; state: "sending" | "queued" | "done" | "failed" | "unknown" | "rejected" | "stopped" | "abandoned"; stopping?: boolean; waiting?: boolean; canStopWaiting?: boolean; reason?: string | null; answer?: string; files?: AFile[] | null; errorCode?: string | null; retried?: boolean; voice?: boolean };
 
 export function ChatScreen({ api, conv: conv0, onBack, onEvent, onLost }: { api: Client; conv: Conversation; onBack: () => void; onEvent: OnEvent; onLost: () => void }) {
   const [conv, setConv] = useState(conv0);
@@ -30,7 +32,7 @@ export function ChatScreen({ api, conv: conv0, onBack, onEvent, onLost }: { api:
   const loadCards = useCallback(async () => { try { setCards(await api.cards(id)); } catch (x) { fail(x); } }, [api, id, fail]);
   useEffect(() => {
     (async () => {
-      try { setItems((await api.messages(id)).map((m) => ({ id: m.requestId, key: m.requestId, requestId: m.requestId, question: m.question, answer: m.answer, state: "done" }))); }
+      try { setItems((await api.messages(id)).map((m) => ({ id: m.requestId, key: m.requestId, requestId: m.requestId, question: m.question, answer: m.answer, files: m.files, state: "done" }))); }
       catch (x) { fail(x); }
       setLoaded(true);
       loadCards();
@@ -120,7 +122,7 @@ export function ChatScreen({ api, conv: conv0, onBack, onEvent, onLost }: { api:
             {it.state === "queued" && <div className="ai-wrap"><p className="bubble ai muted">{it.waiting ? t('common.wait.approval') : it.stopping && !it.canStopWaiting ? t('app.chat.18') : t('app.chat.19')}</p>{it.canStopWaiting && it.requestId ? <button className="small" onClick={() => quit(it.requestId!)}>{t('common.wait.stop')}</button> : !it.stopping && <button className="small" onClick={() => stop(it)}>{t('app.chat.4')}</button>}</div>}
             {it.state === "stopped" && <p className="bubble ai muted">{t('app.chat.5')}</p>}
             {it.state === "abandoned" && <p className="bubble ai muted">{t('common.wait.stopped')}</p>}
-            {it.state === "done" && <div className="ai-wrap"><p className="bubble ai">{it.answer}</p><ReadButton v={v} text={it.answer ?? ""} /></div>}
+            {it.state === "done" && <div className="ai-wrap"><p className="bubble ai">{it.answer}</p><ReadButton v={v} text={it.answer ?? ""} /><Files api={api} files={it.files} /></div>}
             {it.state === "unknown" && <p className="bubble ai warn">{t('app.chat.23')}</p>}
             {(it.state === "failed" || it.state === "rejected") && (
               <div className="bubble ai err">

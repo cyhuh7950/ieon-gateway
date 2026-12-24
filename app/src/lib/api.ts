@@ -1,4 +1,5 @@
 // 이어온 서버 API(설명서 API_GUIDE 7-1). 앱 열쇠는 Authorization: Bearer로만 보낸다(쿠키 없음).
+import { saveFile, type AFile } from "./files";
 export type Conn = { server: string; token: string; deviceId?: string };
 
 export class ApiError extends Error {
@@ -51,7 +52,7 @@ export type Staff = { name: string; roleName: string | null; roleId?: string | n
 export type Room = { roomId: string; name: string; lead: string; guide: string; members: string[] };
 export type RoomInput = { name: string; members: string[]; lead: string; guide: string };
 export type RoomPost = { postId: string; kind: "user" | "ask" | "busy"; text: string | null; conversationId: string | null; requestId: string | null; code: string | null;
-  at: string; retried: boolean; canRetry: boolean; status?: string; answer?: string | null; errorCode?: string | null };
+  at: string; retried: boolean; canRetry: boolean; status?: string; answer?: string | null; errorCode?: string | null; files?: AFile[] | null };
 export type RoomDetail = Room & { posts: RoomPost[] };
 export type Conversation = {
   conversationId: string; label: string; engine: string; deviceOnline: boolean; busy: boolean;
@@ -62,8 +63,8 @@ export type Card = { kind: string; approvalId?: string; approvalKind?: string; s
   n?: number | null; state?: string; agent?: string | null; exitCode?: number | null; // RC1: 승인 번호·상태(승인됨→실행 중→완료/실패/결과 불명)·AI 직원
   canStopWaiting?: boolean; // F52
   resume?: { verdict: string; sameSession: boolean; historyKept: boolean } }; // RC4: 확인 필요 질문의 그때·지금 세션
-export type Message = { requestId: string; question: string; answer: string };
-export type RequestView = { requestId: string; status: string; errorCode: string | null; answer: string | null; waiting?: string | null; canStopWaiting?: boolean; reason?: string | null }; // F52: 비서 앱 승인 대기·그만두기 가능·비서가 알린 이유
+export type Message = { requestId: string; question: string; answer: string; files?: AFile[] | null }; // F52-j: 비서가 만든 파일
+export type RequestView = { requestId: string; status: string; errorCode: string | null; answer: string | null; waiting?: string | null; canStopWaiting?: boolean; reason?: string | null; files?: AFile[] | null }; // F52: 비서 앱 승인 대기·그만두기 가능·비서가 알린 이유
 // V2 OpenAI 음성
 export type VoiceConfig = { mode: "device" | "openai_turn" | "openai_live"; configured: boolean; live: boolean; turn: boolean; dictate?: boolean; reason: string | null; remainingSec: number; hubMode?: boolean };
 export type LiveStart = { liveId: string; clientSecret: string; callUrl: string; tickSec: number; idleSec: number; maxSec: number; remainingSec: number };
@@ -72,7 +73,7 @@ export type Task = { requestId: string; conversationId: string; label: string; i
   stopRequested: boolean; createdAt: string | null; updatedAt: string | null; canStop: boolean; pendingApprovals: number; preview: string; waiting?: string | null; canStopWaiting?: boolean; reason?: string | null };
 export type TaskApproval = { approvalId: string; n: number | null; kind: string; summary: string; cwd: string | null; state: string; exitCode: number | null; decidedAt: string | null };
 export type Resume = { known: boolean; verdict?: string; sameSession?: boolean; sameEngine?: boolean; sameHost?: boolean; historyKept?: boolean; deviceOnline?: boolean; then?: { engine: string }; now?: { engine: string } };
-export type TaskDetail = Task & { question: string; answer: string | null; approvals: TaskApproval[]; resume?: Resume | null };
+export type TaskDetail = Task & { question: string; answer: string | null; files?: AFile[] | null; approvals: TaskApproval[]; resume?: Resume | null };
 export type PendingApproval = { approvalId: string; requestId: string; conversationId: string; label: string; n: number | null; kind: string; summary: string; cwd: string | null; createdAt: string; handoff?: boolean }; // RC5: 사람에게 넘긴 일
 
 export function client(conn: Conn, f: Fetch = fetch) {
@@ -97,6 +98,8 @@ export function client(conn: Conn, f: Fetch = fetch) {
     decide: async (approvalId: string, decision: "allow" | "deny" | "done" | "drop"): Promise<string> =>
       (await call(`/v1/approvals/${encodeURIComponent(approvalId)}`, { method: "POST", body: JSON.stringify({ decision }) })).status,
     review: async (requestId: string, executed: boolean) => call(`/v1/requests/${encodeURIComponent(requestId)}/review`, { method: "POST", body: JSON.stringify({ executed }) }),
+    // F52-j: 비서가 만든 파일을 이 기기에 저장
+    saveFile: (file: AFile): Promise<string | null> => saveFile(`${conn.server}/v1/assistant-files/${encodeURIComponent(file.fileId)}`, conn.token, file, f),
     // RC3: 작업 목록·작업 하나·승인 대기함
     tasks: async (filter: "active" | "all"): Promise<Task[]> => (await call(`/v1/tasks?filter=${filter}&limit=30`)).tasks ?? [],
     task: async (requestId: string): Promise<TaskDetail> => call(`/v1/tasks/${encodeURIComponent(requestId)}`),

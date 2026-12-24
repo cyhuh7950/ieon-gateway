@@ -3,6 +3,7 @@ import { t } from "../lib/i18n";
 import { useCallback, useEffect, useState } from "react";
 import type { Client, PendingApproval, Task, TaskDetail } from "../lib/api";
 import { codeOf, type OnEvent } from "./common";
+import { Files } from "./Files";
 import { errText } from "../lib/texts";
 
 export const TSTATE: Record<string, string> = { queued: t('app.tasks.21'), dispatching: t('app.tasks.22'), running: t('app.tasks.23'), completed: t('app.tasks.24'), failed: t('app.tasks.25'), cancelled: t('app.tasks.26'), unknown: t('app.list.14'), abandoned: t('common.wait.state'), approval_required: t('app.tasks.27') };
@@ -59,6 +60,7 @@ export function TasksScreen({ api, onBack, onOpenConv, onEvent, onLost }: { api:
           ))}
           {detail.resume?.known && <><dt>{t('app.tasks.10')}</dt><dd>{({ same: t('app.tasks.43'), needs_review: t('app.tasks.44'), mismatch: t('app.tasks.45') } as Record<string, string>)[detail.resume.verdict ?? ""] ?? detail.resume.verdict} {t('app.tasks.11')} {detail.resume.then?.engine}{detail.resume.sameEngine ? "" : t('app.tasks.2', { engine: detail.resume.now?.engine })}{detail.resume.sameHost === false ? t('app.tasks.46') : ""}{detail.resume.historyKept ? "" : t('app.tasks.47')}{detail.resume.deviceOnline === false ? t('app.tasks.48') : ""}</dd></>}
           {detail.answer && <><dt>{t('app.tasks.12')}</dt><dd>{detail.answer}</dd></>}
+          <Files api={api} files={detail.files} />
         </dl>
       ) : <p className="muted small">{t('app.list.3')}</p>)}
     </li>

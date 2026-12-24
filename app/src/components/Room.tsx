@@ -6,6 +6,7 @@ import { newKey, type Card, type Client, type Conversation, type RoomDetail, typ
 import { ROOM_BUSY, ROOM_ERR, WAITING, addMention, mentionTargets, staffName } from "../lib/rooms";
 import { CARD_TEXT, errText } from "../lib/texts";
 import { Avatar, CardView, Composer, codeOf, type OnEvent } from "./common";
+import { Files } from "./Files";
 import { MicButton, ReadButton, SpeakerToggle, useAutoRead, useVoice } from "./Voice";
 
 export function RoomScreen({ api, roomId, onBack, onEdit, onEvent, onLost }: { api: Client; roomId: string; onBack: () => void; onEdit: (r: RoomDetail, convs: Conversation[]) => void; onEvent: OnEvent; onLost: () => void }) {
@@ -78,7 +79,7 @@ export function RoomScreen({ api, roomId, onBack, onEdit, onEvent, onLost }: { a
           return (
             <div key={p.postId} className="turn">
               <small className="whoTag">{who}</small>
-              {p.status === "completed" && <div className="ai-wrap"><p className="bubble ai">{p.answer ?? t('app.room.14')}</p><ReadButton v={v} text={p.answer ?? ""} /></div>}
+              {p.status === "completed" && <div className="ai-wrap"><p className="bubble ai">{p.answer ?? t('app.room.14')}</p><ReadButton v={v} text={p.answer ?? ""} /><Files api={api} files={p.files} /></div>}
               {WAITING.has(p.status ?? "") && <p className="bubble ai muted">{p.status === "approval_required" ? t('app.room.15') : t('app.chat.19')}</p>}
               {p.status === "failed" && <div className="notice"><p>{errText(p.errorCode)}</p>{retryBtn}</div>}
               {p.status === "unknown" && <div className="notice"><p>{t('app.room.16', { who })}</p></div>}

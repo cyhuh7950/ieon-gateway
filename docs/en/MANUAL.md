@@ -332,6 +332,13 @@ Tabs members see in Settings: **PC settings, Work, Account (My password), Messen
 2. Call it by name: `Dots, make a shopping list`. It does not answer messages that don't call it.
 3. To have two work together, put the names side by side: `Dots Duet, plan a trip`. The result ends with who handed work to whom.
 
+**Get files an assistant made**
+
+- Telegram, Discord, and Slack 1:1 chats: the files arrive as attachments after the answer (up to 50 MB each; usually 20 MB on Discord). There is nothing to do. Only a Slack app made earlier needs one more permission ([Messenger manual 6.7](MESSENGER_MANUAL.md)).
+- Chats with other people: files are not posted; one line says where to get them. To post them, tick the box for files under that chat in **Settings → Assistants**. Everyone in the chat will see them.
+- Ieon web and app (app 0.1.11 or later): press the file name under the answer to save it to the device's Downloads folder. In the Android app, press the same spot again to open it; the PC app opens the folder. Files are available while Itmaru keeps them (usually 7 days).
+- LINE and KakaoTalk bots can't send documents. Get the files on Ieon web or in the app.
+
 Approve with the card on the web or `/allow number` in the messenger (owner only). Other people in a group can see the answers.
 
 **Disconnect:** **Disconnect** in the assistant's row. It leaves every chat right away and its history in Ieon is deleted. The conversation in the assistant's app stays. If you connected with a key, the key itself remains in Itmaru, so remove it on Itmaru's admin screen when you no longer need it.
