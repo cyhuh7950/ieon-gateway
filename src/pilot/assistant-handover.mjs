@@ -32,7 +32,7 @@ export function createHandover({ dir, resolveUser, assistants, log, pollMs = 100
   async function handle(id, q) {
     if (!['check', 'create', 'activate', 'rotate'].includes(q?.kind) || (q.kind === 'activate' && !ID.test(q.credentialId))) return BAD;
     const userId = resolveUser(q.user); if (!userId) return { ok: false, error: 'user_not_found' };
-    if (q.kind === 'check') return (await assistants.finishKey(userId)) ? { ok: true, userId, ...assistants.keyState(userId) } : null; // 바꾸다 만 열쇠가 있으면 어느 쪽인지 정한 뒤에 답한다
+    if (q.kind === 'check') { const s = (await assistants.finishKey(userId)) && (await assistants.keyState(userId)); return s ? { ok: true, userId, ...s } : null; } // 바꾸다 만 열쇠·대기 열쇠가 여럿이면 어느 쪽인지 정한 뒤에 답한다
     const work = { create: () => assistants.createKey(userId, id), activate: () => assistants.activateKey(userId, q.credentialId), rotate: () => assistants.rotateKey(userId, id) }[q.kind];
     const r = await (keys = keys.catch(() => {}).then(work));
     if (r.http >= 500) return null;

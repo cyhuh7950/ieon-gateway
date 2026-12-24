@@ -161,24 +161,31 @@ export function createAssistants({ store, secrets, url: defaultUrl = DEFAULT_ITM
   const print = (token) => createHash('sha256').update(token.slice(41)).digest('hex');
   const answered = (e) => { if (!(e instanceof ItmaruError)) throw e; return e.definite && !TRANSIENT.has(e.code); }; // 분명한 답인가. 아니면 다시 해 볼 것
   const RETRY = { http: 502, code: 'itmaru_unreachable' };
+  // 잇마루가 이 열쇠를 받는가: true | false(분명한 401) | null(아직 모름)
+  const accepts = async (base, token) => { try { await client.standard.probe(base, token); return true; } catch (e) { if (!(e instanceof ItmaruError)) throw e; return e.code === 'itmaru_unauthorized' ? false : null; } };
+  // 지문을 한 번이라도 알려 준 첫 열쇠는 모두 남겨 둔다(만든 순서). 요청이 늦게·거꾸로 와도 어느 지문이 등록될지 이어온은 모르고, 잇마루는 첫 지문을 한 번만 받는다.
+  // 하나를 쓰기 시작하거나 본인이 연결을 끊으면 모두 지운다
+  const madeKeys = (userId) => [].concat(secrets.get(madeKey(userId)) ?? []);
+  const madeOf = (userId, id) => madeKeys(userId).find((m) => m.id === id) ?? null;
   // 운영자가 등록할 첫 열쇠를 만들어 둔다. 등록된 뒤 activateKey로 쓰기 시작한다. 같은 번호로 다시 부르면 같은 열쇠다
   async function createKey(userId, id) {
     const out = (m) => ({ http: 200, credentialId: m.id, digest: print(m.token) });
-    const made = secrets.get(madeKey(userId)); if (made?.id === id) return out(made);
+    const made = madeOf(userId, id); if (made) return out(made);
+    if (credentialOf(userId) === id) return out({ id, token: cred(userId).token }); // 이미 쓰기 시작한 뒤 같은 요청이 또 옴
     if (secrets.get(nextKey(userId)) && !(await finishKey(userId))) return RETRY;
     const c = cred(userId);
     if (c && !std(c)) return { http: 409, code: 'already_paired' };
     if (c) { // 살아 있는 열쇠를 버리지 않는다
       try { await client.standard.probe(c.base, c.token); return { http: 409, code: 'already_paired' }; } catch (e) { if (!answered(e) || e.code !== 'itmaru_unauthorized') return RETRY; }
-      alive(); revoked(userId, c.token);
+      alive(); revoked(userId, c.token); if (cred(userId)) return { http: 409, code: 'already_paired' }; // 확인하는 사이 다른 열쇠가 들어옴
     }
-    alive(); const m = { id, base: baseUrl(), token: newToken(id) }; secrets.set(madeKey(userId), m); return out(m);
+    alive(); const m = { id, base: baseUrl(), token: newToken(id) }; secrets.set(madeKey(userId), [...madeKeys(userId), m]); return out(m);
   }
   async function activateKey(userId, id) {
     if (credentialOf(userId) === id) return { http: 200, count: catalogs.get(userId)?.list?.length ?? null }; // 저장한 뒤 꺼졌다 켜짐
-    const m = secrets.get(madeKey(userId)); if (m?.id !== id) return { http: 409, code: 'no_pending_key' };
+    const m = madeOf(userId, id); if (!m) return { http: 409, code: 'no_pending_key' };
     let list; try { list = await client.standard.catalog(m.base, m.token); } catch (e) { return answered(e) ? { http: 422, code: e.code === 'itmaru_unauthorized' ? 'key_rejected' : e.code } : RETRY; }
-    alive(); if (secrets.get(madeKey(userId))?.id !== id) return { http: 409, code: 'no_pending_key' }; // 그사이 본인이 연결을 끊었거나 다른 열쇠를 넣음
+    alive(); if (!madeOf(userId, id)) return { http: 409, code: 'no_pending_key' }; // 그사이 본인이 연결을 끊었거나 다른 열쇠를 넣음
     A.addKeyEvent(userId, id, A.account(userId)?.credentialId ? 'recovered' : 'registered');
     for (const l of A.links(userId)) A.forgetRemote(l.linkId); // 새 호출자에게는 지난 업무와 대화가 없다
     const r = adoptKey(userId, m, id, list); secrets.drop(madeKey(userId)); return r;
@@ -205,11 +212,9 @@ export function createAssistants({ store, secrets, url: defaultUrl = DEFAULT_ITM
     if (c.token === n.token) return done();
     // 기다리는 사이 본인이 연결을 끊었거나 다른 열쇠가 들어왔으면 아무것도 쓰지 않는다
     const held = () => { alive(); return secrets.get(nextKey(userId))?.id === n.id && cred(userId)?.token === c.token; }; const GONE = { error: 'key_changed' };
-    // 잇마루가 이 열쇠를 받는가: true | false(분명한 401) | null(아직 모름)
-    const accepts = async (token) => { try { await client.standard.probe(n.base, token); return true; } catch (e) { if (!(e instanceof ItmaruError)) throw e; return e.code === 'itmaru_unauthorized' ? false : null; } };
     await idle(c.token); if (!held()) return GONE;
     if (n.sent) { // 앞서 보낸 교체가 잇마루에 닿았으면 새 열쇠가 이미 통한다
-      const now = await accepts(n.token); if (!held()) return GONE;
+      const now = await accepts(n.base, n.token); if (!held()) return GONE;
       if (now === null) return null;
       if (now) return done();
     }
@@ -219,14 +224,21 @@ export function createAssistants({ store, secrets, url: defaultUrl = DEFAULT_ITM
     if (r) return done(r.movedTasks);
     if (!answered(refused)) return null;
     // 거절로 보여도 두 열쇠를 다 물어본 뒤에만 새 열쇠를 버린다. 하나라도 모르면 둘 다 두고 다시 한다
-    const now = await accepts(n.token); if (!held()) return GONE;
+    const now = await accepts(n.base, n.token); if (!held()) return GONE;
     if (now !== false) return now ? done() : null;
-    const old = await accepts(c.token); if (!held()) return GONE;
+    const old = await accepts(n.base, c.token); if (!held()) return GONE;
     if (old === null) return null;
     if (old) return refused.code === 'itmaru_unauthorized' ? null : stop(refused.code);
     const lost = stop('key_lost'); revoked(userId, c.token); return lost;
   }
-  const keyState = (userId) => { const m = secrets.get(madeKey(userId))?.id ?? null; const now = credentialOf(userId); return { credentialId: now, pendingId: m === now ? null : m }; };
+  // 대기 열쇠가 여럿이면 잇마루가 받는 것(지문이 등록된 것)을 알린다. 받는 것이 없으면 마지막 것, 닿지 않아 모르면 null
+  async function keyState(userId) {
+    const list = madeKeys(userId); let hit = list.length < 2 ? list[0] : null; let unknown = false;
+    if (!hit) for (const m of [...list].reverse()) { const ok = await accepts(m.base, m.token); if (ok) { hit = m; break; } unknown ||= ok === null; }
+    if (!hit && unknown) return null;
+    alive(); const now = credentialOf(userId); const id = (hit ?? list.at(-1))?.id ?? null; // 물어보는 사이 쓰기 시작했거나 연결을 끊었으면 그 상태로 답한다
+    return { credentialId: now, pendingId: id !== now && madeOf(userId, id) ? id : null };
+  }
   // 카드 이름으로 다섯 비서를 알아본다. 그 밖의 카드도 그 이름 그대로 고를 수 있다.
   function identify(cards) {
     const words = (s) => String(s ?? '').toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
