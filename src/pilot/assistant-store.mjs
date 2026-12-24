@@ -34,7 +34,7 @@ CREATE TABLE IF NOT EXISTS assistant_room_offs (room_key TEXT NOT NULL, user_id 
 const LINK = { linkId: 'link_id', userId: 'user_id', assistant: 'assistant', name: 'name', callName: 'call_name', state: 'state', step: 'step', error: 'error', seq: 'seq',
   connectionId: 'connection_id', consentUrl: 'consent_url', a2aUrl: 'a2a_url', primaryContext: 'primary_context', path: 'path', capabilities: 'capabilities',
   remoteSettings: 'remote_settings', settings: 'settings', verifyId: 'verify_id', verifyNonce: 'verify_nonce', verifyTask: 'verify_task', verifySince: 'verify_since', verifyContext: 'verify_context',
-  verifiedAt: 'verified_at', grade: 'grade', nextAt: 'next_at', tries: 'tries' };
+  verifiedAt: 'verified_at', grade: 'grade', streaming: 'streaming', nextAt: 'next_at', tries: 'tries' };
 const ACCOUNT = { state: 'state', pairingId: 'pairing_id', approveUrl: 'approve_url', userCode: 'user_code', expiresAt: 'expires_at', organization: 'organization', account: 'account', mode: 'mode', credentialId: 'credential_id', error: 'error', nextAt: 'next_at', tries: 'tries' };
 const JSON_COLS = new Set(['capabilities', 'remoteSettings', 'settings', 'grade']);
 const TERMINAL = "('completed', 'failed', 'cancelled', 'abandoned')";
@@ -43,7 +43,7 @@ export function createAssistantStore(db, { tx }) {
   const firstOffs = !db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'assistant_room_offs'").get();
   db.exec(SCHEMA);
   // A2A 표준 연결(2026-12-22): 이미 있는 표에 열 더하기
-  for (const [table, col] of [['assistant_links', 'verify_context'], ['assistant_tasks', 'steps'], ['assistant_tasks', 'sent'], ['itmaru_accounts', 'mode'], ['itmaru_accounts', 'credential_id'], ['assistant_links', 'grade'], ['assistant_tasks', 'asked_by'], ['assistant_convs', 'pending_by'], ['assistant_tasks', 'sent_at'], ['assistant_tasks', 'cancel_refused'], ['assistant_tasks', 'waiting'], ['assistant_tasks', 'reason'], ['assistant_deliveries', 'notice_state'], ['assistant_deliveries', 'notice_at']]) {
+  for (const [table, col] of [['assistant_links', 'verify_context'], ['assistant_tasks', 'steps'], ['assistant_tasks', 'sent'], ['itmaru_accounts', 'mode'], ['itmaru_accounts', 'credential_id'], ['assistant_links', 'grade'], ['assistant_links', 'streaming'], ['assistant_tasks', 'asked_by'], ['assistant_convs', 'pending_by'], ['assistant_tasks', 'sent_at'], ['assistant_tasks', 'cancel_refused'], ['assistant_tasks', 'waiting'], ['assistant_tasks', 'reason'], ['assistant_deliveries', 'notice_state'], ['assistant_deliveries', 'notice_at']]) {
     if (!db.prepare(`PRAGMA table_info(${table})`).all().some((c) => c.name === col)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${col} TEXT`);
   }
   const now = () => new Date().toISOString();

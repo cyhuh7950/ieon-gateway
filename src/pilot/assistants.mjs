@@ -13,7 +13,7 @@ import { ASSISTANT_ENGINE, HOST_PREFIX, isAssistantHost } from './assistant-stor
 export const ASSISTANTS = Object.freeze(['dots', 'duet', 'pickle', 'muse', 'bird']);
 export const DEFAULT_ITMARU_URL = 'https://itmaru.sinsan.kr';
 export const isAssistant = (c) => c?.engine === ASSISTANT_ENGINE;
-const TIMING = { tickMs: 2000, pairMs: 3000, stepMs: 3000, pollMs: 1000, quickMs: 180_000, pollMaxMs: 15_000, askMaxMs: 300_000, retryMs: 5000, retryMaxMs: 300_000, healthMs: 300_000, verifyMs: 300_000, catalogMs: 60_000, misses: 5, resendMs: 300_000, abandonMs: 6 * 86_400_000, slowAfterMs: 600_000, slowPollMs: 60_000 }; // abandonMs: 연결기·잇마루의 7일 기한보다 먼저 닫는다
+const TIMING = { tickMs: 2000, pairMs: 3000, stepMs: 3000, pollMs: 1000, quickMs: 180_000, pollMaxMs: 15_000, askMaxMs: 300_000, livePollMs: 15_000, subIdleMs: 45_000, subGoodMs: 30_000, retryMs: 5000, retryMaxMs: 300_000, healthMs: 300_000, verifyMs: 300_000, catalogMs: 60_000, misses: 5, resendMs: 300_000, abandonMs: 6 * 86_400_000, slowAfterMs: 600_000, slowPollMs: 60_000 }; // abandonMs: 연결기·잇마루의 7일 기한보다 먼저 닫는다
 const TRANSIENT = new Set(['itmaru_unreachable', 'itmaru_busy', 'itmaru_bad_response']);
 const DONE = new Set(['completed', 'failed', 'rejected', 'canceled', 'unknown', 'input_required']); // 더 기다릴 것이 없는 상태. auth_required는 비서 앱의 승인을 기다리는 중(F52)
 // 결정·멈추기를 아직 전하지 못한 것(닿지 않음·바쁨·열쇠 문제) → 다음 차례에 다시 전한다
@@ -319,7 +319,7 @@ export function createAssistants({ store, secrets, url: defaultUrl = DEFAULT_ITM
   const failLink = (l, error) => { log({ event: 'assistant_link', assistant: l.assistant, state: 'failed', error }); return save(l, { state: 'failed', error, nextAt: 0, tries: 0 }); };
   // 잇마루의 연결 상태를 이어온 단계로 옮긴다
   function applyConnection(l, c) {
-    const f = { connectionId: c.connectionId, consentUrl: null, error: null, tries: 0, remoteSettings: c.settings, ...(c.grade !== undefined ? { grade: c.grade } : {}), ...(Object.keys(c.capabilities).length ? { capabilities: c.capabilities } : {}) };
+    const f = { connectionId: c.connectionId, consentUrl: null, error: null, tries: 0, remoteSettings: c.settings, ...(c.grade !== undefined ? { grade: c.grade } : {}), streaming: c.streaming ? '1' : null, ...(Object.keys(c.capabilities).length ? { capabilities: c.capabilities } : {}) };
     if (c.state === 'provisioning') return save(l, { ...f, state: 'connecting', step: 'register', nextAt: Date.now() + T.stepMs });
     if (c.state === 'needs_consent') return save(l, { ...f, state: 'consent', step: 'register', consentUrl: c.consentUrl, nextAt: Date.now() + T.stepMs });
     if (c.state === 'failed') return failLink(save(l, f), 'assistant_setup_failed');
@@ -397,7 +397,7 @@ export function createAssistants({ store, secrets, url: defaultUrl = DEFAULT_ITM
       throw e;
     }
     if (r.state !== 'ready') return applyConnection(l, r);
-    return save(l, { a2aUrl: r.a2aUrl, ...(r.grade !== undefined ? { grade: r.grade } : {}), capabilities: std(c) ? l.capabilities : r.capabilities, remoteSettings: r.settings, error: null, tries: 0, nextAt: Date.now() + T.healthMs });
+    return save(l, { a2aUrl: r.a2aUrl, ...(r.grade !== undefined ? { grade: r.grade } : {}), streaming: r.streaming ? '1' : null, capabilities: std(c) ? l.capabilities : r.capabilities, remoteSettings: r.settings, error: null, tries: 0, nextAt: Date.now() + T.healthMs });
   }
   // 해제 2단계: 잇마루에서 지우고(닿을 때까지) 이어온 기록·열쇠를 지운다. 짝이 이미 끊겼으면 잇마루의 열쇠도 이미 무효다.
   async function removeRemote(l) {
@@ -528,8 +528,8 @@ export function createAssistants({ store, secrets, url: defaultUrl = DEFAULT_ITM
     put();
     const stopped = () => { const r = A.request(requestId); return r?.stopRequested === true || r?.status === 'abandoned'; };
     await Promise.all(steps.map(async (s, i) => {
-      const beat = pacer(requestId);
-      while (!DONE.has(s.state)) {
+      const beat = pacer(requestId); const eye = watcher(`${requestId}:${i}`);
+      try { while (!DONE.has(s.state)) {
         const p = A.link(s.linkId);
         if (!available(p)) { s.state = s.remoteId ? 'unknown' : 'failed'; break; }
         if (stopped()) { if (s.remoteId) await forLink(p, (c, token) => via(c).cancelTask(p, token, s.remoteId)).catch(() => {}); s.state = 'canceled'; break; }
@@ -546,8 +546,8 @@ export function createAssistants({ store, secrets, url: defaultUrl = DEFAULT_ITM
           else if (misses >= T.misses || (!s.remoteId && !dedupes(p, cred(l.userId)) && !e.definite)) s.state = 'unknown'; // 한 번 실행을 보장하지 않는 상대에게는 다시 보내지 않는다
         }
         alive(); put();
-        if (!DONE.has(s.state)) { await sleep(`${requestId}:${i}`, beat.next()); alive(); }
-      }
+        if (!DONE.has(s.state)) { eye.start(p, s.remoteId, s.state); await eye.wait(beat); alive(); }
+      } } finally { eye.stop(); }
     }));
     alive(); put(); waitingFor(task, false);
     const cur = A.link(l.linkId);
@@ -617,7 +617,8 @@ export function createAssistants({ store, secrets, url: defaultUrl = DEFAULT_ITM
     return follow(requestId, v);
   }
 
-  async function follow(requestId, first) {
+  async function follow(requestId, first) { const eye = watcher(requestId); try { return await followWith(requestId, first, eye); } finally { eye.stop(); } }
+  async function followWith(requestId, first, eye) {
     let v = first; const beat = pacer(requestId); let cancelled = false;
     for (;;) {
       alive();
@@ -639,7 +640,8 @@ export function createAssistants({ store, secrets, url: defaultUrl = DEFAULT_ITM
         } catch (e) { if (!(e instanceof ItmaruError)) throw e; if (notYet(e)) cancelled = false; else refusedCancel(task); } // 멈출 수 없다고 하면 끝까지 지켜본다
       }
       const waiting = Object.values(A.task(requestId)?.approvals ?? {}).some((a) => !a.sent);
-      await sleep(requestId, beat.next(waiting));
+      if (c && std(c)) eye.start(l, task.remoteId, v?.state);
+      await eye.wait(beat, waiting);
       alive();
       const c2 = cred(l.userId);
       if (!c2) return unknown(l, requestId, 'itmaru_unreachable');
@@ -654,12 +656,48 @@ export function createAssistants({ store, secrets, url: defaultUrl = DEFAULT_ITM
   }
   // 승인 대기 표시를 바꾸고 화면에 알린다
   const waitingFor = ({ requestId, conversationId }, on) => { if (A.setWaiting(requestId, on ? 'approval' : null)) notify(conversationId, { type: 'request', requestId, status: A.request(requestId)?.status }); };
+  // 완료 즉시 알림(F52-g): 카드가 구독을 지원하면 일 하나에 하나를 열어 두고, 상태가 바뀌거나 닫히면 기다리던 조회를 깨운다. 알림은 신호일 뿐이고 결과는 언제나 조회가 정한다.
+  // withToken을 지나지 않는다: 열쇠 교체가 열린 알림을 기다리지 않고, 알림의 거절(401)이 열쇠를 끊지 않게 한다.
+  const streams = new Set();
+  function watcher(key) {
+    let stream = null; let live = false; let news = false; let last = null; let tries = 0; let nextTry = 0; let holding = false;
+    const hit = () => { news = true; if (!holding) wakers.get(key)?.(); };
+    async function open(l, token, remoteId, ac) {
+      const at = Date.now(); let ask = 0; let heard = false;
+      try {
+        await client.standard.subscribe(l, token, remoteId, { signal: ac.signal, idleMs: T.subIdleMs, onState: (raw) => {
+          if (ac.signal.aborted) return;
+          heard = live = true; const s = raw === 'submitted' ? 'working' : raw;
+          if (s !== last) { last = s; hit(); }
+        } });
+      } catch (e) { if (!(e instanceof ItmaruError)) throw e; ask = Math.min((e.retryAfter ?? 0) * 1000, T.askMaxMs); } finally { streams.delete(ac); }
+      if (ac.signal.aborted) return;
+      stream = null; live = false; tries = heard && Date.now() - at >= T.subGoodMs ? 0 : tries + 1;
+      nextTry = Date.now() + Math.max(ask, tries ? backoff(tries - 1) : 0);
+      hit(); // 어떻게 닫혔든 한 번 확인한다
+    }
+    return {
+      start(l, remoteId, state) {
+        if (stream || closed || !remoteId || !l.streaming || Date.now() < nextTry || secrets.get(nextKey(l.userId)) || !std(cred(l.userId))) return;
+        last ??= state === 'submitted' || !state ? 'working' : state;
+        const ac = stream = new AbortController(); streams.add(ac);
+        open(l, tokenOf(l), remoteId, ac).catch((e) => log({ event: 'assistant_error', error: String(e?.message ?? e).slice(0, 80) }));
+      },
+      // 다음 조회까지 기다린다. 알림이 살아 있으면 예비 간격으로 늘리고, 바쁘다고 했거나 닿지 않은 뒤에는 알림이 와도 그 시간을 지킨다
+      async wait(beat, waiting = false) {
+        holding = beat.missed(); const ms = beat.next(waiting);
+        if (!news || holding) await sleep(key, live && !waiting ? Math.max(ms, T.livePollMs) : ms);
+        news = false; holding = false;
+      },
+      stop() { stream?.abort(); stream = null; live = false; },
+    };
+  }
   // 얼마 뒤에 다시 물을지(2026-12-24 신산님 "답변 속도"): 처음 3분은 1초마다, 그 뒤 15초까지 늘리고, 10분이 지나면 1분마다(다시 켜도 처음 보낸 시각부터).
   // 닿지 않거나 바쁘면 1초를 고집하지 않고 두 배씩 늘린다. 상대가 기다리라고 한 시간은 그대로 지킨다.
   function pacer(requestId) {
     let steady = T.pollMs; let misses = 0; let busy = 0; let asked = 0;
     return {
-      ok() { misses = 0; },
+      ok() { misses = 0; }, missed: () => misses > 0,
       miss(e) {
         misses += 1; asked = Math.min((e.retryAfter ?? 0) * 1000, T.askMaxMs);
         if (e.code === 'itmaru_busy') busy = Math.min(Math.max(busy, T.pollMs) * 2, T.pollMaxMs); // 바쁘다고 한 뒤로는 이 일이 끝날 때까지 천천히
@@ -906,6 +944,6 @@ export function createAssistants({ store, secrets, url: defaultUrl = DEFAULT_ITM
         rooms: A.knownRooms(userId).filter((r) => r.byOwner),
       };
     },
-    close() { closed = true; clearInterval(timer); pokeAll(); },
+    close() { closed = true; clearInterval(timer); for (const ac of streams) ac.abort(); pokeAll(); },
   };
 }

@@ -118,6 +118,31 @@ export function createItmaruClient({ timeoutMs = 30_000, fetchFn = fetch } = {})
     return body.result;
   }
 
+  // 업무 구독(A2A SubscribeToTask). 상태가 올 때마다 onState(상태)를 부르고, 닫히면 돌아온다. 결과는 여기서 읽지 않는다(부르는 쪽이 GetTask로 확인).
+  // idleMs 동안 아무것도 오지 않으면 끊긴 것으로 본다(잇마루는 15초마다 ":"를 보낸다).
+  async function subscribe(link, token, taskId, { signal, idleMs, onState }) {
+    const quiet = new AbortController(); let timer; const heard = () => { clearTimeout(timer); timer = setTimeout(() => quiet.abort(), idleMs); };
+    heard();
+    try {
+      const r = await fetchFn(link.a2aUrl, { method: 'POST', redirect: 'manual', signal: AbortSignal.any([signal, quiet.signal]), headers: { accept: 'text/event-stream', 'content-type': 'application/json', authorization: `Bearer ${token}`, 'a2a-version': '1.0' },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'SubscribeToTask', params: { id: taskId } }) });
+      if (r.status !== 200 || !/^text\/event-stream/i.test(r.headers.get('content-type') ?? '')) {
+        await r.body?.cancel(); throw new ItmaruError('itmaru_no_stream', { definite: true, retryAfter: Number(r.headers.get('retry-after')) || null });
+      }
+      const dec = new TextDecoder(); let buf = '';
+      for await (const c of r.body) {
+        heard(); buf += dec.decode(c, { stream: true });
+        const events = buf.split(/\r?\n\r?\n/); buf = events.pop();
+        if (buf.length > MAX_BODY) throw new ItmaruError('itmaru_bad_response');
+        for (const e of events) {
+          const data = e.split(/\r?\n/).filter((x) => x.startsWith('data:')).map((x) => x.slice(5)).join('\n'); if (!data) continue;
+          const v = JSON.parse(data)?.result; const state = (v?.task ?? v?.statusUpdate)?.status?.state;
+          if (typeof state === 'string') onState(state.replace(/^TASK_STATE_/, '').toLowerCase());
+        }
+      }
+    } catch (e) { if (e instanceof ItmaruError) throw e; throw new ItmaruError('itmaru_unreachable'); } finally { clearTimeout(timer); }
+  }
+
   async function sendA2a(link, token, { messageId, text: body, contextId, taskId, metadata }) {
     const message = { messageId, role: 'ROLE_USER', parts: [{ text: body }], ...(contextId ? { contextId } : {}), ...(taskId ? { taskId } : {}), ...(metadata ? { metadata } : {}) };
     const r = await rpc(link, token, 'SendMessage', { message, configuration: { returnImmediately: true } });
@@ -136,7 +161,7 @@ export function createItmaruClient({ timeoutMs = 30_000, fetchFn = fetch } = {})
     const i = (Array.isArray(c?.supportedInterfaces) ? c.supportedInterfaces : []).find((x) => x?.protocolBinding === 'JSONRPC' && /^1\./.test(String(x.protocolVersion ?? '')));
     const a2aUrl = i && sameOrigin(i.url, new URL(url).origin);
     if (!text(c?.name, 60) || !a2aUrl) throw new ItmaruError('a2a_bad_card', { definite: true });
-    return { name: text(c.name, 60), a2aUrl, grade: gradeOf(c) };
+    return { name: text(c.name, 60), a2aUrl, grade: gradeOf(c), streaming: c.capabilities?.streaming === true };
   };
   // 목록의 카드에서 등급을 읽는다(한 번에 5개, 모두 합쳐 10초까지). 읽지 못한 카드는 grade 없이 둔다(null은 "등급을 밝히지 않음")
   async function readGrades(items, token) {
@@ -159,7 +184,7 @@ export function createItmaruClient({ timeoutMs = 30_000, fetchFn = fetch } = {})
       const url = `${base}/.well-known/agent-card.json`;
       try { const c = await card(url, token); return [{ ...item(c, url, 'a2a'), grade: c.grade }]; } catch (e) { if (e.code === 'assistant_gone') throw new ItmaruError('a2a_no_card', { definite: true }); throw e; }
     },
-    async connection(base, token, cardUrl) { const c = await card(cardUrl, token); return { connectionId: cardUrl, state: 'ready', consentUrl: null, a2aUrl: c.a2aUrl, grade: c.grade, primaryContextId: null, capabilities: {}, settings: {} }; },
+    async connection(base, token, cardUrl) { const c = await card(cardUrl, token); return { connectionId: cardUrl, state: 'ready', consentUrl: null, a2aUrl: c.a2aUrl, grade: c.grade, streaming: c.streaming, primaryContextId: null, capabilities: {}, settings: {} }; },
     credential: async (base, token) => token,
     // 이 열쇠가 지금 받아들여지는가만 본다
     probe: async (base, token) => { check(await send(`${base}/a2a/cards`, { token }), { missing: 'itmaru_not_supported' }); },
@@ -170,7 +195,7 @@ export function createItmaruClient({ timeoutMs = 30_000, fetchFn = fetch } = {})
       return { movedTasks: Number.isInteger(r.movedTasks) ? r.movedTasks : null };
     },
     findConnection: async () => null, remove: async () => {}, unpair: async () => {}, retry: async () => {},
-    sendMessage: standardRpc,
+    sendMessage: standardRpc, subscribe,
     getTask: async (link, token, taskId) => ({ ...fromTask(await rpc(link, token, 'GetTask', { id: taskId })), approval: null, approvalResults: [] }),
     cancelTask: async (link, token, taskId) => ({ ...fromTask(await rpc(link, token, 'CancelTask', { id: taskId })), approval: null, approvalResults: [] }),
   };
