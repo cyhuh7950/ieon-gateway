@@ -33,6 +33,7 @@ export function createAssistants({ store, secrets, url: defaultUrl = DEFAULT_ITM
 
   const baseUrl = () => validBaseUrl(store.getSetting('itmaru.url')?.value) ?? validBaseUrl(defaultUrl) ?? DEFAULT_ITMARU_URL;
   const acctKey = (u) => `acct:${u}`; const pairKey = (u) => `pair:${u}`; const linkKey = (l) => `link:${l}`;
+  const madeKey = (u) => `made:${u}`; const nextKey = (u) => `next:${u}`; // 만들었지만 아직 등록 전인 첫 열쇠 · 바꾸는 중인 새 열쇠(F52)
   const cred = (userId) => secrets.get(acctKey(userId)); // { base, token }
   const std = (c) => c?.mode === 'a2a';
   const via = (c) => (std(c) ? client.standard : client);
@@ -49,6 +50,8 @@ export function createAssistants({ store, secrets, url: defaultUrl = DEFAULT_ITM
   const inflight = new Map(); // 열쇠 → 그 열쇠로 나가 있는 요청들
   async function withToken(userId, fn, pick = (c) => c.token) {
     for (;;) {
+      // 열쇠를 바꾸는 중이면 끝난 뒤에 나간다. 끝낼 수 없으면(잇마루에 닿지 않음) 보내지 않고 다시 하게 한다
+      while (secrets.get(nextKey(userId))) if (!(await finishKey(userId))) throw new ItmaruError('itmaru_busy', { definite: true });
       const c = cred(userId); const token = c ? pick(c) : null;
       if (!token) throw new ItmaruError('itmaru_unauthorized', { definite: true });
       const p = fn(c, token); const set = inflight.get(token) ?? new Set(); inflight.set(token, set.add(p));
@@ -119,14 +122,17 @@ export function createAssistants({ store, secrets, url: defaultUrl = DEFAULT_ITM
   function keepLinks(userId, list) {
     for (const l of A.links(userId)) {
       if (l.state === 'removing' || !l.connectionId) { A.saveLink(l.linkId, { nextAt: 0 }); continue; }
-      if (!list.some((x) => x.cardUrl === l.connectionId)) { A.saveLink(l.linkId, { state: 'failed', error: 'assistant_not_registered', nextAt: 0, tries: 0 }); log({ event: 'assistant_link', assistant: l.assistant, state: 'failed', error: 'assistant_not_registered' }); } else if (l.state === 'failed' && l.error === 'assistant_not_registered' && l.verifiedAt) A.saveLink(l.linkId, { state: 'ready', step: 'ready', error: null, nextAt: 0, tries: 0 });
+      if (!list.some((x) => x.cardUrl === l.connectionId)) { A.saveLink(l.linkId, { state: 'failed', error: 'assistant_not_registered', nextAt: 0, tries: 0 }); log({ event: 'assistant_link', assistant: l.assistant, state: 'failed', error: 'assistant_not_registered' }); } else if (waits(l)) revive(l);
       else A.saveLink(l.linkId, { nextAt: 0 });
     }
   }
+  // 짝을 맺은 뒤에 등록된 비서: 전에 확인까지 마친 연결이면 의뢰 없이 다시 쓴다
+  const waits = (l) => l.state === 'failed' && l.error === 'assistant_not_registered' && Boolean(l.verifiedAt);
+  const revive = (l) => A.saveLink(l.linkId, { state: 'ready', step: 'ready', error: null, nextAt: 0, tries: 0 });
   // 새로 읽은 카드의 등급을 연결에도 적는다(읽지 못한 카드는 전에 읽은 값 그대로)
   const keepGrades = (userId, list) => { for (const l of A.links(userId)) { const x = list.find((i) => i.cardUrl && i.cardUrl === l.connectionId); if (x?.grade !== undefined) A.saveLink(l.linkId, { grade: x.grade }); } };
   // A2A 표준 길: 잇마루에서 받은 호출 열쇠 하나로. 열쇠로 카드 목록을 실제로 읽어 본 뒤에만 저장한다.
-  async function useKey(userId, raw, { credentialId = null } = {}) {
+  async function useKey(userId, raw) {
     const token = String(raw ?? '').trim().replace(/^Bearer\s+/i, '');
     if (!/^[\x21-\x7e]{8,4000}$/.test(token)) return { http: 400, code: 'a2a_bad_key' };
     if (cred(userId) && !std(cred(userId))) return { http: 409, code: 'itmaru_already_paired' };
@@ -136,6 +142,10 @@ export function createAssistants({ store, secrets, url: defaultUrl = DEFAULT_ITM
       return { http: e.definite ? 422 : 502, code: e.code === 'itmaru_unauthorized' ? 'a2a_key_rejected' : e.code === 'itmaru_unreachable' ? 'a2a_unreachable' : e.code };
     }
     alive();
+    secrets.drop(nextKey(userId), madeKey(userId));
+    return adoptKey(userId, { base, token }, null, list);
+  }
+  function adoptKey(userId, { base, token }, credentialId, list) {
     secrets.set(acctKey(userId), { base, token, mode: 'a2a' }); secrets.drop(pairKey(userId));
     A.saveAccount(userId, { state: 'paired', mode: 'a2a', credentialId, organization: null, account: null, error: null, approveUrl: null, userCode: null, pairingId: null });
     const items = identify(list);
@@ -145,18 +155,78 @@ export function createAssistants({ store, secrets, url: defaultUrl = DEFAULT_ITM
     setImmediate(tick);
     return { http: 200, count: list.length };
   }
-  // 운영자가 보호 폴더로 넘긴 열쇠(F52): 옛 열쇠로 나간 요청이 모두 끝난 뒤에 돌아온다 → 그 뒤에는 잇마루가 옛 열쇠를 회수해도 된다
-  async function takeKey(userId, raw, credentialId) {
-    if (credentialOf(userId) === credentialId) return { http: 200, count: catalogs.get(userId)?.list?.length ?? null }; // 저장한 뒤 꺼졌다 켜짐
-    const before = cred(userId)?.token;
-    const r = await useKey(userId, raw, { credentialId });
-    if (r.http === 200 && before && before !== cred(userId)?.token) await idle(before);
-    alive();
-    return r;
-  }
+  // --- 사람마다 열쇠 하나(F52): 열쇠는 이어온이 만들고 원문은 밖으로 내보내지 않는다. 잇마루에는 번호와 지문만 등록된다 ---
   const credentialOf = (userId) => (paired(userId) ? A.account(userId).credentialId : null);
-  // 이 열쇠들 가운데 하나를 쓰거나 쓰던 다른 사람이 있나(한 호출자를 둘이 쓰면 앞사람의 일을 읽을 수 있다)
-  const heldByOther = (userId, ids) => A.accounts().some((a) => a.userId !== userId && a.credentialId && ids.includes(a.credentialId));
+  const newToken = (id) => `itm_${id}.${randomBytes(32).toString('base64url')}`;
+  const print = (token) => createHash('sha256').update(token.slice(41)).digest('hex');
+  const answered = (e) => { if (!(e instanceof ItmaruError)) throw e; return e.definite && !TRANSIENT.has(e.code); }; // 분명한 답인가. 아니면 다시 해 볼 것
+  const RETRY = { http: 502, code: 'itmaru_unreachable' };
+  // 운영자가 등록할 첫 열쇠를 만들어 둔다. 등록된 뒤 activateKey로 쓰기 시작한다. 같은 번호로 다시 부르면 같은 열쇠다
+  async function createKey(userId, id) {
+    const out = (m) => ({ http: 200, credentialId: m.id, digest: print(m.token) });
+    const made = secrets.get(madeKey(userId)); if (made?.id === id) return out(made);
+    if (secrets.get(nextKey(userId)) && !(await finishKey(userId))) return RETRY;
+    const c = cred(userId);
+    if (c && !std(c)) return { http: 409, code: 'already_paired' };
+    if (c) { // 살아 있는 열쇠를 버리지 않는다
+      try { await client.standard.probe(c.base, c.token); return { http: 409, code: 'already_paired' }; } catch (e) { if (!answered(e) || e.code !== 'itmaru_unauthorized') return RETRY; }
+      alive(); revoked(userId, c.token);
+    }
+    alive(); const m = { id, base: baseUrl(), token: newToken(id) }; secrets.set(madeKey(userId), m); return out(m);
+  }
+  async function activateKey(userId, id) {
+    if (credentialOf(userId) === id) return { http: 200, count: catalogs.get(userId)?.list?.length ?? null }; // 저장한 뒤 꺼졌다 켜짐
+    const m = secrets.get(madeKey(userId)); if (m?.id !== id) return { http: 409, code: 'no_pending_key' };
+    let list; try { list = await client.standard.catalog(m.base, m.token); } catch (e) { return answered(e) ? { http: 422, code: e.code === 'itmaru_unauthorized' ? 'key_rejected' : e.code } : RETRY; }
+    alive(); if (secrets.get(madeKey(userId))?.id !== id) return { http: 409, code: 'no_pending_key' }; // 그사이 본인이 연결을 끊었거나 다른 열쇠를 넣음
+    A.addKeyEvent(userId, id, A.account(userId)?.credentialId ? 'recovered' : 'registered');
+    for (const l of A.links(userId)) A.forgetRemote(l.linkId); // 새 호출자에게는 지난 업무와 대화가 없다
+    const r = adoptKey(userId, m, id, list); secrets.drop(madeKey(userId)); return r;
+  }
+  async function rotateKey(userId, id) {
+    if (credentialOf(userId) === id) return { http: 200, movedTasks: null };
+    const n = secrets.get(nextKey(userId)); if (n && n.id !== id && !(await finishKey(userId))) return RETRY; // 앞서 시작한 교체부터
+    if (!paired(userId) || !std(cred(userId))) return { http: 409, code: 'not_paired' };
+    if (n?.id !== id) secrets.set(nextKey(userId), { id, base: cred(userId).base, token: newToken(id) });
+    const r = await finishKey(userId); return !r ? RETRY : r.error ? { http: 409, code: r.error } : { http: 200, movedTasks: r.movedTasks };
+  }
+  // 시작한 교체를 끝낸다: { movedTasks } | { error } | null(잇마루에 닿지 않아 아직 모름 → 새 열쇠를 남겨 두고 다시 한다)
+  const settling = new Map(); const settleAt = new Map();
+  const finishKey = (userId) => { if (!settling.has(userId)) settling.set(userId, finishSwap(userId).finally(() => settling.delete(userId))); return settling.get(userId); };
+  async function finishSwap(userId) {
+    const n = secrets.get(nextKey(userId)); const c = cred(userId); if (!n) return { movedTasks: null };
+    const stop = (error) => { secrets.drop(nextKey(userId)); settleAt.delete(userId); return { error }; };
+    const done = (movedTasks = null) => {
+      secrets.set(acctKey(userId), { base: n.base, token: n.token, mode: 'a2a' });
+      A.addKeyEvent(userId, n.id, 'replaced'); A.saveAccount(userId, { state: 'paired', credentialId: n.id, error: null });
+      secrets.drop(nextKey(userId)); settleAt.delete(userId); log({ event: 'itmaru_account', state: 'key_replaced' }); return { movedTasks };
+    };
+    if (!c) return stop('key_lost');
+    if (c.token === n.token) return done();
+    // 기다리는 사이 본인이 연결을 끊었거나 다른 열쇠가 들어왔으면 아무것도 쓰지 않는다
+    const held = () => { alive(); return secrets.get(nextKey(userId))?.id === n.id && cred(userId)?.token === c.token; }; const GONE = { error: 'key_changed' };
+    // 잇마루가 이 열쇠를 받는가: true | false(분명한 401) | null(아직 모름)
+    const accepts = async (token) => { try { await client.standard.probe(n.base, token); return true; } catch (e) { if (!(e instanceof ItmaruError)) throw e; return e.code === 'itmaru_unauthorized' ? false : null; } };
+    await idle(c.token); if (!held()) return GONE;
+    if (n.sent) { // 앞서 보낸 교체가 잇마루에 닿았으면 새 열쇠가 이미 통한다
+      const now = await accepts(n.token); if (!held()) return GONE;
+      if (now === null) return null;
+      if (now) return done();
+    }
+    secrets.set(nextKey(userId), { ...n, sent: true });
+    let r; let refused; try { r = await client.standard.replaceKey(n.base, c.token, { id: n.id, digest: print(n.token) }); } catch (e) { refused = e; }
+    if (!held()) return GONE;
+    if (r) return done(r.movedTasks);
+    if (!answered(refused)) return null;
+    // 거절로 보여도 두 열쇠를 다 물어본 뒤에만 새 열쇠를 버린다. 하나라도 모르면 둘 다 두고 다시 한다
+    const now = await accepts(n.token); if (!held()) return GONE;
+    if (now !== false) return now ? done() : null;
+    const old = await accepts(c.token); if (!held()) return GONE;
+    if (old === null) return null;
+    if (old) return refused.code === 'itmaru_unauthorized' ? null : stop(refused.code);
+    const lost = stop('key_lost'); revoked(userId, c.token); return lost;
+  }
+  const keyState = (userId) => { const m = secrets.get(madeKey(userId))?.id ?? null; const now = credentialOf(userId); return { credentialId: now, pendingId: m === now ? null : m }; };
   // 카드 이름으로 다섯 비서를 알아본다. 그 밖의 카드도 그 이름 그대로 고를 수 있다.
   function identify(cards) {
     const words = (s) => String(s ?? '').toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
@@ -195,7 +265,7 @@ export function createAssistants({ store, secrets, url: defaultUrl = DEFAULT_ITM
     try {
       let used; const raw = await withToken(userId, (c, token) => { used = c; return via(c).catalog(c.base, token); });
       if (cred(userId)?.token !== used.token) return catalogs.get(userId)?.list ?? null; // 그사이 열쇠가 바뀜 → 새 열쇠로 읽은 목록을 쓴다
-      const list = std(used) ? identify(raw) : raw; if (std(used)) keepGrades(userId, list);
+      const list = std(used) ? identify(raw) : raw; if (std(used)) { keepGrades(userId, list); for (const l of A.links(userId)) if (waits(l) && list.some((x) => x.cardUrl === l.connectionId)) revive(l); }
       catalogs.set(userId, { at: Date.now(), list, error: null });
       return list;
     } catch (e) {
@@ -227,10 +297,11 @@ export function createAssistants({ store, secrets, url: defaultUrl = DEFAULT_ITM
     const c = cred(l.userId);
     if (l.step === 'account') {
       if (!paired(l.userId)) return save(l, { nextAt: Date.now() + T.stepMs });
-      const list = catalogs.get(l.userId)?.list ?? await loadCatalog(l.userId);
+      const has = (x) => x.assistant === l.assistant; const kept = catalogs.get(l.userId)?.list;
+      const list = kept?.some(has) ? kept : await loadCatalog(l.userId); // 전에 읽은 목록에 없으면 그사이 등록됐을 수 있으니 새로 읽는다
       alive();
       if (!list) throw new ItmaruError(catalogs.get(l.userId)?.error ?? 'itmaru_unreachable', { definite: !TRANSIENT.has(catalogs.get(l.userId)?.error ?? 'itmaru_unreachable') });
-      const item = list.find((x) => x.assistant === l.assistant);
+      const item = list.find(has);
       if (!item || item.status === 'unsupported') return failLink(l, 'assistant_unsupported');
       return save(l, { step: 'register', path: item.path, ...(std(c) ? { connectionId: item.cardUrl } : {}), capabilities: item.capabilities, remoteSettings: Object.fromEntries(item.settings.map((d) => [d['key'], d.default])), nextAt: 0 });
     }
@@ -606,7 +677,9 @@ export function createAssistants({ store, secrets, url: defaultUrl = DEFAULT_ITM
     const now = Date.now();
     for (const id of store.expireWaits(new Date(now - T.abandonMs).toISOString())) { nextReconcile.delete(id); poke(id); notify(store.requestConversation(id), { type: 'request', requestId: id, status: 'abandoned' }); log({ event: 'assistant_request', status: 'abandoned', code: 'assistant_wait_expired' }); }
     for (const a of A.accounts()) if (a.state === 'pairing' && a.nextAt <= now) once(`acct:${a.userId}`, () => pollAccount(a));
+    for (const a of A.accounts()) if ((settleAt.get(a.userId)?.at ?? 0) <= now && secrets.get(nextKey(a.userId))) once(`swap:${a.userId}`, async () => { if (!(await finishKey(a.userId))) { const tries = settleAt.get(a.userId)?.tries ?? 0; settleAt.set(a.userId, { at: Date.now() + backoff(tries), tries: tries + 1 }); } });
     for (const l of A.links()) {
+      if (waits(l)) catalog(l.userId);
       if (l.state !== 'failed' && l.nextAt <= now) once(`link:${l.linkId}`, () => advance(l.linkId));
       if (l.state === 'removing' || !cred(l.userId)) continue;
       if (available(l)) for (let job = store.claim(l.hostId); job; job = store.claim(l.hostId)) { const j = job; once(`req:${j.requestId}`, () => runJob(l, j)); }
@@ -633,7 +706,7 @@ export function createAssistants({ store, secrets, url: defaultUrl = DEFAULT_ITM
     // 보낼 수 없는 까닭: 열쇠가 끊겼으면 관리자에게 알리라고 한다
     notReady(hostId) { const l = A.link(String(hostId).slice(HOST_PREFIX.length)); const a = l && A.account(l.userId); return a?.state === 'revoked' && a.error === 'itmaru_key_revoked' ? a.error : 'assistant_not_ready'; },
     expected(hostId) { const l = A.link(String(hostId).slice(HOST_PREFIX.length)); const s = l?.grade?.expectedWaitSeconds; return s ? { expectedWaitSeconds: s, assistantName: l.name } : {}; },
-    tick, poke, pokeAll, available: (hostId) => available(A.link(String(hostId).slice(HOST_PREFIX.length))), isAssistantHost, startAccount, useKey, takeKey, credentialOf, heldByOther, idle, baseUrl,
+    tick, poke, pokeAll, available: (hostId) => available(A.link(String(hostId).slice(HOST_PREFIX.length))), isAssistantHost, startAccount, useKey, createKey, activateKey, rotateKey, finishKey, keyState, idle, baseUrl,
     // 이 대화를 이 메신저 방에서 볼 때 붙는 정보(부르는 이름·방 종류)
     roomView(principal, conversationId) {
       const g = principal.room ? A.roomGrant(principal.room, conversationId) : null; const l = g && A.link(g.linkId);
@@ -715,7 +788,7 @@ export function createAssistants({ store, secrets, url: defaultUrl = DEFAULT_ITM
       const c = cred(userId);
       if (c && !std(c)) orphans.save([...orphans.list(), { id: randomUUID().slice(0, 8), ...c, n: 0, at: 0 }]);
       for (const l of A.links(userId)) { A.blockLink(l.linkId); secrets.drop(linkKey(l.linkId)); A.purgeLink(l.linkId); }
-      secrets.drop(acctKey(userId), pairKey(userId)); A.dropAccount(userId); catalogs.delete(userId);
+      secrets.drop(acctKey(userId), pairKey(userId), madeKey(userId), nextKey(userId)); A.dropAccount(userId); catalogs.delete(userId);
       setImmediate(tick);
     },
     setRoom(userId, linkId, roomKey, on) {
@@ -744,7 +817,7 @@ export function createAssistants({ store, secrets, url: defaultUrl = DEFAULT_ITM
       const list = catalog(userId); const acc = A.account(userId); const links = A.links(userId);
       const ids = [...new Set([...ASSISTANTS, ...(list ?? []).map((x) => x.assistant), ...links.map((l) => l.assistant)])];
       return {
-        account: { steps: has(cred(userId), 'collaborations'), mode: paired(userId) ? cred(userId).mode ?? 'api' : acc?.mode ?? null, state: paired(userId) ? 'paired' : acc ? (acc.state === 'paired' ? 'revoked' : acc.state) : 'none', approveUrl: acc?.approveUrl ?? null, userCode: acc?.userCode ?? null, organization: acc?.organization ?? null, account: acc?.account ?? null, error: acc?.error ?? catalogs.get(userId)?.error ?? null },
+        account: { steps: has(cred(userId), 'collaborations'), mode: paired(userId) ? cred(userId).mode ?? 'api' : acc?.mode ?? null, state: paired(userId) ? 'paired' : acc ? (acc.state === 'paired' ? 'revoked' : acc.state) : 'none', approveUrl: acc?.approveUrl ?? null, userCode: acc?.userCode ?? null, organization: acc?.organization ?? null, account: acc?.account ?? null, keyEvent: A.keyEvent(userId), error: acc?.error ?? catalogs.get(userId)?.error ?? null },
         assistants: ids.map((id) => {
           const item = list?.find((x) => x.assistant === id); const l = links.find((x) => x.assistant === id);
           const grade = l?.grade?.features ? l.grade : item?.grade ?? null; const open = featureOf({ grade }, 'others') === 'confirmed';

@@ -93,7 +93,7 @@ export function createItmaruClient({ timeoutMs = 30_000, fetchFn = fetch } = {})
   }
   function check(r, { missing = 'assistant_gone' } = {}) {
     if (r.status >= 200 && r.status < 300) return r.json;
-    if (r.status >= 500 || r.status < 400) throw new ItmaruError('itmaru_unreachable');
+    if (r.status >= 500 || r.status < 400 || r.status === 408) throw new ItmaruError('itmaru_unreachable');
     if (r.status === 401) throw new ItmaruError('itmaru_unauthorized', { definite: true });
     if (r.status === 429) throw new ItmaruError('itmaru_busy', { definite: true, retryAfter: r.retryAfter });
     // 연결 관리 API가 없는 판이면 404가 계약의 오류 모양({"error":"not_found"})이 아니다
@@ -161,6 +161,14 @@ export function createItmaruClient({ timeoutMs = 30_000, fetchFn = fetch } = {})
     },
     async connection(base, token, cardUrl) { const c = await card(cardUrl, token); return { connectionId: cardUrl, state: 'ready', consentUrl: null, a2aUrl: c.a2aUrl, grade: c.grade, primaryContextId: null, capabilities: {}, settings: {} }; },
     credential: async (base, token) => token,
+    // 이 열쇠가 지금 받아들여지는가만 본다
+    probe: async (base, token) => { check(await send(`${base}/a2a/cards`, { token }), { missing: 'itmaru_not_supported' }); },
+    // 지금 열쇠로 새 열쇠의 번호와 지문을 등록한다. 성공한 순간 지금 열쇠는 끊긴다. 원문은 보내지 않는다
+    async replaceKey(base, token, { id: newId, digest }) {
+      const r = check(await send(`${base}/a2a/key`, { method: 'POST', token, body: { id: newId, digest } }), { missing: 'itmaru_not_supported' });
+      if (r?.id !== newId) throw new ItmaruError('itmaru_bad_response');
+      return { movedTasks: Number.isInteger(r.movedTasks) ? r.movedTasks : null };
+    },
     findConnection: async () => null, remove: async () => {}, unpair: async () => {}, retry: async () => {},
     sendMessage: standardRpc,
     getTask: async (link, token, taskId) => ({ ...fromTask(await rpc(link, token, 'GetTask', { id: taskId })), approval: null, approvalResults: [] }),
