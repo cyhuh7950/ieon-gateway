@@ -66,6 +66,7 @@
   "ui.rooms": "Messenger chats",
   "ui.rooms_tip": "In a 1:1 chat you talk to the assistant directly. In a group it answers only when called by name; call two names together (Dots Duet, …) and they work together.",
   "ui.rooms_none": "Send the Ieon bot one message in your messenger and that chat appears here.",
+  "ui.bot_open": "Open {name} in Telegram",
   "ui.room_dm": "1:1 chat",
   "ui.room_group": "Group",
   "ui.kind_dm": "1:1",

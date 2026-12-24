@@ -20,6 +20,7 @@ export function createAssistantRoutes({ assistants, access, store, json, readJso
       const b = await readJson(req);
       A.sawRoom({ roomKey: principal.room, userId: principal.userId, platform: principal.bot.platform, botId: principal.bot.botId, kind: b.kind === 'group' ? 'group' : 'dm',
         title: typeof b.title === 'string' && b.title.trim() ? b.title.replace(/\s+/g, ' ').trim().slice(0, 60) : null, byOwner: access.isOwner(principal) }); // 주인인지는 메신저의 말이 아니라 서버가 판단(F52)
+      if (b.kind !== 'group' && access.isOwner(principal) && assistants.autoRoom(principal.userId, principal.room, store.bot(principal.bot.platform, principal.bot.botId))) { json(res, 200, { joined: true }); return true; }
       json(res, 204); return true;
     }
     if (path === '/v1/assistant-rooms/reserved' && req.method === 'GET') {

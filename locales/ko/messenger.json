@@ -165,7 +165,7 @@
   "relay.bad": "요청을 처리할 수 없습니다.",
   "engine.assistant": "개인비서",
   "assistant.joins": "와|과|랑|이랑|하고",
-  "assistant.joined": "이제 이 대화는 {name|과와} 바로 이야기해요. 비서 앱에서 쓰던 것처럼 말하세요. 다른 대화로 바꾸려면 /sessions",
+  "assistant.joined": "이제 이 대화는 {name|과와} 바로 이야기해요. 비서 앱에서 쓰던 것처럼 말하세요.",
   "assistant.called": "네, {name|이에요}. 할 일을 함께 적어 주세요.",
   "assistant.which": "어느 비서에게 할까요? 이름으로 불러 주세요: {names}",
   "assistant.checking": "[{label}] 잇마루와 연결이 끊겨 결과를 아직 몰라요. 다시 닿으면 결과를 알려 드려요(다시 보내지 마세요).",

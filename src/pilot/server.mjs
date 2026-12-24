@@ -204,6 +204,13 @@ export function createApp(config) {
   const denied = new Map();
   // U5(UD3): 메신저 주인 등록 숫자. 봇마다 하나, 6자리·10분·1회용, 틀린 시도 5번이면 잠김. 숫자는 로그에 남기지 않는다.
   const noteOwner = (platform, userId) => { const all = store.getSetting('messenger_owners')?.value ?? {}; const list = new Set((all[platform] ?? []).map(String)); list.add(String(userId)); store.setSetting('messenger_owners', { ...all, [platform]: [...list] }); };
+  // 봇·토큰·허용이 바뀌면 메신저가 기다리지 않고 바로 반영하게: 메신저가 걸어 둔 요청에 그 순간 답한다
+  const signalOf = () => { let rev = Date.now(); let closed = false; const waiting = new Set(); const wake = () => { for (const go of [...waiting]) go(); };
+    return { get rev() { return rev; }, get closed() { return closed; }, changed() { rev += 1; wake(); }, close() { closed = true; wake(); },
+      // 지금 번호와 같으면 바뀔 때까지 붙든다(중간 장비가 끊지 않게 25초마다 같은 번호로 답하고 다시 건다)
+      wait: (seen, res) => (closed || String(rev) !== seen ? null : new Promise((ok) => { const done = () => { clearTimeout(timer); waiting.delete(done); ok(); }; const timer = setTimeout(done, 25_000); waiting.add(done); res.once('close', done); })) }; };
+  const botsSignal = signalOf(); const statusSignal = signalOf(); // 웹에서 바꿈 → 메신저 / 메신저의 연결 상태 → 화면
+  const BOT_CHANGE = /^\/v1\/(?:admin\/(?:bots|roles|secrets|denied|settings|messenger)(?:\/|$)|assistants\/owner$)/;
   const claims = new Map(); // "<메신저>:<봇ID>" → { code, expMs, tries, state: waiting|claimed|locked, name }
   // M3: 가입자의 메신저 연결 숫자(6자리·10분·한 번). 숫자 → { userId, expMs }. 틀린 시도는 메신저 계정마다 5번이면 15분 잠김
   const linkCodes = new Map(); const linkFails = new Map();
@@ -224,7 +231,7 @@ export function createApp(config) {
   const hubLink = access ? null : createHubLink({ dir: config.hubLinkDir ?? join(dirname(config.dbPath), 'hub'),
     connectorConfigPath: config.connectorConfigPath, log: (e) => process.stderr.write(JSON.stringify({ ch: 'server', ...e }) + '\n'),
     // 2026-11-23 시험: PC 연결 링크로 허브에 연결해도 사용 방식이 비어 있어 PC 화면이 처음 설정(어떻게 쓰실 건가요?)을 다시 물었음 — 연결되면 "내 허브에 연결"로 적음
-    onPaired: () => { if (modePath) { try { writeMode(modePath, 'hub'); } catch { /* 적지 못해도 연결은 됨 */ } } } });
+    onPaired: () => { if (modePath) { try { writeMode(modePath, 'hub'); botsSignal.changed(); } catch { /* 적지 못해도 연결은 됨 */ } } } });
   // M1: 이 PC의 사용 방식(.local/mode.json). 허브 서버에는 없음. null이면 예전 설치 — 지금처럼 두고 화면이 고르기를 권한다.
   const modePath = access ? null : (config.modePath ?? (basename(dirname(config.dbPath)) === 's2' ? join(dirname(config.dbPath), '..', 'mode.json') : join(dirname(config.dbPath), 'mode.json'))); // PC: .local/mode.json
   const mode = () => (modePath ? readMode(modePath) : null);
@@ -302,7 +309,7 @@ export function createApp(config) {
     set(next) {
       if (!['pc', 'hub'].includes(next)) return { status: 400, body: { error: 'bad_mode' } };
       if (store.conversations({ userId: config.users?.[0]?.userId ?? 'u_sinsan', appId: 'app_web' }).some((c) => c.busy || c.heldBy)) return { status: 409, body: { error: 'requests_pending' } };
-      writeMode(modePath, next);
+      writeMode(modePath, next); botsSignal.changed();
       // 허브 연결은 바로 맞추고(①이면 끊기 — 짝맺은 정보는 남김, ②면 짝맺어 있으면 다시 연결), 이 PC 봇은 메신저가 1분 안에 따라온다.
       // 허브가 맡긴 명령으로 ①이 되면 결과를 보낸 뒤부터 허브는 이 PC에 닿지 않는다(다시 ②로는 이 PC 화면에서).
       const hub = next === 'pc' ? (hubLink?.disconnect(), 'stopped') : (hubLink?.resume() ?? 'not_paired');
@@ -846,6 +853,7 @@ export function createApp(config) {
         principal.assistantRole = (binding) => assistantAccess.role(principal, binding); // F52: 그것도 주인이 보낸 글일 때만
       }
 
+      if (req.method !== 'GET' && BOT_CHANGE.test(path)) res.once('finish', () => { if (res.statusCode < 300) botsSignal.changed(); });
       if (appDevice && path.startsWith('/v1/admin/')) return json(res, 403, { error: 'app_not_allowed' }); // 설정은 웹 화면에서만
       // AP-4b: 앱의 알림 준비 상태(허용·등록·오류 이름만, 80자) — 서버 기록에만
       if (req.method === 'POST' && path === '/v1/app/push-state') {
@@ -946,7 +954,8 @@ export function createApp(config) {
         if (principal.appId !== 'app_web') return json(res, 403, { error: 'admin_only' });
         if (req.method === 'GET' && path === '/v1/admin/roles') return json(res, 200, { roles: store.listRoles() });
         if (req.method === 'GET' && path === '/v1/admin/bots') {
-          return json(res, 200, { bots: store.listBots().map((b) => ({ ...b, appId: botAppId(b.platform, b.botId),
+          if (url.searchParams.has('after')) { await statusSignal.wait(url.searchParams.get('after'), res); if (res.destroyed) return; if (statusSignal.closed) res.setHeader('connection', 'close'); }
+          return json(res, 200, { statusRev: statusSignal.rev, bots: store.listBots().map((b) => ({ ...b, appId: botAppId(b.platform, b.botId),
             sessions: store.botSessions(b.platform, b.botId), envNames: tokenEnvNames(b.platform, b.botId),
             status: botStatus.get(`${b.platform}:${b.botId}`) ?? null })) });
         }
@@ -1533,6 +1542,11 @@ export function createApp(config) {
       if (path.startsWith('/v1/messenger/')) {
         if (user.appId !== 'app_messenger' || principal.bot) return json(res, 403, { error: 'messenger_only' });
         // P1: 웹에서 바꾼 메신저 설정. 값이 null이면 메신저는 자기 config.json 값을 쓴다.
+        if (req.method === 'GET' && path === '/v1/messenger/changes') {
+          await botsSignal.wait(url.searchParams.get('rev'), res); if (res.destroyed) return;
+          if (botsSignal.closed) { res.setHeader('connection', 'close'); return json(res, 503, { error: 'closing' }); }
+          return json(res, 200, { rev: botsSignal.rev });
+        }
         if (req.method === 'GET' && path === '/v1/messenger/config') {
           return json(res, 200, { allowedUsers: store.getSetting('messenger.allowedUsers')?.value ?? null,
             kakao: store.getSetting('messenger.kakao')?.value ?? null, linkedUsers: store.linkedSenders(), lang: serverLang() }); // I18N-b: 봇 답 언어 // M3: 가입자에 연결된 메신저 계정(봇이 받아 줌)
@@ -1541,7 +1555,7 @@ export function createApp(config) {
           // M1: ② 내 허브면 이 PC의 봇(카카오 중계 포함)은 켜지 않는다 — 메신저가 1분 안에 모두 끈다(봇 설정은 지우지 않음)
           if (mode() === 'hub') return json(res, 200, { bots: [], mode: 'hub' });
           const roles = Object.fromEntries(store.listRoles().map((r) => [r.roleId, r]));
-          return json(res, 200, { bots: store.listBots().filter((b) => b.enabled).map((b) => ({ ...b, role: roles[b.roleId] ?? null })) });
+          return json(res, 200, { bots: store.listBots().filter((b) => b.enabled).map((b) => ({ ...b, extraUsers: [...new Set([...(b.extraUsers ?? []), ...assistantAccess.ownerAllowed(b.platform)])], owner: assistantAccess.ownerAllowed(b.platform)[0] ?? null, role: roles[b.roleId] ?? null })) }); // 주인은 새 봇에서도 저절로 허용
         }
         // W2: 허용 목록에 없는 사람이 보낸 메시지(사람 ID·이름만, 내용 없음)
         if (req.method === 'POST' && path === '/v1/messenger/denied') {
@@ -1601,7 +1615,7 @@ export function createApp(config) {
           return json(res, 200, { claimed: true });
         }
         if (req.method === 'POST' && path === '/v1/messenger/bots/status') {
-          const body = await readJson(req);
+          const body = await readJson(req); res.once('finish', () => statusSignal.changed());
           for (const s of Array.isArray(body.bots) ? body.bots.slice(0, 200) : []) {
             if (!store.bot(s.platform, s.botId)) continue;
             botStatus.set(`${s.platform}:${s.botId}`, { state: String(s.state ?? '').slice(0, 40),
@@ -1995,7 +2009,7 @@ export function createApp(config) {
     listen: (port) => new Promise((r) => server.listen(port, '127.0.0.1', () => r(server.address().port))),
     hubLink, localConnector, mode,
     runSchedules, // 시험용(시계를 넘겨 바로 실행)
-    close: () => new Promise((r) => { clearInterval(cleanupTimer); if (scheduleTimer) clearInterval(scheduleTimer); handover?.close(); assistants.close(); relay?.close(); hubLink?.close(); localConnector?.stop(); extra.forEach((s2) => s2.close()); server.close(() => { store.close(); r(); }); }),
+    close: () => new Promise((r) => { botsSignal.close(); statusSignal.close(); clearInterval(cleanupTimer); if (scheduleTimer) clearInterval(scheduleTimer); handover?.close(); assistants.close(); relay?.close(); hubLink?.close(); localConnector?.stop(); extra.forEach((s2) => s2.close()); server.close(() => { store.close(); r(); }); }),
   };
 }
 

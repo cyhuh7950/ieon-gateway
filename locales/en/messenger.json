@@ -165,7 +165,7 @@
   "relay.bad": "Couldn't process the request.",
   "engine.assistant": "Personal assistant",
   "assistant.joins": "and",
-  "assistant.joined": "You're now talking to {name} here. Write just as you would in the assistant's app. To switch chats, use /sessions",
+  "assistant.joined": "You're now talking to {name} here. Write just as you would in the assistant's app.",
   "assistant.called": "Yes, {name} here. Tell me what to do in the same message.",
   "assistant.which": "Which assistant? Call one by name: {names}",
   "assistant.checking": "[{label}] Itmaru can't be reached, so the outcome isn't known yet. You'll get the result here once it's back (please don't send it again).",

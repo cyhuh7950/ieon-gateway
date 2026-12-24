@@ -321,24 +321,29 @@ table.list tr.pick:hover { background:var(--surface-alt); }
     <form id="botAdd" class="row" style="margin-top:10px">
       <select id="addPlatform" aria-label="{{settings.html_add_platform.1}}"><option value="telegram">{{settings.html_gk_key_cancel.4}}</option><option value="discord">{{settings.html_gk_key_cancel.5}}</option><option value="slack">{{settings.html_gk_key_cancel.6}}</option><option value="kakao">{{settings.html_gk_key_cancel.7}}</option><option value="line">{{settings.html_gk_key_cancel.8}}</option></select>
       <input id="addBotId" placeholder="{{settings.html_add_bot_id.1}}" maxlength="32" autocomplete="off" aria-label="{{settings.html_add_bot_id.2}}">
+      <span id="addTokens" class="row"></span>
       <button class="primary" type="submit">{{settings.html_ac_usage.3}}</button>
     </form>
     <div id="addHint" class="muted"></div>
     <div id="botEdit" hidden class="subcard">
     <h3 id="botEditTitle"></h3>
+    <div class="grid2">
+      <span>{{settings.html_join_hub_only.2}}</span><div id="bTokens"></div>
+      <span>{{settings.html_ws_staff.1}}</span><div id="bStatus"></div>
+    </div>
+    <details class="fold" id="botAdv"><summary>{{assistants.ui.adv}}</summary>
     <form id="botForm" class="grid2">
       <label for="bName">{{settings.html_cli_dir.4}}</label><input type="text" id="bName" maxlength="30">
       <label for="bRole">{{settings.html_sch_q.2}}</label><select id="bRole"></select>
       <label for="bCalls">{{settings.html_gk_key_cancel.3}}</label><input type="text" id="bCalls" placeholder="{{settings.html_b_calls.1}}">
-      <label for="bUsers">{{settings.html_join_name.3}}</label><input type="text" id="bUsers" placeholder="{{settings.html_b_users.1}}">
+      <label for="bUsers">{{settings.html_join_name.3}}</label><input type="text" id="bUsers" name="ieon-extra-ids" autocomplete="off" data-1p-ignore data-lpignore="true" placeholder="{{settings.html_b_users.1}}">
       <label for="bLang">{{settings.bot_lang.label}} <span class="tip" tabindex="0" role="note" aria-label="{{settings.bot_lang.tip}}" data-tip="{{settings.bot_lang.tip}}">i</span></label><select id="bLang"></select>
       <label for="bScope" id="bScopeL">{{settings.bot_scope.label}} <span class="tip" tabindex="0" role="note" aria-label="{{settings.bot_scope.tip}}" data-tip="{{settings.bot_scope.tip}}">i</span></label><select id="bScope"><option value="shared">{{settings.bot_scope.shared}}</option><option value="selected">{{settings.bot_scope.selected}}</option></select>
       <span>{{settings.html_join_ok.1}}</span><div id="bSessions"></div>
       <span>{{settings.html_join_no.1}}</span><label class="chk"><input type="checkbox" id="bEnabled"> {{settings.html_join_hub_only.1}}</label>
-      <span>{{settings.html_join_hub_only.2}}</span><div id="bTokens"></div>
-      <span>{{settings.html_ws_staff.1}}</span><div id="bStatus"></div>
       <span></span><div class="row"><button class="primary" type="submit">{{settings.html_hub_link_box.2}}</button><button type="button" id="bDelete">{{settings.html_hub_link_box.3}}</button></div>
     </form>
+    </details>
     </div>
   </section>
   <section class="atab" data-atab="msg" data-admin hidden aria-label="{{settings.html_b_delete.1}}">
@@ -1511,7 +1516,7 @@ function renderTokens(platform, botId) {
     const row = el('div', null, 'row');
     row.append(el('span', s.name.replace(/_/g, ' ').toLowerCase() + ': ' + (s.internal ? t('settings.render_tokens.2') : s.present ? t('settings.render_tokens.3') : t('settings.html_mu_per_day.1')), s.present || s.internal ? 'muted' : 'err'));
     if (!s.internal) {
-      const inp = document.createElement('input'); inp.type = 'password'; inp.autocomplete = 'off'; inp.placeholder = s.present ? t('settings.render_tokens.4') : t('settings.render_tokens.5'); inp.setAttribute('aria-label', s.name);
+      const inp = document.createElement('input'); inp.type = 'password'; inp.autocomplete = 'new-password'; inp.placeholder = s.present ? t('settings.render_tokens.4') : t('settings.render_tokens.5'); inp.setAttribute('aria-label', s.name);
       const save = el('button', t('settings.html_hub_link_box.2')); save.type = 'button';
       save.onclick = async () => { const r = await api('/v1/admin/secrets/' + s.name, { method: 'PUT', body: JSON.stringify({ value: inp.value.trim() }) });
         if (r.status !== 200) return setStatus('err', SEC_ERR[r.body.error] || r.body.error); inp.value = ''; setStatus('ok', t('settings.render_tokens.6')); loadSecrets(); };
@@ -1729,17 +1734,37 @@ $('bDelete').onclick = async () => {
   setStatus(r.status === 204 ? 'ok' : 'err', r.status === 204 ? t('settings.edit_bot.5') : (ADMIN_ERR[r.body.error] || r.body.error));
   if (r.status === 204) { editing = null; $('botEdit').hidden = true; await loadAdmin(); }
 };
-$('addBotId').oninput = () => { const id = $('addBotId').value.trim(); $('addHint').textContent = ''; };
-$('addPlatform').onchange = $('addBotId').oninput;
+// 봇 ID와 토큰만 넣으면 끝(2026-12-24 신산님). 이름·허용·언어 등은 기본값이고 "고급 설정"에서 고친다
+const TOKEN_FIELDS = { slack: ['App-Level Token (xapp-…)', 'Bot User OAuth Token (xoxb-…)'], line: ['Channel access token', 'Channel secret'], kakao: [] };
+$('addPlatform').onchange = () => $('addTokens').replaceChildren(...(TOKEN_FIELDS[$('addPlatform').value] || [t('settings.html_join_hub_only.2')]).map((label) => {
+  const i = el('input'); i.type = 'password'; i.autocomplete = 'new-password'; i.required = true; i.placeholder = label; i.setAttribute('aria-label', label); return i; }));
+$('addPlatform').onchange();
 $('botAdd').onsubmit = async (e) => {
   e.preventDefault();
-  const platform = $('addPlatform').value, botId = $('addBotId').value.trim();
+  const platform = $('addPlatform').value, botId = $('addBotId').value.trim().toLowerCase().replace(/[\s_]+/g, '-'); /* 대문자·빈칸은 저절로 고쳐 씀 */
   if (!/^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])$/.test(botId)) { setStatus('err', t('settings.edit_bot.6')); return; }
-  const r = await api('/v1/admin/bots/' + platform + '/' + encodeURIComponent(botId), { method: 'PUT', body: JSON.stringify({ name: botId }) });
-  if (r.status !== 200) { setStatus('err', ADMIN_ERR[r.body.error] || r.body.error); return; }
-  setStatus('ok', t('settings.edit_bot.7'));
-  $('addBotId').value = ''; $('addHint').textContent = ''; await loadAdmin(); editBot(platform, botId);
+  const values = [...$('addTokens').children].map((i) => i.value.trim());
+  if (platform === 'telegram' && !/^\d{5,}:[\w-]{30,}$/.test(values[0])) { setStatus('err', t('settings.edit_bot.8')); return $('addTokens').firstChild.focus(); }
+  const put = (path, body) => api(path, { method: 'PUT', body: JSON.stringify(body) });
+  // 이미 있는 봇이면 설정은 그대로 두고 토큰만 바꾼다
+  let r = bots.some((b) => b.platform === platform && b.botId === botId) ? { status: 200 } : await put('/v1/admin/bots/' + platform + '/' + encodeURIComponent(botId), { name: $('addBotId').value.trim() });
+  if (r.status === 200) {
+    const names = ((await api('/v1/admin/secrets')).body.names || []).filter((x) => x.platform === platform && x.botId === botId && !x.internal);
+    for (const [n, value] of values.entries()) if (r.status === 200 && names[n]) r = await put('/v1/admin/secrets/' + names[n].name, { value });
+  }
+  if (r.status !== 200) setStatus('err', ADMIN_ERR[r.body.error] || SEC_ERR[r.body.error] || r.body.error);
+  else { setStatus('ok', t('settings.edit_bot.7')); $('addBotId').value = ''; $('addPlatform').onchange(); }
+  await loadSecrets(); await loadAdmin(); editBot(platform, botId); if (r.status === 200) watchBot(platform, botId);
 };
+// 저장한 봇의 연결 결과를 기다린다. 되풀이해 묻지 않고, 상태가 바뀌는 순간 서버가 답한다
+async function watchBot(platform, botId) {
+  for (let rev = 0; ;) {
+    if (editing?.platform !== platform || editing.botId !== botId) return;
+    const r = await api('/v1/admin/bots?after=' + rev).catch(() => null); if (r?.status !== 200) await new Promise((ok) => setTimeout(ok, 1000)); else rev = r.body.statusRev; const b = r?.body?.bots?.find((x) => x.platform === platform && x.botId === botId);
+    if (r?.status === 200 && !b) return;
+    if (b && ['connected', 'error', 'duplicate_token', 'conflict', 'relay_off'].includes(b.status?.state)) return loadAdmin();
+  }
+}
 function editRole(id) {
   const q = roles.find((x) => x.roleId === id);
   $('rId').value = q?.roleId || ''; $('rId').readOnly = Boolean(q); $('rName').value = q?.name || ''; $('rDesc').value = q?.description || '';
@@ -1965,10 +1990,15 @@ const asState = (a) => {
   if (l.step === 'account' && asNeedKey()) return ['st-warn', t(asData.keyEntry ? 'assistants.ui.st_callkey' : 'assistants.ui.ask_admin')];
   return ['', t(`assistants.ui_step.${['account', 'register', 'credential', 'verify'].includes(l.step) ? l.step : 'register'}`)];
 };
+/* 비서 이름의 봇이 연결돼 있고 아직 방이 없으면 바로 열 수 있게. 첫 글을 쓰면 서버가 저절로 더한다 */
+function asBot(a) {
+  const b = bots.find((x) => x.platform === 'telegram' && x.botId === a.assistant && x.status?.state === 'connected' && x.status.username);
+  return b ? outLink(t('assistants.ui.bot_open', { name: a.name }), 'https://t.me/' + b.status.username.replace(/^@/, '')) : null;
+}
 function asRooms(a) {
   const l = a.link; const box = el('fieldset'); const lg = el('legend', t('assistants.ui.rooms')); lg.append(' ', tip(t('assistants.ui.rooms_tip'))); box.append(lg);
   const all = [...asData.rooms, ...l.rooms.filter((r) => !asData.rooms.some((x) => x.roomKey === r.roomKey))];
-  if (!all.length) { box.append(el('div', t('assistants.ui.rooms_none'), 'muted')); return box; }
+  if (!all.length) { box.append(asBot(a) || el('div', t('assistants.ui.rooms_none'), 'muted')); return box; }
   for (const r of all) {
     const lab = el('label', null, 'chk as-room'); const c = el('input'); c.type = 'checkbox'; c.checked = l.rooms.some((x) => x.roomKey === r.roomKey);
     c.onchange = () => { c.disabled = true; asDo('/' + l.linkId + '/rooms', { method: 'PUT', body: { roomKey: r.roomKey, on: c.checked } }, c.checked ? t('assistants.ui.room_added', { name: a.name }) : t('assistants.ui.room_removed', { name: a.name })).catch(() => { c.disabled = false; }); };
