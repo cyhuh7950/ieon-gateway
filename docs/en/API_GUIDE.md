@@ -29,7 +29,7 @@ Why it's split like this: AI answers can take tens of seconds or more, and the s
 
 ### 2-1. Turn on Ieon
 
-After installation (`pwsh scripts/install.ps1`, [walkthrough section 1](BEGINNER_GUIDE.md)), Ieon is on automatically. To get real answers, turn on AI replies (real runs) on this PC's screen. Press **Turn on and send** when you send your first question on the web, or turn it on with the **AI replies** switch at the top of the conversation (or "Turn on real runs" in **Settings → This PC**). Until it's turned on once from the web, API questions don't run either (while it's off, submitting and checking work, but the result ends as `failed` (`live_disabled`)). To ask a Claude session, keep that Claude channel session running.
+After installation (`pwsh scripts/install.ps1`, [walkthrough section 1](BEGINNER_GUIDE.md)), Ieon is on automatically. To get real answers, turn on AI replies (real runs) on this PC's screen. Press **Turn on and send** when you send your first question on the web, or turn it on with the **AI replies** switch at the top of the conversation (or "Turn on AI replies" in **Settings → This PC**). Until it's turned on once from the web, API questions don't run either (while it's off, submitting and checking work, but the result ends as `failed` (`live_disabled`)). To ask a Claude session, keep that Claude channel session running.
 
 ### 2-2. Get an API key for your program
 

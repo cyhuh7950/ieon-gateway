@@ -1282,8 +1282,6 @@ Who sees which tab:
 | **Advanced settings →** "Server Claude conversations" | When a hub engine cell is chosen, connects that cell's Claude conversations |
 | **Advanced settings → Antigravity · Grok allowlist** | Enter the engine, session ID, and work folder, then **Add to allowlist** |
 
-Where another message says "Real runs · Codex allowlist", it means "AI replies" and "Advanced settings" on this tab.
-
 #### My settings › Work
 
 - **How to open:** **Settings → Work**.
@@ -1619,7 +1617,7 @@ The status shown in the conversation list and header.
 | "Not sent because this conversation is open in the Codex app…" | The app is using an "Alternate" conversation | Close only that conversation in the Codex app and send again |
 | "Not run because that PC's default Codex model can't be used with the current sign-in (ChatGPT subscription)…" | That account can't use the PC's default model | Enter a usable model in "Codex model for Ieon" in **Settings → This PC (PC settings on a hub)** |
 | "That PC isn't connected…", "That PC didn't respond…" | The PC chosen on the hub is off | Turn on the PC and Ieon |
-| "On the hub screen, change it in Settings → PC settings → …" | You pressed the AI replies switch on a hub | Turn on "Turn on AI replies" in **Settings → PC settings** |
+| "On the hub screen, change it with …" | You pressed the AI replies switch on a hub | Turn on "Turn on AI replies" in **Settings → PC settings** |
 | The bot isn't connected because the token is not right | The messenger refused the token | Issue the token again and enter it |
 | "This screen can't create a Kakao skill URL…" | PC mode has no public address | Connect it on a hub |
 | "This assistant can't receive files yet." | Itmaru or the assistant doesn't accept files | Send text |

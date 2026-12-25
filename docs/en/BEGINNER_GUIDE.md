@@ -238,7 +238,7 @@ The channel preparation (connection settings and the internal key in `.local\c1`
   - Grok: the session ID from `grok sessions list`.
 
 **Connecting** (in PC mode on this PC's screen; in hub mode on the hub screen after choosing the PC)
-1. In **Settings → This PC (or PC settings) → Antigravity · Grok allowlist** (click to expand if collapsed), enter the engine and session ID (and work folder), then click **Add to allowlist**.
+1. In **Settings → This PC (or PC settings) → Advanced settings → Antigravity · Grok allowlist** (click to expand if collapsed), enter the engine and session ID (and work folder), then click **Add to allowlist**.
 2. In **Settings → Admin → Register conversations → Register manually**, register it with the engine set to "Antigravity conversation" or "Grok session" and the same session ID; it then appears in the conversation list.
 
 **When using it**
@@ -270,7 +270,7 @@ When you send your first question, an "AI will answer this question" confirmatio
 | Does turning it off stop questions already in progress? | Changing the switch **restarts** this PC's connector with the new setting. Questions being processed at that moment may end up with a result that can't be confirmed (a "Question needing review" card, Section 5). So **turn it off when nothing is processing.** Questions that hadn't started yet are not run, with "Real runs are off" |
 | Where do I change it? | **On any logged-in Ieon screen** (this PC, phone, Tailscale). Questions from messengers and your own programs are also answered only while this switch is on. It's on after installation |
 
-The same switch is also available as "Turn on real runs" in **Settings → This PC** (on the hub screen, choose the PC in **Settings → PC settings**).
+The same switch is also available as "Turn on AI replies" in **Settings → This PC** (on the hub screen, choose the PC in **Settings → PC settings**).
 
 ## 4-1. Choose which account to send with (optional, Codex, Claude, Antigravity)
 
@@ -346,7 +346,7 @@ Normally, questions sent by Ieon are **read-only**, so the AI can't edit files o
 
 **What you need**
 - It works in existing Codex and Antigravity conversations (ones you've connected). Not yet in Claude (on hold because read-only commands were confirmed to run without approval).
-- That conversation's **work folder**: in Settings → This PC (on the hub screen, PC settings) → allowlist, set a work folder for that conversation. Codex asks with an approval card every time it writes a file, and if it's outside the work folder, the card shows **"outside work folder"**. If a person allows it, writing outside the folder also runs. Claude can't read or write outside the attached folder. Internet access is blocked.
+- That conversation's **work folder**: in Settings → This PC (on the hub screen, PC settings) → Advanced settings, set a work folder for that conversation. Codex asks with an approval card every time it writes a file, and if it's outside the work folder, the card shows **"outside work folder"**. If a person allows it, writing outside the folder also runs. Claude can't read or write outside the attached folder. Internet access is blocked.
 
 **Turning it on**
 1. Select the conversation and check **Connection settings → Work mode → Turn on work mode** → confirm in the confirmation dialog.
