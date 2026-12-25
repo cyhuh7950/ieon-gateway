@@ -6,7 +6,7 @@
   "session_in_use": "Not sent because that session is in use elsewhere (app, terminal, or another run). Send it again when it's done.",
   "session_load_failed": "Not sent because that session couldn't be loaded (it won't be replaced with a new session). Check the session ID.",
   "engine_not_installed": "This engine's CLI isn't installed on that PC. Check the prerequisites in the manual.",
-  "work_dir_required": "Not sent because work mode only works for conversations with a work folder. Add a work folder in Settings → This PC → Allowlist, or turn off work mode.",
+  "work_dir_required": "Not sent because work mode only works for conversations with a work folder. Add a work folder in Settings → This PC (PC settings on a hub) → Advanced settings, or turn off work mode.",
   "work_dir_missing": "Not sent because this conversation's work folder doesn't exist on that PC.",
   "account_not_logged_in": "Not sent because the selected Ieon account isn't logged in. Log in at Settings → Account on the Ieon screen.",
   "member_limit": "You've used up today's question limit (set by the hub admin). You can send again at midnight Korea time.",
