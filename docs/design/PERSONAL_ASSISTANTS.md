@@ -2,6 +2,7 @@
 
 - 버전 v1.1 · 2026-12-22 · 작성: Claude Code
 - 근거: 신산님 2026-12-22 지시("ieon-gateway를 사용자 개인비서 연결·관리의 진입점으로 구현하라 …"), 잇마루 결정 89~91과 `Itmaru/docs/IEON_GATEWAY_P5_HANDOFF.md`
+- 이전 초안(기록용): [개인비서·작업 세션 연결 설계서 v0.1](../이어온_개인비서_작업세션_연결_설계서_v0.1.md) — 잇마루를 도입하기 전(2026-12-17)의 초기 설계. 지금 기준은 이 문서다.
 - 잇마루에 넘기는 API 계약: [ITMARU_API_CONTRACT](../handoff/ITMARU_API_CONTRACT.md)
 - 작업단위: [WORK_PLAN](../WORK_PLAN.md) "개인비서 연결(PA)" · 현황: [WORK_STATUS](../WORK_STATUS.md)
 
