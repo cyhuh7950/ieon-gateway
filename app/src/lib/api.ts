@@ -3,7 +3,7 @@ import { saveFile, type AFile } from "./files";
 export type Conn = { server: string; token: string; deviceId?: string };
 
 export class ApiError extends Error {
-  constructor(public status: number, public code: string) { super(code); }
+  constructor(public status: number, public code: string, public file?: string) { super(code); }
 }
 
 type Fetch = typeof fetch;
@@ -58,12 +58,13 @@ export type Conversation = {
   conversationId: string; label: string; engine: string; deviceOnline: boolean; busy: boolean;
   attention: number; staff?: Staff; workMode?: boolean; heldBy?: { requestId: string; status: string } | null;
   host?: { id: string; name: string };
+  takesFiles?: boolean; // F52-l: 비서 대화에만 — 파일을 받는 비서인지
 };
 export type Card = { kind: string; approvalId?: string; approvalKind?: string; summary?: string; cwd?: string; expiresAt?: string; requestId?: string; status?: string; errorCode?: string | null; engine?: string;
   n?: number | null; state?: string; agent?: string | null; exitCode?: number | null; // RC1: 승인 번호·상태(승인됨→실행 중→완료/실패/결과 불명)·AI 직원
   canStopWaiting?: boolean; // F52
   resume?: { verdict: string; sameSession: boolean; historyKept: boolean } }; // RC4: 확인 필요 질문의 그때·지금 세션
-export type Message = { requestId: string; question: string; answer: string; files?: AFile[] | null }; // F52-j: 비서가 만든 파일
+export type Message = { requestId: string; question: string; answer: string; files?: AFile[] | null; attached?: string[] }; // F52-j: 비서가 만든 파일
 export type RequestView = { requestId: string; status: string; errorCode: string | null; answer: string | null; waiting?: string | null; canStopWaiting?: boolean; reason?: string | null; files?: AFile[] | null }; // F52: 비서 앱 승인 대기·그만두기 가능·비서가 알린 이유
 // V2 OpenAI 음성
 export type VoiceConfig = { mode: "device" | "openai_turn" | "openai_live"; configured: boolean; live: boolean; turn: boolean; dictate?: boolean; reason: string | null; remainingSec: number; hubMode?: boolean };
@@ -92,8 +93,21 @@ export function client(conn: Conn, f: Fetch = fetch) {
     conversations: async (): Promise<{ conversations: Conversation[]; hubMode?: boolean }> => call("/v1/conversations"),
     cards: async (id: string): Promise<Card[]> => (await call(`/v1/conversations/${encodeURIComponent(id)}/cards`)).cards ?? [],
     messages: async (id: string): Promise<Message[]> => (await call(`/v1/conversations/${encodeURIComponent(id)}/messages`)).messages ?? [],
-    ask: async (id: string, question: string, key: string): Promise<string> =>
-      (await call(`/v1/conversations/${encodeURIComponent(id)}/requests`, { method: "POST", headers: { "idempotency-key": key }, body: JSON.stringify({ question }) })).requestId,
+    // F52-l: 비서에게 보낼 파일을 차례로 올리고 번호를 받는다. 하나라도 안 되면 멈춘다(아직 아무것도 보내지 않은 상태)
+    upload: async (id: string, files: File[]): Promise<string[]> => {
+      const ids: string[] = [];
+      for (const file of files) {
+        let res: Response;
+        try { res = await f(`${conn.server}/v1/conversations/${encodeURIComponent(id)}/files`, { method: "POST", headers: { authorization: "Bearer " + conn.token, "content-type": file.type || "application/octet-stream", "x-ieon-file": encodeURIComponent(file.name) }, body: file }); }
+        catch { throw new ApiError(0, "network", file.name); }
+        const b = await body(res);
+        if (res.status !== 201) throw new ApiError(res.status, b?.error ?? "file_send_failed", file.name);
+        ids.push(b.fileId);
+      }
+      return ids;
+    },
+    ask: async (id: string, question: string, key: string, files: string[] = []): Promise<string> =>
+      (await call(`/v1/conversations/${encodeURIComponent(id)}/requests`, { method: "POST", headers: { "idempotency-key": key }, body: JSON.stringify({ question, ...(files.length ? { files } : {}) }) })).requestId,
     request: async (requestId: string): Promise<RequestView> => call(`/v1/requests/${encodeURIComponent(requestId)}`),
     decide: async (approvalId: string, decision: "allow" | "deny" | "done" | "drop"): Promise<string> =>
       (await call(`/v1/approvals/${encodeURIComponent(approvalId)}`, { method: "POST", body: JSON.stringify({ decision }) })).status,
