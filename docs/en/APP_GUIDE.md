@@ -267,6 +267,12 @@ Press **⬇ file name** under the assistant's answer. On Android it is saved to 
 
 ☐ Check 8-6-1: the file is saved and opens.
 
+### 8-6-2. Send files to an assistant (from 0.1.12)
+
+In an assistant's conversation, press **📎** next to the message box, choose documents, pictures, audio or video, then press **Send**. You don't have to type anything. Press a chosen file's name to remove it. You can send up to 10 files, 20 MB in total, at a time. If the assistant can't take a file, nothing is sent and the app says why; your text and chosen files stay.
+
+☐ Check 8-6-2: the file names appear in your message and the assistant answers.
+
 ### 8-7. Phone notifications (Android, from 0.1.4)
 
 Even when the app is closed or sent to the home screen, "○○ replied / is waiting for approval / Couldn't send" arrives on the phone (question and answer content is not sent). They aren't shown while you're looking at the app.

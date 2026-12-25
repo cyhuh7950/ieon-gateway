@@ -75,13 +75,14 @@ export function CardView({ c, decide, review, quit, who }: { quit?: (id: string)
   return tv ? <div className="card info"><p>{tv}</p></div> : null;
 }
 
-export function Composer({ value, onChange, onSubmit, disabled, placeholder, left }: { value: string; onChange: (v: string) => void; onSubmit: () => void; disabled: boolean; placeholder: string; left?: React.ReactNode }) {
+export function Composer({ value, onChange, onSubmit, disabled, placeholder, left, ready }: { value: string; onChange: (v: string) => void; onSubmit: () => void; disabled: boolean; placeholder: string; left?: React.ReactNode; ready?: boolean }) {
+  const empty = !value.trim() && !ready; // ready: 글이 없어도 보낼 것(파일)이 있음
   return (
-    <form className="composer" onSubmit={(e) => { e.preventDefault(); if (!disabled && value.trim()) onSubmit(); }}>
+    <form className="composer" onSubmit={(e) => { e.preventDefault(); if (!disabled && !empty) onSubmit(); }}>
       {left}
       <textarea value={value} onChange={(e) => onChange(e.target.value)} placeholder={placeholder} rows={1} maxLength={8000}
         onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && window.matchMedia("(pointer: fine)").matches) { e.preventDefault(); (e.currentTarget.form as HTMLFormElement).requestSubmit(); } }} />
-      <button className="primary" disabled={disabled || !value.trim()}>{t('app.common.12')}</button>
+      <button className="primary" disabled={disabled || empty}>{t('app.common.12')}</button>
     </form>
   );
 }

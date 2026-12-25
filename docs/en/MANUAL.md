@@ -335,7 +335,8 @@ Tabs members see in Settings: **PC settings, Work, Account (My password), Messen
 **Send files to an assistant**
 
 - Telegram, Discord, Slack, LINE: just send a document, photo, voice message, or video in the chat you use with the assistant. Text is optional. In a group, write the assistant's name in the caption.
-- Ieon web: press **📎** next to the message box, drop files, or paste a picture, then press **Send**. Press a name to remove it. The app doesn't have this button yet.
+- Ieon web: press **📎** next to the message box, drop files, or paste a picture, then press **Send**. Press a name to remove it.
+- Ieon app (0.1.12 or later): press **📎** next to the message box, choose files, then press **Send**. Press a name to remove it.
 - Up to 20 MB and 10 files at a time. If the assistant can't receive that kind of file, nothing is sent and one line tells you. **Itmaru doesn't accept files yet, so for now you will see "This assistant can't receive files yet."** Once Itmaru does, you don't need to change anything in Ieon.
 - A Slack app made earlier needs `files:read` added, then a reinstall ([Messenger manual 6.7](MESSENGER_MANUAL.md)).
 
