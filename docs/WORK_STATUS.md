@@ -10,7 +10,7 @@
   - 저장소: 원격 브랜치는 `main`만 남음. 이 PC의 남은 브랜치 `claude/f52-person-keys`(`35082e7`, 내용은 #409와 같음)·`claude/f52-first-key`(`e3804b9`, 병합하지 않음 — 같은 문제는 #410으로 고침)와 작업 폴더를 지움. 배포 태그(`v0.0.1`, `app-v0.1.9`~`app-v0.1.12`)와 GitHub Releases는 남김.
   - 이 PC: 시험이 남긴 임시 폴더 138개와 앱을 만들 때 생긴 결과 폴더(옛 설치 파일 포함)를 지워 약 1GB를 비움. 최신 설치 파일은 `.local/apps`·허브·GitHub Releases에 있음.
   - 서버: 이어온 허브의 옛 이미지 11종(태그 18개)을 지우고 실행 중인 `ieun-hub:0.0.1`(=`8982817d968c`)만 남김. 배포용 임시 폴더 `~/deploy/ieon-*` 8개를 지우고 그 안의 데이터 백업은 `~/deploy/ieon-gateway/backups`로 모음. **그래서 아래 기록의 `ko.sh undo`·`before-…` 이미지로 되돌리기는 이제 쓸 수 없다.** 되돌리려면 저장소의 그 커밋으로 이미지를 다시 만들고 `backups`의 데이터를 쓴다.
-  - 남긴 것: 데이터 백업(서버 `backups` 89개 381MB, 이 PC `.local/backups` 9개 13MB), `ieon-relay`(`ieon-gateway.sinsan.kr`의 중계로 실행 중), 영상 재료 `.local/video`, 다른 프로젝트의 이미지·폴더.
+  - 남긴 것: 최근 데이터 백업 3개씩(서버 `backups` 14MB, 이 PC `.local/backups` 4MB — 셋 다 DB 검사 ok. 2026-12-25 신산님 "3개만 남겨"로 서버 86개·이 PC 6개를 지움, 아래 기록의 그 전 백업은 이제 없음), `ieon-relay`(`ieon-gateway.sinsan.kr`의 중계로 실행 중), 영상 재료 `.local/video`, 다른 프로젝트의 이미지·폴더.
 
 ## 이전 상태 (2026-12-22 인계부터)
 
