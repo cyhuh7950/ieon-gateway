@@ -275,20 +275,34 @@ export function createBridge(opts) {
     return ids;
   }
 
-  async function ask(m, conv, question, send, together = []) {
+  // 비서에게 가는 글은 받은 순서대로 접수한다: 앞 글의 파일을 받아 오는 동안 온 글이 먼저 가지 않게
+  const lines = new Map();
+  async function inOrder(key, fn) {
+    const run = (lines.get(key) ?? Promise.resolve()).then(fn); const tail = run.catch(() => {}); lines.set(key, tail);
+    try { return await run; } finally { if (lines.get(key) === tail) lines.delete(key); }
+  }
+  async function submit(m, conv, question, together) {
     let files = [];
-    if (m.files?.length && conv.engine === 'itmaru_a2a') { try { files = await putFiles(m, conv); } catch (e) { if (!e.say) throw e; return safeSend(m, send, e.say); } }
-    const r = await opts.api({
+    if (m.files?.length && conv.engine === 'itmaru_a2a') { try { files = await putFiles(m, conv); } catch (e) { if (!e.say) throw e; return { say: e.say }; } }
+    return opts.api({
       method: 'POST', path: `/v1/conversations/${conv.conversationId}/requests`,
       headers: { 'idempotency-key': idemKey(m) }, body: { question, ...(files.length ? { files } : {}), ...(together.length ? { with: together.map((c) => c.conversationId) } : {}) },
     });
-    const asst = conv.engine === 'itmaru_a2a'; const requestId = r.body?.requestId;
+  }
+
+  async function ask(m, conv, question, send, together = []) {
+    const asst = conv.engine === 'itmaru_a2a';
+    const r = await (asst ? inOrder(`${roomKey(m)} ${conv.conversationId}`, () => submit(m, conv, question, together)) : submit(m, conv, question, together));
+    if (r.say) return safeSend(m, send, r.say);
+    const requestId = r.body?.requestId;
     // 비서의 끝난 답은 장부를 거쳐 한 번만
     const finish = (text) => (asst ? deliverOnce(requestId, async () => { const ok = await safeSend(m, send, text); return { ok, sent: 0 }; }) : safeSend(m, send, text));
     if (r.status !== 202) return safeSend(m, send, `[${conv.label}] ${ERR(r.body?.error)}`);
-    lastAnswer.set(roomKey(m), { requestId: r.body.requestId, label: conv.label, delivered: null, askedBy: String(m.userId), conversationId: conv.conversationId, assistant: asst });
+    // /stop·/last·/그만두기가 가리키는 것은 지금 하고 있는 일이다. 차례를 기다리는 글은 시작할 때 바뀐다
+    const current = () => lastAnswer.set(roomKey(m), { requestId: r.body.requestId, label: conv.label, delivered: null, askedBy: String(m.userId), conversationId: conv.conversationId, assistant: asst });
+    let inLine = r.body.waitingTurn === true; if (!inLine) current();
     // 메신저에는 질문과 답만 남긴다(2026-12-24 신산님): 접수·예상 시간·하는 중 같은 참고 글은 보내지 않고, 답이 올 수 없을 때만 한 줄
-    const started = Date.now();
+    let started = Date.now();
     const announced = new Set();
     const told = new Set(); // 실행 결과를 알린 승인(RC1)
     let noticed = false; let offered = false; // F52: 비서가 취소를 거절해 그만 기다릴지 물었나
@@ -300,6 +314,7 @@ export function createBridge(opts) {
       if (!held) await new Promise((ok) => setTimeout(ok, gap));
       const s = (await opts.api({ method: 'GET', path: `/v1/requests/${r.body.requestId}`, headers: { prefer: `wait=${gap / 1000}` } })).body;
       held = s?.waited === true;
+      if (inLine && ['dispatching', 'running', 'completed'].includes(s?.status)) { inLine = false; started = Date.now(); current(); }
       // W2: 처리 중 승인 요청이 오면 이 대화방에 알리고 /허용 n · /거부 n 으로 받는다(이번 한 번만, 주인만)
       // RC1: 허용한 뒤의 실제 실행 결과(완료·실패·결과 불명)도 같은 대화방에 한 번 알린다. 차례가 끝난 직후에도 한 번 더 본다.
       if ((conv.workMode || asst) && (['running', 'dispatching'].includes(s.status) || announced.size > told.size)) {
@@ -482,6 +497,10 @@ export function createBridge(opts) {
       if (!la.assistant && la.askedBy !== String(m.userId) && !isOwner(m)) return send(t('messenger.stop.not_allowed')); // 비서의 일은 서버가 가린다
       const r = await opts.api({ method: 'POST', path: `/v1/requests/${la.requestId}/stop` });
       if (la.assistant && r.status === 404) return send(t('messenger.stop.not_allowed'));
+      if (r.body?.dropped) {
+        await send(t('messenger.stop.line', { label: la.label, n: r.body.dropped }));
+        if (r.body.error === 'not_running') return; // 하던 일은 이미 끝나 있었다
+      }
       if (r.status === 200) return send(t('messenger.stop.cancelled', { label: la.label }));
       if (r.status === 202) return send(t('messenger.stop.stopping', { label: la.label }));
       if (r.body?.error === 'stop_waiting_offered') return send(t('messenger.stop.offer', { label: la.label, giveup: al().giveup }));

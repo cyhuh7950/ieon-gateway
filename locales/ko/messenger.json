@@ -97,6 +97,7 @@
   "stop.none": "멈출 질문이 없음(이 대화방에서 이번에 받은 질문이 없음)",
   "stop.not_allowed": "그 질문을 보낸 사람이나 주인만 멈출 수 있어요",
   "stop.cancelled": "[{label}] 중지됨 — 아직 시작 전이라 바로 취소했어요",
+  "stop.line": "[{label}] 기다리던 글 {n}개도 보내지 않아요",
   "stop.stopping": "[{label}] 멈추는 중 — 엔진이 멈춘 것을 확인하면 \"중지됨\"으로 알려요",
   "stop.offer": "[{label}] 비서가 계속 처리할 수 있습니다. 기다리기를 그만둘까요? /{giveup}",
   "stop.unsupported": "[{label}] 이 세션(사람이 띄운 Claude 창)은 실행 중에 여기서 멈출 수 없어요 — 원래 창에서 멈추세요",
