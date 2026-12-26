@@ -52,6 +52,17 @@ export function createAssistantStore(db, { tx }) {
     if (!db.prepare(`PRAGMA table_info(${table})`).all().some((c) => c.name === col)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${col} TEXT`);
   }
   const now = () => new Date().toISOString();
+  // 차례를 기다리는 의뢰: 접수했지만 그 대화의 자리(locks)를 아직 얻지 못한 것(이름 r로 쓴다)
+  const IN_LINE = "r.status = 'queued' AND NOT EXISTS (SELECT 1 FROM locks k WHERE k.holder_request_id = r.request_id)";
+  // 방에서 온 기다리던 글을 보내지 않게 한다. 방에 따로 알리지 않는다
+  const dropLine = (where, ...args) => {
+    const ids = db.prepare(`SELECT r.request_id FROM requests r JOIN assistant_deliveries d ON d.request_id = r.request_id WHERE ${IN_LINE} AND ${where}`).all(...args).map((r) => r.request_id);
+    for (const id of ids) {
+      db.prepare("UPDATE requests SET status = 'cancelled', error_code = 'line_dropped', updated_at = ? WHERE request_id = ?").run(now(), id);
+      db.prepare("UPDATE assistant_deliveries SET state = 'dropped' WHERE request_id = ? AND state = 'pending'").run(id);
+    }
+    return ids;
+  };
   // 전 판(ee57658)의 저절로 더한 기록(assistant.autoRooms, 최근 500개만 남음)에서 사람이 뺀 방을 한 번 옮긴다: 더한 적이 있는데 지금은 없는 방
   if (firstOffs && db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'settings'").get()) {
     const old = db.prepare("SELECT value FROM settings WHERE key = 'assistant.autoRooms'").get(); let marks = []; try { marks = JSON.parse(old?.value ?? '[]'); } catch { /* 읽을 수 없으면 옮길 것이 없다 */ }
@@ -138,6 +149,7 @@ export function createAssistantStore(db, { tx }) {
     // 봇을 지우면 그 봇의 방에 준 권한도 지운다(같은 ID로 다시 만들어도 되살아나지 않게)
     dropBotRooms(platform, botId) {
       const prefix = `${platform}:${botId}:`;
+      dropLine('substr(d.room_key, 1, ?) = ?', prefix.length, prefix);
       db.prepare("UPDATE assistant_deliveries SET state = 'dropped' WHERE state = 'pending' AND substr(room_key, 1, ?) = ?").run(prefix.length, prefix);
       for (const t of ['assistant_rooms', 'messenger_rooms', 'assistant_guests', 'assistant_room_people', 'assistant_room_offs']) db.prepare(`DELETE FROM ${t} WHERE substr(room_key, 1, ?) = ?`).run(prefix.length, prefix);
     },
@@ -196,7 +208,10 @@ export function createAssistantStore(db, { tx }) {
     guests(roomKey, linkId) { return db.prepare('SELECT sender_id FROM assistant_guests WHERE room_key = ? AND link_id = ? ORDER BY created_at').all(roomKey, linkId).map((r) => r.sender_id); },
     setGuest(roomKey, linkId, senderId, on) {
       if (on) db.prepare('INSERT OR IGNORE INTO assistant_guests (room_key, link_id, sender_id, created_at) VALUES (?, ?, ?, ?)').run(roomKey, linkId, senderId, now());
-      else db.prepare('DELETE FROM assistant_guests WHERE room_key = ? AND link_id = ? AND sender_id = ?').run(roomKey, linkId, senderId);
+      else {
+        db.prepare('DELETE FROM assistant_guests WHERE room_key = ? AND link_id = ? AND sender_id = ?').run(roomKey, linkId, senderId);
+        dropLine('d.room_key = ? AND EXISTS (SELECT 1 FROM assistant_tasks q WHERE q.request_id = r.request_id AND q.link_id = ? AND q.asked_by = ?)', roomKey, linkId, senderId);
+      }
     },
     sawPerson(roomKey, senderId, name = null) { db.prepare('INSERT INTO assistant_room_people (room_key, sender_id, name, last_at) VALUES (?, ?, ?, ?) ON CONFLICT (room_key, sender_id) DO UPDATE SET name = COALESCE(excluded.name, name), last_at = excluded.last_at').run(roomKey, senderId, name, now()); },
     // 이 메신저에서 본 그 사람의 이름. 번호의 뜻이 메신저마다 다르므로 같은 메신저 안에서만 찾는다
@@ -226,11 +241,18 @@ export function createAssistantStore(db, { tx }) {
     setRoomFiles(linkId, roomKey, on) { return db.prepare('UPDATE assistant_rooms SET files = ? WHERE link_id = ? AND room_key = ?').run(on ? '1' : '0', linkId, roomKey).changes === 1; },
     removeRoom(linkId, roomKey) {
       return tx(() => {
+        dropLine('d.room_key = ? AND r.conversation_id IN (SELECT conversation_id FROM assistant_convs WHERE link_id = ?)', roomKey, linkId);
         db.prepare(`UPDATE assistant_deliveries SET state = 'dropped' WHERE state = 'pending' AND room_key = ? AND ${ofLink}`).run(roomKey, linkId);
         db.prepare('DELETE FROM assistant_guests WHERE link_id = ? AND room_key = ?').run(linkId, roomKey);
         return db.prepare('DELETE FROM assistant_rooms WHERE link_id = ? AND room_key = ?').run(linkId, roomKey).changes === 1;
       });
     },
+
+    // --- 차례 기다리기(답하는 동안 메신저에서 이어 보낸 글) ---
+    line(conversationId) { return db.prepare(`SELECT r.request_id FROM requests r WHERE r.conversation_id = ? AND ${IN_LINE} ORDER BY r.rowid`).all(conversationId).map((r) => r.request_id); },
+    inLine(requestId) { return Boolean(db.prepare(`SELECT 1 FROM requests r WHERE r.request_id = ? AND ${IN_LINE}`).get(requestId)); },
+    // 이 방에서 온 기다리는 글을 모두 보내지 않는다(/stop). 개수를 돌려준다
+    dropRoomLine(conversationId, roomKey, except) { return tx(() => dropLine('r.conversation_id = ? AND d.room_key = ? AND r.request_id != ?', conversationId, roomKey, except)).length; },
 
     // --- 질문 ↔ 잇마루 업무 ---
     addTask({ requestId, linkId, conversationId, participants = [], askedBy = null }) {
@@ -390,7 +412,8 @@ export function createAssistantStore(db, { tx }) {
         WHERE d.state = 'pending' AND d.notice_state = 'pending' AND k.waiting = 'approval' AND r.status IN ('dispatching', 'running') AND substr(d.room_key, 1, ?) = ? AND d.touched_at <= ? ORDER BY d.created_at LIMIT 20`)
         .all(prefix.length, prefix, Date.now() - leaseMs).map((r) => ({ requestId: r.request_id, roomKey: r.room_key }));
     },
-    lastDelivery: (roomKey) => db.prepare('SELECT request_id AS requestId, conversation_id AS conversationId FROM assistant_deliveries WHERE room_key = ? ORDER BY rowid DESC LIMIT 1').get(roomKey) ?? null,
+    // 이 방의 마지막 의뢰. 아직 차례를 기다리는 것보다 하고 있는 일이 먼저다
+    lastDelivery: (roomKey) => db.prepare(`SELECT d.request_id AS requestId, d.conversation_id AS conversationId FROM assistant_deliveries d LEFT JOIN requests r ON r.request_id = d.request_id WHERE d.room_key = ? ORDER BY COALESCE(${IN_LINE}, 0), d.rowid DESC LIMIT 1`).get(roomKey) ?? null,
     markDelivery(requestId, prefix, state) {
       const d = S.delivery(requestId);
       if (!d || !d.roomKey.startsWith(prefix)) return { http: 404, code: 'not_found' };

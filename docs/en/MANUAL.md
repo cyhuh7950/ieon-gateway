@@ -859,7 +859,7 @@ Everyone in the group can see the answers.
 
 Up to 10 files and 20 MB in total at a time. Text is optional. Press a file's name to remove it. You can't send files from KakaoTalk.
 
-**Itmaru doesn't accept files yet, so for now you see "This assistant can't receive files yet."** Once Itmaru does, you don't need to change anything in Ieon.
+**You can send a file first and then type your question.** In a messenger, messages and files you send while the assistant is answering wait their turn and go in order ([18-6](#18-6-approvals-waiting-disconnecting)). If the assistant doesn't take that type of file, one line tells you.
 
 #### 18-5. Get files an assistant made
 
@@ -875,6 +875,7 @@ You can get files only while Itmaru keeps them (usually 7 days). For a Slack app
 #### 18-6. Approvals, waiting, disconnecting
 
 - **Approvals:** answer with the card on the web or `/allow number` in the messenger. If it says "Please approve in the assistant's app", approve there. It then continues and tells you the result.
+- **Writing more while you wait (messengers):** you can keep sending while the assistant is answering. Each message goes once, in order, after the previous answer. Up to 10 can wait. If the result of the previous message is unknown, the waiting ones are not sent and you are told. `/stop` stops the current work and every message waiting in that chat. In the Ieon web and app, you can send after the answer arrives.
 - **When it takes long:** leave it and the answer comes when it is done. To ask for something else first, use **Stop waiting** (`/giveup` in a messenger). The assistant may keep working, and you are not told about a late answer.
 - **Disconnecting:** press **Disconnect** in the assistant's row. It leaves every chat and its conversation history in Ieon is deleted. The conversation in the assistant's app stays. The Itmaru key stays in Itmaru, so delete it there if you no longer need it.
 
@@ -1620,7 +1621,8 @@ The status shown in the conversation list and header.
 | "On the hub screen, change it with …" | You pressed the AI replies switch on a hub | Turn on "Turn on AI replies" in **Settings → PC settings** |
 | The bot isn't connected because the token is not right | The messenger refused the token | Issue the token again and enter it |
 | "This screen can't create a Kakao skill URL…" | PC mode has no public address | Connect it on a hub |
-| "This assistant can't receive files yet." | Itmaru or the assistant doesn't accept files | Send text |
+| "This assistant can't receive files yet." | That assistant doesn't accept files | Send text |
+| "Not sent: the result of your previous message is unknown…" | Ieon can't tell whether the assistant finished the previous message | Check the previous message, then send this again |
 | "…: no longer stored. Get it in the assistant app." | The file's storage period is over | Get it in the assistant's app |
 | "This browser doesn't support voice input…" | The browser has no voice feature | Open it in Chrome, Edge, or Safari, or add an OpenAI key |
 | "Notifications for this site are blocked in your browser…" | Notifications are blocked | Allow them from the lock icon left of the address bar |
@@ -1645,6 +1647,7 @@ The status shown in the conversation list and header.
 | When | What | How |
 | --- | --- | --- |
 | 2026-12-25 | The screen names and buttons in this manual | Ran test PC-mode and hub servers and compared the conversation screen, every settings tab, create admin, login, sign-up request, and waiting for approval. The Ieon App screens were compared with the text in the app's source |
+| 2026-12-26 | Sending a PNG to the real Dots from Telegram | Dots received it, opened it, and answered with its size. Whether it reads the picture's content correctly was not checked |
 | 2026-12-25 | Real Dots in a Telegram 1:1 chat | One request returned a text answer and two attached files |
 | 2026-11-23 | The flow from installation to asking | Pressed through sign-up, PC connection link, new session, room, role, and external program key with a test hub, test PC, and test accounts |
 | 2026-11-23 | Real AI answers | With Codex on a test PC: the first question, **Stop**, **Allow** and **Deny** in work mode, calling and handing off in a room |
@@ -1653,7 +1656,7 @@ The status shown in the conversation list and header.
 
 | Item | Why |
 | --- | --- |
-| Sending files to an assistant | Itmaru doesn't accept files yet |
+| Sending files other than PNG, and messages sent while the assistant is answering | Not tried with a real assistant yet (checked with a test assistant) |
 | Dots in a group, approvals, long-running answers | Not tried with a real assistant yet (checked with a test assistant) |
 | Duet, Pickle, Muse, Bird | Not registered in Itmaru yet |
 | Getting an assistant's files in Discord and Slack | Not tried with real bots yet |

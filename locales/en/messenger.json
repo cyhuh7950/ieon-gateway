@@ -97,6 +97,7 @@
   "stop.none": "Nothing to stop (no question received in this chat this time)",
   "stop.not_allowed": "Only the person who sent that question or the owner can stop it",
   "stop.cancelled": "[{label}] Stopped — it hadn't started yet, so it was canceled right away",
+  "stop.line": "[{label}] Messages waiting their turn, also not sent: {n}",
   "stop.stopping": "[{label}] Stopping — you'll be told \"Stopped\" once the engine is confirmed stopped",
   "stop.offer": "[{label}] The assistant may keep working on this. Stop waiting for it? /{giveup}",
   "stop.unsupported": "[{label}] This session (a Claude window opened by a person) can't be stopped from here while running — stop it in the original window",

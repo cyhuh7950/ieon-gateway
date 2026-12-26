@@ -567,12 +567,12 @@ export function createApp(config) {
     if (ml) { const used = store.userQuestionsSince(principal.userId, kstDayStart()); if (used >= ml) { process.stderr.write(JSON.stringify({ ch: 'server', event: 'member_limit' }) + '\n'); return { status: 429, body: { error: 'member_limit', limit: ml, used } }; } }
     const over = accountOver(conv);
     if (over) { process.stderr.write(JSON.stringify({ ch: 'server', event: 'account_limit', reason: over.reason }) + '\n'); return { status: 429, body: { error: 'account_limit_reached', reason: over.reason, usage: over.usage, limit: over.limit } }; }
-    const r = store.submit(principal, conv.conversationId, key, { question, ...(participants.length ? { with: participants } : {}), ...(files.length ? { files: files.map((f) => [f.name, f.type, f.sha256]) } : {}) }, { accountKey: accountKeyOf(conv) });
+    const r = store.submit(principal, conv.conversationId, key, { question, ...(participants.length ? { with: participants } : {}), ...(files.length ? { files: files.map((f) => [f.name, f.type, f.sha256]) } : {}) }, { accountKey: accountKeyOf(conv), line: Boolean(principal.bot && principal.room) });
     if (r.http === 202 && files.length) store.assistants.bindUploads(r.requestId, files.map((f) => f.fileId), alone);
     if (r.http === 202 && isAssistant(conv)) assistants.accepted(r.requestId, conv.conversationId, { participants, room: principal.room ?? null, askedBy: conv.guest ? principal.sender : null });
     if (r.http === 202) notify(conv.conversationId, { type: 'request', requestId: r.requestId, status: 'queued' });
     const web = config.publicUrl ?? store.getSetting('web_url')?.value ?? null; // RC3: 작업 열기 링크(공개 주소를 알 때만)
-    return r.http === 202 ? { status: 202, body: { requestId: r.requestId, ...(isAssistant(conv) && !participants.length ? assistants.expected(conv.hostId) : {}), ...(web ? { taskUrl: `${web}/#task=${r.requestId}` } : {}) } } : { status: r.http, body: { error: r.code } };
+    return r.http === 202 ? { status: 202, body: { requestId: r.requestId, ...(isAssistant(conv) && store.assistants.inLine(r.requestId) ? { waitingTurn: true } : {}), ...(isAssistant(conv) && !participants.length ? assistants.expected(conv.hostId) : {}), ...(web ? { taskUrl: `${web}/#task=${r.requestId}` } : {}) } } : { status: r.http, body: { error: r.code } };
   };
   // W3 예약 작업 실행기(설계 WORK_AND_VOICE A4): 때가 된 예약을 주인 이름(웹 앱)으로 보낸다. 같은 회차는 같은 접수 키라 서버를 다시 켜도 두 번 가지 않음.
   // 결과 불명·권한 확인 대기가 남아 있으면 멈춤(사람이 다시 켜야 함), 작업 모드 대화·하루 한도·보낼 수 없는 상태는 그 회차를 건너뜀(자동 재전송 없음).
@@ -1965,14 +1965,15 @@ export function createApp(config) {
       // RC2: 그 요청만 멈추기(웹·앱·메신저 공통). 대기 중 → 바로 취소(200), 실행 중 → 멈추는 중(202, 연결부가 멈춘 뒤 중지됨)
       m = path.match(/^\/v1\/requests\/([\w-]+)\/stop$/);
       if (req.method === 'POST' && m) {
+        const line = store.dropLine(principal, m[1]); const dropped = line ? { dropped: line } : {}; // 메신저의 /stop: 기다리던 글부터 거두어 다음 차례로 넘어가지 않게
         const r = store.stopRequest(principal, m[1]);
         if (r.http === 200 || r.http === 202) {
           process.stderr.write(JSON.stringify({ ch: 'server', event: 'request_stop', status: r.status }) + '\n');
           assistants.poke(m[1]);
           notify(store.requestConversation(m[1]), { type: 'request', requestId: m[1], status: r.status });
-          return json(res, r.http, { requestId: m[1], status: r.status });
+          return json(res, r.http, { requestId: m[1], status: r.status, ...dropped });
         }
-        return json(res, r.http, { error: r.code, ...(r.status ? { status: r.status } : {}) });
+        return json(res, r.http, { error: r.code, ...(r.status ? { status: r.status } : {}), ...dropped });
       }
       // F52: 비서의 답을 그만 기다리기(대화를 다시 연다)
       m = path.match(/^\/v1\/requests\/([\w-]+)\/stop-waiting$/);

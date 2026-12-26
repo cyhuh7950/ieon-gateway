@@ -442,7 +442,7 @@ export function createAssistants({ store, secrets, url: defaultUrl = DEFAULT_ITM
   const report = (l, requestId, outcome) => {
     alive();
     const r = store.report(l.hostId, requestId, outcome);
-    if (r) { notify(store.requestConversation(requestId), { type: 'request', requestId, status: r.status }); log({ event: 'assistant_request', status: r.status, ...(r.errorCode ? { code: r.errorCode } : {}) }); }
+    if (r) { setImmediate(tick); notify(store.requestConversation(requestId), { type: 'request', requestId, status: r.status }); log({ event: 'assistant_request', status: r.status, ...(r.errorCode ? { code: r.errorCode } : {}) }); }
   };
   const failed = (l, id, errorCode) => report(l, id, { status: 'failed', errorCode });
   const unknown = (l, id, errorCode) => report(l, id, { status: 'unknown', errorCode });
@@ -782,10 +782,12 @@ export function createAssistants({ store, secrets, url: defaultUrl = DEFAULT_ITM
     for (const l of A.links()) {
       if (waits(l)) catalog(l.userId);
       if (l.state !== 'failed' && l.nextAt <= now) once(`link:${l.linkId}`, () => advance(l.linkId));
+      if (l.state !== 'removing' && !available(l)) store.failQueued(l.hostId, 'assistant_not_ready');
       if (l.state === 'removing' || !cred(l.userId)) continue;
       if (available(l)) for (let job = store.claim(l.hostId); job; job = store.claim(l.hostId)) { const j = job; once(`req:${j.requestId}`, () => runJob(l, j)); }
       if (tokenOf(l)) for (const id of A.toReconcile(l.linkId)) if ((nextReconcile.get(id)?.at ?? 0) <= now) once(`req:${id}`, () => recover(id));
     }
+    for (const m of store.takeMoved()) notify(m.conversationId, { type: 'request', requestId: m.requestId, status: m.status });
     // 짝을 끊을 때 잇마루에 닿지 않았던 열쇠: 닿을 때까지 무효로 만들기를 다시 한다
     for (const o of orphans.list()) if (o.at <= now) once(`orphan:${o.id}`, () => dropOrphan(o));
   }

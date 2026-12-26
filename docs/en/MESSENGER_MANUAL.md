@@ -161,7 +161,7 @@ Like Kakao, LINE works by **LINE sending webhooks to our public address**, so a 
 | (no in-between notices) | Messengers show only questions and answers. Receipt, expected time, still-working and key notices are not sent; you are told only when an answer cannot come (failed, unknown result, expired) or when approval is needed |
 | `/allow n` · `/deny n` | Answer a work mode approval request (owner only; on Korean bots also `/허용 n` · `/거부 n`) |
 | `/done n` · `/drop n` | Record a task handed to a human (a work mode "human task") as Done by me or Won't do (owner only; on Korean bots also `/처리 n` · `/중단 n`) |
-| `/stop` (Korean bots also `/중지`) | Stop only the last question in this chat room (asker or owner only). If not started yet, it stops immediately; if running, it reports "Stopped" after confirming it stopped. For a Claude window (channel), stop it in the original window while running |
+| `/stop` (Korean bots also `/중지`) | Stop only the last question in this chat room (asker or owner only). If not started yet, it stops immediately; if running, it reports "Stopped" after confirming it stopped. For a Claude window (channel), stop it in the original window while running. In an assistant's chat it stops the current work and every message waiting its turn |
 | `/new codex|claude|antigravity <name>` | Create a new session and connect this chat room to it (when the new session feature is on, 6.4 — Antigravity when installed on that PC) |
 | `/sleep`·`/archived`·`/restore`·`/close`·`/limits` | New session sleep, archive list, restore, delete, limits (6.4) |
 | `/help` | Command list |

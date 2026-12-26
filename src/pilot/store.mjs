@@ -76,6 +76,7 @@ const hash = (payload) => createHash('sha256').update(JSON.stringify(payload)).d
 
 export const CONNECT_MODES = Object.freeze(['alternate', 'shared_server', 'warm']); // warm: 빠른 응답(미리 띄워 두기, 2026-11-23)
 const NEEDS_REVIEW = new Set([STATUS.unknown, STATUS.approvalRequired]);
+const MAX_LINE = 10; // 비서 대화 하나에서 차례를 기다릴 수 있는 글 수
 // W3: 예약 한 줄을 화면·실행기용 모양으로
 const scheduleView = (r) => ({ scheduleId: r.schedule_id, ownerUserId: r.owner_user_id, conversationId: r.conversation_id, question: r.question, kind: r.kind,
   spec: JSON.parse(r.spec), tz: r.tz, maxPerDay: r.max_per_day, enabled: r.enabled === 1, pausedReason: r.paused_reason ?? null, lastRunAt: r.last_run_at ?? null,
@@ -253,8 +254,25 @@ export function openStore(path) {
     tx(() => {
       db.prepare('UPDATE requests SET status = ?, receipt = ?, answer = ?, error_code = ?, error_http = ?, updated_at = ? WHERE request_id = ?')
         .run(status, f.receipt, f.answer, f.error_code, f.error_http, new Date().toISOString(), row.request_id);
-      if (RELEASING.has(status)) db.prepare('DELETE FROM locks WHERE holder_request_id = ?').run(row.request_id);
+      const freed = RELEASING.has(status) && db.prepare('DELETE FROM locks WHERE holder_request_id = ?').run(row.request_id).changes > 0;
+      if (freed || NEEDS_REVIEW.has(status)) moveLine(row, status, f.error_code, freed);
     });
+  }
+  // 비서 대화에서 차례를 기다리던 글(2026-12-26 신산님 "고치기"): 앞의 일이 끝나면 자리를 바로 넘긴다(그 사이 다른 글이 끼어들지 않게).
+  // 앞의 일이 어떻게 됐는지 모르면 넘기지 않고 "보내지 않음"으로 끝낸다. 바뀐 것은 takeMoved로 화면·메신저에 알린다.
+  const moved = [];
+  function moveLine(row, status, errorCode, freed) {
+    const line = assistants.line(row.conversation_id); if (!line.length) return;
+    if (NEEDS_REVIEW.has(status) || errorCode === 'assistant_wait_expired') { failLine(line, 'previous_unknown'); return; }
+    const b = binding(row.conversation_id);
+    if (freed && b) db.prepare('INSERT INTO locks (session_key, holder_request_id) VALUES (?, ?)').run(sessionKey(b), line[0]);
+  }
+  const failLine = (ids, code) => endLine(ids, STATUS.failed, code);
+  function endLine(ids, status, code) {
+    for (const id of ids) {
+      db.prepare("UPDATE requests SET status = ?, error_code = ?, updated_at = ? WHERE request_id = ? AND status = 'queued'").run(status, code, new Date().toISOString(), id);
+      moved.push(id);
+    }
   }
 
   // F52: 이 비서 의뢰의 답을 그만 기다릴 수 있나 — 멈출 길이 없거나(취소 미지원·거절) 결과를 모를 때만
@@ -286,6 +304,7 @@ export function openStore(path) {
   // 재시작 시 전송 가능성이 있는 요청은 완료를 증명할 수 없으므로 unknown으로 격리한다.
   // 규칙 점검 3(2026-11-18 신산님): 표시(server_restarted)를 남겨, 연결부가 엔진 차례의 실제 결과를 나중에 보내면 그 결과로 자동 정리한다(공식 결과만, 짐작 없음).
   db.prepare("UPDATE requests SET status = 'unknown', error_code = COALESCE(error_code, 'server_restarted') WHERE status IN ('dispatching', 'running')").run();
+  for (const r of db.prepare("SELECT r.conversation_id AS id FROM locks l JOIN requests r ON r.request_id = l.holder_request_id WHERE r.status IN ('unknown', 'approval_required')").all()) failLine(assistants.line(r.id), 'previous_unknown');
 
   return {
     // server.json의 기존 세션 등록(출처 file). 서버를 켤 때마다 다시 쓴다(파일이 정본).
@@ -334,7 +353,8 @@ export function openStore(path) {
     },
 
     assistants,
-    submit(principal, conversationId, key, payload, { prefix = null, roomId = null, accountKey = null } = {}) {
+    // line: 비서가 앞의 글에 답하는 중이면 거절하지 않고 차례를 기다리게 한다(메신저에서 온 비서 의뢰만)
+    submit(principal, conversationId, key, payload, { prefix = null, roomId = null, accountKey = null, line = false } = {}) {
       const b = binding(conversationId);
       if (!canAccess(principal, b) && !isGuest(principal, b)) return { http: 404, code: 'not_found' };
       // 새 세션은 첫 질문 때 연결부가 엔진 세션을 만든다(Codex N1, Claude N2: 채널이 아닌 claude_cli 엔진).
@@ -350,11 +370,11 @@ export function openStore(path) {
             : { http: 409, code: 'idempotency_conflict' };
         }
         const lockKey = sessionKey(b);
-        if (db.prepare('SELECT 1 FROM locks WHERE session_key = ?').get(lockKey)) {
-          return { http: 409, code: 'conversation_busy' };
-        }
-        if (perHost) {
-          const n = db.prepare("SELECT COUNT(*) AS n FROM requests WHERE status IN ('queued', 'dispatching', 'running') AND json_extract(snap, '$.hostId') = ?").get(b.hostId).n;
+        const holder = db.prepare('SELECT r.status FROM locks l LEFT JOIN requests r ON r.request_id = l.holder_request_id WHERE l.session_key = ?').get(lockKey);
+        if (holder && (!line || b.engine !== ASSISTANT_ENGINE || NEEDS_REVIEW.has(holder.status))) return { http: 409, code: 'conversation_busy' };
+        if (holder && assistants.line(conversationId).length >= MAX_LINE) return { http: 409, code: 'line_full' };
+        if (perHost && !holder) { // 차례를 기다리는 글은 세지 않는다(그 대화의 자리 하나로 이미 셈)
+          const n = db.prepare("SELECT COUNT(*) AS n FROM requests WHERE status IN ('queued', 'dispatching', 'running') AND request_id IN (SELECT holder_request_id FROM locks) AND json_extract(snap, '$.hostId') = ?").get(b.hostId).n;
           if (n >= perHost) return { http: 429, code: 'host_busy', limit: perHost };
         }
         if (ns) {
@@ -378,7 +398,7 @@ export function openStore(path) {
           payload_hash, question, status, generation, prefix, room_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?)`)
           .run(requestId, conversationId, principal.userId, principal.appId, key, payloadHash,
             String(payload.question ?? ''), b.generation, fullPrefix, roomId, new Date().toISOString(), new Date().toISOString());
-        db.prepare('INSERT INTO locks (session_key, holder_request_id) VALUES (?, ?)').run(lockKey, requestId);
+        if (!holder) db.prepare('INSERT INTO locks (session_key, holder_request_id) VALUES (?, ?)').run(lockKey, requestId);
         if (accountKey) db.prepare('UPDATE requests SET account_key = ? WHERE request_id = ?').run(String(accountKey).slice(0, 120), requestId);
         // RC4: 그때의 실행 정보(다시 붙었을 때 같은 세션인지 비교). 작업 폴더는 그 PC 설정이라 PC가 알려 주지 않으면 비워 둔다.
         db.prepare('UPDATE requests SET snap = ? WHERE request_id = ?').run(JSON.stringify({ engine: b.engine, hostId: b.hostId, sessionRef: b.sessionRef, connectMode: b.connectMode,
@@ -422,7 +442,7 @@ export function openStore(path) {
       return tx(() => {
         const row = db.prepare(`SELECT r.request_id, r.question, r.prefix, r.conversation_id, b.engine, b.session_ref, b.connect_mode FROM requests r
           JOIN bindings b ON b.conversation_id = r.conversation_id
-          WHERE b.host_id = ? AND r.status = 'queued' ORDER BY r.rowid LIMIT 1`).get(hostId);
+          WHERE b.host_id = ? AND r.status = 'queued' AND r.request_id IN (SELECT holder_request_id FROM locks) ORDER BY r.rowid LIMIT 1`).get(hostId); // 자리를 얻은 것만(차례를 기다리는 글은 아직)
         if (!row) return null;
         db.prepare("UPDATE requests SET status = 'dispatching' WHERE request_id = ?").run(row.request_id);
         const ns = db.prepare(`SELECT n.name, n.profile, n.workspace, n.state, n.role_guide FROM new_sessions n JOIN requests r
@@ -468,6 +488,21 @@ export function openStore(path) {
         setStatus(row, STATUS.unknown, { error_code: outcome.status === STATUS.cancelled ? 'unexpected_stop' : (outcome.errorCode ?? null) });
       }
       return view(request(requestId));
+    },
+
+    // 보낼 수 없게 된 비서에게 아직 넘기지 않은 글: 나중에 몰래 가지 않게 "보내지 않음"으로 끝낸다
+    failQueued(hostId, code) {
+      for (;;) {
+        const r = db.prepare("SELECT r.* FROM requests r JOIN bindings b ON b.conversation_id = r.conversation_id WHERE b.host_id = ? AND r.status = 'queued' ORDER BY r.rowid LIMIT 1").get(hostId);
+        if (!r) return;
+        setStatus(r, STATUS.failed, { error_code: code }); moved.push(r.request_id);
+      }
+    },
+    takeMoved() { return moved.splice(0).map((id) => request(id)).filter(Boolean).map((r) => ({ requestId: r.request_id, conversationId: r.conversation_id, status: r.status })); },
+    // /stop: 이 방에서 온, 차례를 기다리던 글도 보내지 않는다(주인만). 개수
+    dropLine(principal, requestId) {
+      const row = request(requestId); const b = row && binding(row.conversation_id);
+      return b?.engine === ASSISTANT_ENGINE && principal.room && canAccess(principal, b) ? assistants.dropRoomLine(row.conversation_id, principal.room, requestId) : 0;
     },
 
     // RC2: 그 요청만 멈추기. 대기 중이면 바로 취소, 실행 중이면 멈춤 요청을 남기고 연결부가 엔진을 멈춘 뒤 보고한다.
@@ -1110,6 +1145,7 @@ export function openStore(path) {
       const b = binding(conversationId);
       if (!canAccess(principal, b)) return { http: 404, code: 'not_found' };
       tx(() => {
+        endLine(assistants.line(conversationId), STATUS.cancelled, 'line_dropped'); // 글이 지워지므로 차례를 기다리던 것도 보내지 않는다
         db.prepare('UPDATE bindings SET generation = generation + 1 WHERE conversation_id = ?').run(conversationId);
         db.prepare('UPDATE requests SET question = NULL, answer = NULL WHERE conversation_id = ?').run(conversationId);
         for (const table of ['assistant_files', 'assistant_uploads']) db.prepare(`DELETE FROM ${table} WHERE conversation_id = ?`).run(conversationId);
