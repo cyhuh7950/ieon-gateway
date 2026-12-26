@@ -121,5 +121,12 @@
   "ui.files": "Also post files the assistant makes here",
   "ui.files_tip": "Everyone in this chat can see the files. When off, files are not posted; one line tells you to get them on Ieon web.",
   "ui.files_on": "Files will be posted in this chat",
-  "ui.files_off": "Files will not be posted in this chat"
+  "ui.files_off": "Files will not be posted in this chat",
+  "start_admin": "Administrator",
+  "ui.st_app_off": "App disconnected",
+  "ui.st_app_wait": "Waiting for approval",
+  "ui.app_relink": "Reconnect",
+  "ui.app_again": "Open the window again",
+  "ui.app_wait": "Press Start in the window that opened and allow access in the {name} app. It connects by itself when you finish.",
+  "ui.app_done": "{name} is connected"
 }

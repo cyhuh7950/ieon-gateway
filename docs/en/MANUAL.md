@@ -830,6 +830,16 @@ Ieon never switches to another account or a paid API by itself. Antigravity comp
 3. The assistants found appear already ticked. If they are right, press the one button that connects them all. Untick only those you don't want.
 4. If an assistant shows "Consent needed", press **Give consent**.
 
+**If the assistant's app isn't linked yet (connect without a code):** that assistant's row has its own **Connect** button. It appears only for assistants your administrator has prepared.
+
+1. Press **Connect**. A new window opens.
+2. Check that the name shown (for example "Ieon … · my email") is yours, and press **Start**.
+3. Follow the window's steps and allow access in the assistant's app. There is no code to copy.
+
+Ieon notices when you finish and connects by itself, even if you close the Ieon screen. The window's address works for 10 minutes; after that, press **Open the window again**. Don't send this address to anyone else.
+
+If an assistant in use is cut off on the app's side, "App disconnected" appears. Press **Reconnect** and follow the same steps; the conversation and chat settings stay.
+
 **Check the result:** after Ieon tries one real exchange, the status changes to "Connected". Press **Open chat** to talk right away. It is also in the left list.
 
 #### 18-2. Use it in a 1:1 messenger chat
@@ -883,6 +893,8 @@ You can get files only while Itmaru keeps them (usually 7 days). For a Slack app
 
 | If you see | Do this |
 | --- | --- |
+| "The assistant's side isn't ready yet…" | Tell your administrator. The assistant's connector isn't switched on yet |
+| "Couldn't open the assistant's connection window…" | Press **Connect** again shortly |
 | "Not registered in Itmaru" | The Itmaru admin must register the assistant and allow it for your key |
 | "Couldn't connect" | Press **Try again** |
 | The "The assistant isn't connected" card | Check the status in **Open assistant settings** and press **Check again** |
@@ -1353,7 +1365,7 @@ Members see only "My password".
 
 | Item | Description |
 | --- | --- |
-| Assistant row | Name and status: "Connected", "Not connected", "Consent needed", "Couldn't connect", "Not registered in Itmaru", "Not supported yet", and so on |
+| Assistant row | Name and status: "Connected", "Not connected", "App disconnected", "Waiting for approval", "Consent needed", "Couldn't connect", "Not registered in Itmaru", "Not supported yet", and so on |
 | **Open chat** | Talk to the assistant on the web |
 | **Connect a messenger** | Switch to this assistant in the [Messengers tab](#my-settings--messengers) |
 | **Disconnect** | Removes it from every chat and deletes its conversation history in Ieon |

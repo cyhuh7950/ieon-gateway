@@ -2003,8 +2003,11 @@ function asGuests(a, g) {
   if (!g.guests.length && !g.people.length) box.append(el('div', t('assistants.ui.guests_none'), 'muted'));
   return box;
 }
+/* F61: 비서 앱과 이어지지 않아 허용 창을 열어야 하는가. 모르면(null) 묻지 않는다 */
+const asNeedApp = (a) => ['off', 'part'].includes(a.app?.state) && asData.account.state === 'paired' && a.status !== 'unsupported' && a.link?.state !== 'removing';
 const asState = (a) => {
   const l = a.link;
+  if (asNeedApp(a) && (a.app.waiting || l)) return ['st-warn', t(a.app.waiting ? 'assistants.ui.st_app_wait' : 'assistants.ui.st_app_off')];
   if (!l) return a.status === 'unsupported' ? ['', t(asData.account.mode === 'a2a' ? 'assistants.ui.st_unregistered' : 'assistants.ui.st_unsupported')] : ['', t('assistants.ui.st_none')];
   if (l.state === 'ready') return ['st-ok', t('assistants.ui.st_ready')];
   if (l.state === 'failed') return ['st-err', t('assistants.ui.st_failed')];
@@ -2079,7 +2082,7 @@ function renderAssistants() {
   }
   if (acc.state === 'paired' && acc.keyEvent) ab.append(el('div', t(`assistants.ui.key_event.${acc.keyEvent.kind}`, { at: new Date(acc.keyEvent.at).toLocaleString() }), 'muted small'));
   /* 읽어 온 비서는 모두 골라 둔 채 보이고, 맞으면 단추 하나로 모두 연결한다 */
-  const found = acc.state === 'paired' ? asData.assistants.filter((a) => !a.link && a.status === 'available') : [];
+  const found = acc.state === 'paired' ? asData.assistants.filter((a) => !a.link && a.status === 'available' && !asNeedApp(a)) : [];
   if (found.length) {
     const box = el('div', null, 'row as-found'); const go = el('button'); go.type = 'button'; go.className = 'primary';
     const on = (a) => asPick.get(a.assistant) ?? a.picked; const label = () => { const n = found.filter(on).length; go.textContent = t('assistants.ui.connect_all', { n }); go.disabled = !n; };
@@ -2091,15 +2094,20 @@ function renderAssistants() {
     const l = a.link; const item = el('li', null, 'as-item'); const head = el('div', null, 'as-head');
     const [cls, word] = asState(a); const name = el('h3', a.name); const st = el('span', word, 'as-st ' + (cls || 'muted')); const acts = el('div', null, 'as-acts'); head.append(name, st);
     if (l && l.state === 'ready' && !l.originalConversation) head.append(tip(t('assistants.ui.not_original')));
-    if (!l) {
+    if (asNeedApp(a)) {
+      const b = el('button', t(a.app.waiting ? 'assistants.ui.app_again' : l ? 'assistants.ui.app_relink' : 'assistants.ui.connect')); b.type = 'button'; b.setAttribute('aria-label', t('assistants.ui.connect_name', { name: a.name }));
+      b.onclick = () => { b.disabled = true; appOpen(a); }; acts.append(b);
+    } else if (!l) {
       if (a.status === 'unsupported') head.append(tip(a.reason || errOf('assistant_unsupported')));
       if (found.includes(a)) { const c = el('input'); c.type = 'checkbox'; c.checked = asPick.get(a.assistant) ?? a.picked; c.setAttribute('aria-label', t('assistants.ui.connect_name', { name: a.name })); c.onchange = () => { asPick.set(a.assistant, c.checked); asPickLabel(); }; head.prepend(c); item.append(head); return item; }
       const b = el('button', t('assistants.ui.connect')); b.type = 'button'; b.disabled = a.status === 'unsupported'; b.setAttribute('aria-label', t('assistants.ui.connect_name', { name: a.name }));
       b.onclick = () => { b.disabled = true; pairOpen(() => asDo('', { method: 'POST', body: { assistant: a.assistant } })); }; acts.append(b);
-    } else if (l.state === 'ready') { const o = el('a', t('assistants.ui.talk'), 'btn'); o.href = '/#conv=' + encodeURIComponent(l.conversationId); acts.append(o); }
+    }
+    if (!l || (asNeedApp(a) && l.state !== 'ready')) { /* 위에서 */ } else if (l.state === 'ready') { const o = el('a', t('assistants.ui.talk'), 'btn'); o.href = '/#conv=' + encodeURIComponent(l.conversationId); acts.append(o); }
     else if (l.state === 'consent' && httpUrl(l.consentUrl)) acts.append(outLink(t('assistants.ui.consent'), l.consentUrl));
     else if (l.state === 'failed') { const b = el('button', t('assistants.ui.retry')); b.type = 'button'; b.onclick = () => asDo('/' + l.linkId + '/retry', { method: 'POST', body: {} }); acts.append(b); }
     head.append(acts); item.append(head);
+    if (asNeedApp(a) && a.app.waiting) item.append(el('div', t('assistants.ui.app_wait', { name: a.name }), 'muted small'));
     if ((!l && a.status !== 'unsupported' && !needKey) || l?.state === 'failed') if (a.checkRequests) item.append(el('div', t('assistants.ui.checks', { n: a.checkRequests }), 'muted small'));
     if (l?.error && l.state !== 'ready') item.append(el('div', errOf(l.error), 'st-err as-err'));
     if (l && l.state !== 'removing') {
@@ -2125,6 +2133,13 @@ async function pairOpen(run) {
   const url = asData?.account.state === 'pairing' && httpUrl(asData.account.approveUrl);
   if (w) { if (url) w.location.replace(url); else w.close(); }
 }
+// F61: 비서 앱의 허용 창을 연다. 누른 순간 창을 열어 두고, 막혔으면 이 창에서 연다. 끝나면 이어온이 스스로 알아챈다
+async function appOpen(a) {
+  const w = window.open('', '_blank'); if (w) w.opener = null;
+  const r = await asDo('/start', { method: 'POST', body: { assistant: a.assistant } }).catch(() => null); const url = httpUrl(r?.body?.url);
+  if (url) (w ?? window).location[w ? 'replace' : 'assign'](url); else w?.close();
+}
+const asWaiting = new Set();
 async function loadAssistants(force) {
   if (!$('asRows') || (!force && $('asSection').hidden)) return;
   const r = await api('/v1/assistants'); if (r.status !== 200) return;
@@ -2135,8 +2150,9 @@ async function loadAssistants(force) {
     asKey = now; renderAssistants();
     if (back >= 0 && !document.activeElement?.closest?.('#asSection')) [...$('asSection').querySelectorAll('button, input, a, summary')][back]?.focus();
   }
+  for (const x of asData.assistants) { if (x.app?.waiting) asWaiting.add(x.assistant); else if (x.app?.state === 'on' && x.link?.state === 'ready' && asWaiting.delete(x.assistant)) setStatus('ok', t('assistants.ui.app_done', { name: x.name })); }
   clearTimeout(asTimer);
-  if (asData.account.state === 'pairing' || asData.assistants.some((x) => x.link && !['ready', 'failed'].includes(x.link.state))) asTimer = setTimeout(() => loadAssistants().catch(() => {}), 3000);
+  if (asData.account.state === 'pairing' || asData.assistants.some((x) => x.app?.waiting || (x.link && !['ready', 'failed'].includes(x.link.state)))) asTimer = setTimeout(() => loadAssistants().catch(() => {}), 3000);
 }
 $('asKeyShow').onclick = () => { asKeyOpen = true; renderAssistants(); $('asKeyIn').focus(); };
 $('asKeyForm').onsubmit = async (e) => {

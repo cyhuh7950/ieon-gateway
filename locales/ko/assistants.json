@@ -121,5 +121,12 @@
   "ui.files": "비서가 만든 파일도 이 방에 올리기",
   "ui.files_tip": "이 방의 모두가 파일을 볼 수 있어요. 끄면 파일은 올리지 않고, 이어온 웹에서 받으라고 한 줄로 알려요.",
   "ui.files_on": "이제 이 방에 파일도 올려요",
-  "ui.files_off": "이 방에는 파일을 올리지 않아요"
+  "ui.files_off": "이 방에는 파일을 올리지 않아요",
+  "start_admin": "관리자",
+  "ui.st_app_off": "앱과 연결 끊김",
+  "ui.st_app_wait": "허용 기다리는 중",
+  "ui.app_relink": "다시 연결",
+  "ui.app_again": "창 다시 열기",
+  "ui.app_wait": "열린 창에서 [시작]을 누르고 {name} 앱에서 허용해 주세요. 끝나면 저절로 연결돼요.",
+  "ui.app_done": "{name|이가} 연결됐어요"
 }

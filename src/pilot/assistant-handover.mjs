@@ -30,8 +30,9 @@ export function createHandover({ dir, resolveUser, assistants, log, pollMs = 100
   }
   // 결과가 없으면(null) 아직 끝나지 않은 것: .working을 두고 다음 차례에 다시 한다
   async function handle(id, q) {
-    if (!['check', 'create', 'activate', 'rotate'].includes(q?.kind) || (q.kind === 'activate' && !ID.test(q.credentialId))) return BAD;
+    if (!['check', 'create', 'activate', 'rotate', 'link'].includes(q?.kind) || (q.kind === 'activate' && !ID.test(q.credentialId))) return BAD;
     const userId = resolveUser(q.user); if (!userId) return { ok: false, error: 'user_not_found' };
+    if (q.kind === 'link') { const r = assistants.registerStart(userId, q.assistant, q.url); return r.http === 200 ? { ok: true, userId, digest: r.digest } : BAD; } // F61: 비서 연결기의 시작 열쇠를 만들고 지문만 준다
     if (q.kind === 'check') { const s = (await assistants.finishKey(userId)) && (await assistants.keyState(userId)); return s ? { ok: true, userId, ...s } : null; } // 바꾸다 만 열쇠·대기 열쇠가 여럿이면 어느 쪽인지 정한 뒤에 답한다
     const work = { create: () => assistants.createKey(userId, id), activate: () => assistants.activateKey(userId, q.credentialId), rotate: () => assistants.rotateKey(userId, id) }[q.kind];
     const r = await (keys = keys.catch(() => {}).then(work));

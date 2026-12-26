@@ -135,6 +135,21 @@ export function createItmaruClient({ timeoutMs = 30_000, fetchFn = fetch } = {})
     return body.result;
   }
 
+  // 비서 연결기의 시작 주소와 상태(F61). 잇마루가 아니라 비서마다 있는 연결기에, 그 연결기 전용 시작 열쇠로 묻는다
+  async function starter(base, path, o) {
+    const r = await send(base + path, { ...o, waitMs: 15_000 });
+    if (r.status >= 200 && r.status < 300 && r.json) return r.json;
+    if (r.status >= 400 && r.status < 500 && ![408, 429].includes(r.status)) throw new ItmaruError('assistant_app_not_ready', { definite: true }); // 아직 켜지 않았거나 지문이 등록되지 않음
+    throw new ItmaruError('assistant_app_unreachable');
+  }
+  const app = (fn) => async (...a) => { try { return await fn(...a); } catch (e) { throw e instanceof ItmaruError && !e.code.startsWith('assistant_app_') ? new ItmaruError('assistant_app_unreachable') : e; } };
+  const linkState = app(async (base, token) => { const r = await starter(base, '/link/state', { token }); return { connected: r.connected === true, subscribed: r.subscribed === true }; });
+  const linkStart = app(async (base, token, account) => {
+    const { url } = await starter(base, '/link/start', { method: 'POST', token, body: { account } });
+    if (!sameOrigin(url, base) || !new URL(url).pathname.startsWith('/link/')) throw new ItmaruError('assistant_app_unreachable'); // 다른 곳으로는 보내지 않는다
+    return url;
+  });
+
   // 업무 구독(A2A SubscribeToTask). 상태가 올 때마다 onState(상태)를 부르고, 닫히면 돌아온다. 결과는 여기서 읽지 않는다(부르는 쪽이 GetTask로 확인).
   // idleMs 동안 아무것도 오지 않으면 끊긴 것으로 본다(잇마루는 15초마다 ":"를 보낸다).
   async function subscribe(link, token, taskId, { signal, idleMs, onState }) {
@@ -231,7 +246,7 @@ export function createItmaruClient({ timeoutMs = 30_000, fetchFn = fetch } = {})
     cancelTask: async (link, token, taskId) => ({ ...fromTask(await rpc(link, token, 'CancelTask', { id: taskId })), approval: null, approvalResults: [] }),
   };
 
-  return { download,
+  return { download, linkState, linkStart,
     standard,
     async startPairing(base, name) {
       const r = await api(base, '/pairings', { method: 'POST', body: { name, scopes: ['connections', 'tasks', 'collaborations'] } }, { missing: 'itmaru_not_supported' });

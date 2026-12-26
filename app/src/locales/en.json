@@ -169,6 +169,8 @@
   "errors.bad_settings": "That setting value isn't valid.",
   "errors.unknown_room": "Can't find this room. Send the bot a message there, then try again.",
   "errors.bad_url": "Only https addresses can be used.",
+  "errors.assistant_app_not_ready": "The assistant's side isn't ready yet. Tell your administrator.",
+  "errors.assistant_app_unreachable": "Couldn't open the assistant's connection window. Try again shortly.",
   "app.texts.1": "This session answers in text only (new sessions run directly by the hub can't run commands or work with files — use an engine cell conversation on the server).",
   "app.texts.2": "This PC is connected to a hub. Send from an app connected with the hub address.",
   "app.texts.3": "The PC is disconnected. Check that the PC is on.",

@@ -82,10 +82,12 @@ export function createAssistantRoutes({ assistants, access, store, json, readJso
     if (principal.appId !== 'app_web' || principal.bot || principal.viaMessenger || appDevice) { json(res, 403, { error: 'admin_only' }); return true; }
     const u = principal.userId;
     if (path === '/v1/assistants') {
-      if (req.method === 'GET') { json(res, 200, { ...assistants.view(u, { people: (roomKey) => access.people(u, roomKey) }), keyEntry: isAdmin, ...(isAdmin ? { itmaruUrl: assistants.baseUrl(), owners: access.view() } : {}) }); return true; }
+      if (req.method === 'GET') { await assistants.freshApps(u); json(res, 200, { ...assistants.view(u, { people: (roomKey) => access.people(u, roomKey) }), keyEntry: isAdmin, ...(isAdmin ? { itmaruUrl: assistants.baseUrl(), owners: access.view() } : {}) }); return true; }
       if (req.method === 'POST') { const b = await readJson(req); if (b.assistants !== undefined) { const all = await assistants.connectAll(u, b.assistants, b.skip); reply(res, all, { results: all.results }); return true; }
         const r = await assistants.connect(u, String(b.assistant ?? '')); reply(res, r, r.link && { linkId: r.link.linkId }); return true; }
     }
+    // F61: 비서 앱과 잇기. 답의 주소는 누른 사람의 화면에서만 연다
+    if (path === '/v1/assistants/start' && req.method === 'POST') { const r = await assistants.start(u, String((await readJson(req)).assistant ?? '')); reply(res, r, r.url ? { url: r.url } : { connected: true }); return true; }
     if (path === '/v1/assistants/account') {
       if (req.method === 'POST') { const a = await assistants.startAccount(u); assistants.tick(); json(res, 200, { state: a.state, approveUrl: a.approveUrl, userCode: a.userCode, error: a.error }); return true; }
       if (req.method === 'DELETE') { assistants.unpair(u); json(res, 204); return true; }
