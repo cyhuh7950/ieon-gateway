@@ -278,7 +278,9 @@ export function createApp(config) {
   }));
   // PA: 개인비서(잇마루) 연결·질문 실행. 열쇠는 DB 옆 비밀 파일에만.
   const assistants = createAssistants({ store, secrets: createAssistantSecrets(config.itmaruSecretsFile ?? join(dirname(config.dbPath), 'itmaru-credentials.json')),
-    url: config.itmaruUrl, timing: config.assistantTiming, notify, approvalTtl: () => approvalTtl(), log: (e) => process.stderr.write(JSON.stringify({ ch: 'server', ...e }) + '\n') });
+    url: config.itmaruUrl, timing: config.assistantTiming, notify,
+    // 비서 앱의 허용 화면에 보일 이름: 어느 이어온의 누구인지
+    who: (u) => { let host = ''; try { host = new URL(config.publicUrl ?? store.getSetting('web_url')?.value).hostname; } catch { /* 주소를 정하지 않음 */ } return `${i18nT('assistants.pair_name')}${host ? ` ${host}` : ''} · ${store.user(u)?.email ?? i18nT('assistants.start_admin')}`; }, approvalTtl: () => approvalTtl(), log: (e) => process.stderr.write(JSON.stringify({ ch: 'server', ...e }) + '\n') });
   // F52: 잇마루 운영자 명령이 보호 폴더로 넘기는 가입자 열쇠(설정이 있을 때만)
   const handover = config.itmaruHandoverDir ? createHandover({ dir: config.itmaruHandoverDir, assistants, pollMs: config.assistantTiming?.handoverMs, log: (e) => process.stderr.write(JSON.stringify({ ch: 'server', ...e }) + '\n'),
     resolveUser: (u) => (u === 'admin' ? adminUserId : store.user(u)?.status === 'approved' ? u : null) }) : null;
@@ -967,7 +969,7 @@ export function createApp(config) {
               process.stderr.write(JSON.stringify({ ch: 'server', event: 'user_password_reset' }) + '\n');
               return json(res, 200, { userId: ur[1], tempPassword: temp });
             }
-            if (store.user(ur[1])) assistants.unpair(ur[1]); // PA: 그 사람의 비서 연결도 해제
+            if (store.user(ur[1])) assistants.unpair(ur[1], { gone: true }); // PA: 그 사람의 비서 연결도 해제
             const r = store.deleteUser(ur[1]);
             if (r.http === 200) process.stderr.write(JSON.stringify({ ch: 'server', event: 'user_deleted' }) + '\n');
             return r.http === 200 ? json(res, 200, { deleted: true, conversations: r.conversations, rooms: r.rooms }) : json(res, r.http, { error: r.code });

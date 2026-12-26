@@ -143,5 +143,7 @@
   "bad_call_name": "Up to 5 names, each up to 20 letters or digits.",
   "bad_settings": "That setting value isn't valid.",
   "unknown_room": "Can't find this room. Send the bot a message there, then try again.",
-  "bad_url": "Only https addresses can be used."
+  "bad_url": "Only https addresses can be used.",
+  "assistant_app_not_ready": "The assistant's side isn't ready yet. Tell your administrator.",
+  "assistant_app_unreachable": "Couldn't open the assistant's connection window. Try again shortly."
 }
