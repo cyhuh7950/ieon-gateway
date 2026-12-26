@@ -1647,7 +1647,7 @@ The status shown in the conversation list and header.
 | When | What | How |
 | --- | --- | --- |
 | 2026-12-25 | The screen names and buttons in this manual | Ran test PC-mode and hub servers and compared the conversation screen, every settings tab, create admin, login, sign-up request, and waiting for approval. The Ieon App screens were compared with the text in the app's source |
-| 2026-12-26 | Sending a PNG to the real Dots from Telegram | Dots received it, opened it, and answered with its size. Whether it reads the picture's content correctly was not checked |
+| 2026-12-26 | Sending a PNG to the real Dots from Telegram | Dots received and opened it, and when a question was sent with it, summarized the text in the picture correctly |
 | 2026-12-25 | Real Dots in a Telegram 1:1 chat | One request returned a text answer and two attached files |
 | 2026-11-23 | The flow from installation to asking | Pressed through sign-up, PC connection link, new session, room, role, and external program key with a test hub, test PC, and test accounts |
 | 2026-11-23 | Real AI answers | With Codex on a test PC: the first question, **Stop**, **Allow** and **Deny** in work mode, calling and handing off in a room |
