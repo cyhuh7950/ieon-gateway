@@ -9,7 +9,7 @@ import { createBotRunner } from '../../src/pilot/messenger/runner.mjs';
 import { serverApi } from '../../src/pilot/messenger/bridge.mjs';
 
 const ME = '7253';
-async function setup(t, { people = [ME], assistant = true } = {}) {
+async function setup(t, { people = [ME], assistant = true, seenMs = 0 } = {}) {
   const w = await world(t); const S = w.app.store;
   if (assistant) await w.connect('dots');
   // 허브와 같은 상태: 공통 허용 사용자·숫자 주인 등록 없이 기본 봇에 더한 사람만 있다
@@ -19,9 +19,9 @@ async function setup(t, { people = [ME], assistant = true } = {}) {
   const runner = createBotRunner({ api: serverApi(w.base, join(w.dir, 'msg.token')), apiFor: (p, b) => serverApi(w.base, join(w.dir, 'msg.token'), `${p}:${b}`),
     env: { TELEGRAM_BOT_TOKEN: 'T0', TELEGRAM_BOT_DOTS_TOKEN: 'T1' }, allowedUsers: {}, roomsPath: join(w.dir, 'rooms.json'), allowRefreshMs: 0,
     runners: { telegram: (o) => { started.set(o.token, o); o.log({ platform: 'telegram', event: 'started', bot: '@' + o.token }); return { push: async (a, text) => { sent.push(text); } }; } },
-    bridgeOpts: { pollMs: 5, slowPollMs: 5, waitMs: 5000, seenMs: 0 } });
+    bridgeOpts: { pollMs: 5, slowPollMs: 5, waitMs: 5000, seenMs } });
   t.after(() => runner.stopAll()); await runner.sync(); let n = 0;
-  const say = async (text, { user = ME, token = 'T1', chat = user, isGroup = false } = {}) => { const out = []; await started.get(token).onMessage({ platform: 'telegram', userId: Number(user), userName: '나', chatId: Number(chat), text, msgId: `m${++n}`, isGroup }, async (s) => { out.push(s); }); return out; };
+  const say = async (text, { user = ME, token = 'T1', chat = user, isGroup = false, called = false } = {}) => { const out = []; await started.get(token).onMessage({ platform: 'telegram', userId: Number(user), userName: '나', chatId: Number(chat), text, msgId: `m${++n}`, isGroup, called }, async (s) => { out.push(s); }); return out; };
   const rooms = async () => (await w.assistant('dots')).link.rooms.map((r) => r.roomKey);
   return { w, S, runner, say, rooms, sent };
 }
@@ -64,8 +64,37 @@ test('허용 목록에서 빠진 계정은 주인이었어도 더 쓰지 못한�
   assert.deepEqual(await s.say('아직?'), []);
 });
 
-test('기본 봇과 단체방에는 저절로 더하지 않는다', async (t) => {
-  const s = await setup(t); await s.say('/sessions', { token: 'T0' }); await s.say('어울 안녕', { chat: '-100', isGroup: true }); assert.deepEqual(await s.rooms(), []);
+test('기본 봇과 부르지 않은 단체방에는 저절로 더하지 않는다', async (t) => {
+  const s = await setup(t); await s.say('/sessions', { token: 'T0' }); assert.deepEqual(await s.say('점심 뭐 먹지', G), []); assert.deepEqual(await s.rooms(), []); assert.equal(s.w.fake.executed.length, 0);
+});
+
+// 2026-12-28 신산님 실제 화면: 단체방에 봇을 넣고 @봇으로 불렀더니 "/sessions 후 /use"가 나옴
+const G = { chat: '-100', isGroup: true }; const GROUP = 'telegram:dots:-100';
+test('주인이 단체방에서 봇을 부르면 웹에서 방을 고르지 않아도 그 비서가 바로 답한다', async (t) => {
+  const s = await setup(t); await s.say('1:1 이야기'); assert.deepEqual(await s.say('안녕', { ...G, called: true }), ['Dots#1: 안녕']); assert.deepEqual(await s.rooms(), [ROOM, GROUP]);
+  const { link } = await s.w.assistant('dots'); assert.equal(new Set(link.rooms.map((r) => r.conversationId)).size, link.rooms[0].conversationId ? 2 : 1); // 1:1과 따로
+  const n = s.w.fake.executed.length; assert.deepEqual(await s.say('우리끼리 하는 말', G), []); assert.equal(s.w.fake.executed.length, n); // 더한 뒤에도 부르지 않은 글에는 답하지 않는다
+});
+
+test('단체방에서 비서 이름으로 불러도 된다. 부르지 않은 글을 먼저 써서 방을 이미 알린 뒤여도 같다', async (t) => {
+  const s = await setup(t, { seenMs: 600_000 }); await s.say('점심 뭐 먹지', G); assert.deepEqual(await s.rooms(), []);
+  assert.deepEqual(await s.say('도츠, 장보기 정리해 줘', G), ['Dots#1: 장보기 정리해 줘']); assert.deepEqual(await s.rooms(), [GROUP]);
+  const u = await setup(t, { seenMs: 600_000 }); await u.say('점심 뭐 먹지', G); assert.deepEqual(await u.say('안녕', { ...G, called: true }), ['Dots#1: 안녕']);
+});
+
+test('단체방에서 뺀 비서는 다시 불러도 저절로 더하지 않는다', async (t) => {
+  const s = await setup(t); await s.say('안녕', { ...G, called: true }); assert.equal((await s.w.room('dots', GROUP, false)).status, 200); const n = s.w.fake.executed.length;
+  await s.say('안녕', { ...G, called: true }); await s.say('도츠, 안녕', G); assert.deepEqual(await s.rooms(), []); assert.equal(s.w.fake.executed.length, n);
+});
+
+test('주인이 아닌 사람이 단체방에서 불러도 더하지 않는다', async (t) => {
+  const s = await setup(t, { people: [ME, '88'] }); assert.equal((await s.w.web('PUT', '/v1/assistants/owner', { platform: 'telegram', senderId: ME })).status, 200);
+  await s.say('안녕', { ...G, user: '88', called: true }); await s.say('도츠, 안녕', { ...G, user: '88' }); assert.deepEqual(await s.rooms(), []); assert.equal(s.w.fake.executed.length, 0);
+});
+
+test('Codex·Claude와 쓰기로 고른 봇은 단체방에서 불러도 비서를 더하지 않는다', async (t) => {
+  const s = await setup(t); assert.equal((await s.w.web('PUT', '/v1/assistants/bot', { platform: 'telegram', botId: 'dots', assistant: '' })).status, 200);
+  await s.say('안녕', { ...G, called: true }); await s.say('도츠, 안녕', G); assert.deepEqual(await s.rooms(), []); assert.equal(s.w.fake.executed.length, 0);
 });
 
 test('비서의 승인도 그 자리에서 답할 수 있고, 다른 대화의 승인은 전처럼 막는다', async (t) => {
