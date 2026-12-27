@@ -37,6 +37,10 @@ export function gradeOf(card) {
     measuredAt: typeof x.measuredAt === 'string' && x.measuredAt.length <= 40 && Date.parse(x.measuredAt) ? x.measuredAt : null, reason: text(x.reason, 500), features };
 }
 
+// 카드의 선택 확장 "누가 쓴 글인지"(F60). 카드에 있을 때만 메시지에 붙인다 — 밝히지 않은 비서에게 붙이면 거절된다
+const ORIGIN_URI = 'https://itmaru.sinsan.kr/a2a/extensions/message-origin/v1';
+const takesOrigin = (card) => { const list = card?.capabilities?.extensions; return Array.isArray(list) && list.some((e) => e?.uri === ORIGIN_URI); };
+
 const caps = (c) => Object.fromEntries(Object.entries(c && typeof c === 'object' ? c : {}).filter(([k, v]) => /^\w{1,40}$/.test(k) && CAP.has(v)).slice(0, 30));
 const settingDef = ({ key, label, type, options, default: value }) => ({ key, label: text(label, 60) ?? key, type, default: value ?? null,
   ...(type === 'select' ? { options: (Array.isArray(options) ? options : []).slice(0, 20).map((o) => ({ value: String(o.value), label: text(o.label, 60) ?? String(o.value) })) } : {}) });
@@ -187,10 +191,10 @@ export function createItmaruClient({ timeoutMs = 30_000, fetchFn = fetch } = {})
     throw new ItmaruError('assistant_file_gone', { definite: true });
   }
 
-  async function sendA2a(link, token, { messageId, text: body, files = [], contextId, taskId, metadata }) {
+  async function sendA2a(link, token, { messageId, text: body, files = [], contextId, taskId, metadata, origin }) {
     // 파일은 A2A 표준의 raw 파트로 메시지 안에 담는다(F52-k). 이어온이 밖에서 닿지 않는 PC에만 있어도 된다
     const parts = [...(body || !files.length ? [{ text: body }] : []), ...files.map((f) => ({ raw: f.bytes.toString('base64'), filename: f.name, mediaType: f.type }))];
-    const message = { messageId, role: 'ROLE_USER', parts, ...(contextId ? { contextId } : {}), ...(taskId ? { taskId } : {}), ...(metadata ? { metadata } : {}) };
+    const message = { messageId, role: 'ROLE_USER', parts, ...(contextId ? { contextId } : {}), ...(taskId ? { taskId } : {}), ...(origin ? { extensions: [ORIGIN_URI], metadata: { ...metadata, [ORIGIN_URI]: origin } } : metadata ? { metadata } : {}) };
     const r = await rpc(link, token, 'SendMessage', { message, configuration: { returnImmediately: true } }, files.length ? Math.max(timeoutMs, 180_000) : undefined);
     if (r.task) return fromTask(r.task);
     if (r.message) return { remoteId: null, contextId: id(r.message.contextId), state: 'completed', text: partsText(r.message.parts), approval: null, approvalResults: [], steps: [] };
@@ -207,7 +211,7 @@ export function createItmaruClient({ timeoutMs = 30_000, fetchFn = fetch } = {})
     const i = (Array.isArray(c?.supportedInterfaces) ? c.supportedInterfaces : []).find((x) => x?.protocolBinding === 'JSONRPC' && /^1\./.test(String(x.protocolVersion ?? '')));
     const a2aUrl = i && sameOrigin(i.url, new URL(url).origin);
     if (!text(c?.name, 60) || !a2aUrl) throw new ItmaruError('a2a_bad_card', { definite: true });
-    return { name: text(c.name, 60), a2aUrl, grade: gradeOf(c), streaming: c.capabilities?.streaming === true, inputModes: fileModes(c.defaultInputModes) };
+    return { name: text(c.name, 60), a2aUrl, grade: gradeOf(c), streaming: c.capabilities?.streaming === true, origin: takesOrigin(c), inputModes: fileModes(c.defaultInputModes) };
   };
   // 목록의 카드에서 등급을 읽는다(한 번에 5개, 모두 합쳐 10초까지). 읽지 못한 카드는 grade 없이 둔다(null은 "등급을 밝히지 않음")
   async function readGrades(items, token) {
@@ -230,7 +234,7 @@ export function createItmaruClient({ timeoutMs = 30_000, fetchFn = fetch } = {})
       const url = `${base}/.well-known/agent-card.json`;
       try { const c = await card(url, token); return [{ ...item(c, url, 'a2a'), grade: c.grade }]; } catch (e) { if (e.code === 'assistant_gone') throw new ItmaruError('a2a_no_card', { definite: true }); throw e; }
     },
-    async connection(base, token, cardUrl) { const c = await card(cardUrl, token); return { connectionId: cardUrl, state: 'ready', consentUrl: null, a2aUrl: c.a2aUrl, grade: c.grade, streaming: c.streaming, inputModes: c.inputModes, primaryContextId: null, capabilities: {}, settings: {} }; },
+    async connection(base, token, cardUrl) { const c = await card(cardUrl, token); return { connectionId: cardUrl, state: 'ready', consentUrl: null, a2aUrl: c.a2aUrl, grade: c.grade, streaming: c.streaming, origin: c.origin, inputModes: c.inputModes, primaryContextId: null, capabilities: {}, settings: {} }; },
     credential: async (base, token) => token,
     // 이 열쇠가 지금 받아들여지는가만 본다
     probe: async (base, token) => { check(await send(`${base}/a2a/cards`, { token }), { missing: 'itmaru_not_supported' }); },

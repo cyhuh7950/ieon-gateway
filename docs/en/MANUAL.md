@@ -886,6 +886,7 @@ You can get files only while Itmaru keeps them (usually 7 days). For a Slack app
 
 - **Approvals:** answer with the card on the web or `/allow number` in the messenger. If it says "Please approve in the assistant's app", approve there. It then continues and tells you the result.
 - **Writing more while you wait (messengers):** you can keep sending while the assistant is answering. Each message goes once, in order, after the previous answer. Up to 10 can wait. If the result of the previous message is unknown, the waiting ones are not sent and you are told. `/stop` stops the current work and every message waiting in that chat. In the Ieon web and app, you can send after the answer arrives.
+- **Forwarded text and other assistants' answers:** when you forward someone's message in Telegram, call other assistants together, or hand over another AI's answer in a room, that text goes as reference material, apart from your instruction. There is nothing to set. Text you paste yourself goes as your own writing. Assistants that don't accept this get one message as before.
 - **When it takes long:** leave it and the answer comes when it is done. To ask for something else first, use **Stop waiting** (`/giveup` in a messenger). The assistant may keep working, and you are not told about a late answer.
 - **Disconnecting:** press **Disconnect** in the assistant's row. It leaves every chat and its conversation history in Ieon is deleted. The conversation in the assistant's app stays. The Itmaru key stays in Itmaru, so delete it there if you no longer need it.
 
@@ -1669,6 +1670,7 @@ The status shown in the conversation list and header.
 | Item | Why |
 | --- | --- |
 | Sending files other than PNG, and messages sent while the assistant is answering | Not tried with a real assistant yet (checked with a test assistant) |
+| Sending forwarded text as reference material | Not tried with a real assistant yet (checked with a test assistant) |
 | Dots in a group, approvals, long-running answers | Not tried with a real assistant yet (checked with a test assistant) |
 | Duet, Pickle, Muse, Bird | Not registered in Itmaru yet |
 | Getting an assistant's files in Discord and Slack | Not tried with real bots yet |

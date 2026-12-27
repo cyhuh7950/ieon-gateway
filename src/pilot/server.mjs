@@ -175,15 +175,21 @@ export function createApp(config) {
     const names = [...String(text).matchAll(/@([\p{L}\p{N}_-]{1,20})/gu)].map((m) => m[1].toLowerCase());
     return [...new Set(names.flatMap((n) => members.filter((c) => staffView(c).name.toLowerCase() === n).map((c) => c.conversationId)))];
   };
+  // F60 누가 쓴 글인지: 말한 사람과 장소는 서버가 정한다. cuts = 글 안에서 남이 쓴 자리 [{ at, len, author }]
+  const originOf = (principal, conv, question, { automatic = false, cuts = [] } = {}) => {
+    const kind = principal.bot && principal.room ? assistants.roomView(principal, conv.conversationId)?.kind ?? 'group' : null;
+    return { author: automatic || !(principal.bot || ['app_web', 'app_messenger'].includes(principal.appId)) ? 'automatic' : 'person', owner: !conv.guest, authority: conv.guest ? 'inform' : 'instruct',
+      room: !kind ? 'web' : kind === 'dm' ? 'direct' : 'group', len: question.length, ...(cuts.length ? { cuts } : {}) };
+  };
   // 방 → AI 직원 한 명에게 보내기. 사용 중·꺼짐이면 보내지 않고 알림만 남긴다(자동으로 기다렸다 보내지 않음).
-  const sendToMember = (principal, room, c, question, key, extraPrefix = '', participants = []) => {
+  const sendToMember = (principal, room, c, question, key, extraPrefix = '', participants = [], cuts = []) => {
     const prefix = (room.guide ? i18nT('server.room_guide', { name: room.name, guide: room.guide }) : '') + extraPrefix;
     let code = null; let r = null;
     if (!online(c.hostId)) code = isAssistant(c) ? assistants.notReady(c.hostId) : 'device_unavailable';
     else if (engineReady(c) === false) code = c.engine === 'claude_channel' ? 'session_not_running' : 'shared_server_down';
     else { r = store.submit(principal, c.conversationId, key, { question }, { prefix: prefix || null, roomId: room.roomId }); if (r.http !== 202) code = r.code; }
-    if (code) store.addRoomPost(room.roomId, { kind: 'busy', conversationId: c.conversationId, code, text: question });
-    else { if (isAssistant(c)) assistants.accepted(r.requestId, c.conversationId, { participants }); store.addRoomPost(room.roomId, { kind: 'ask', conversationId: c.conversationId, requestId: r.requestId }); notify(c.conversationId, { type: 'request', requestId: r.requestId, status: 'queued', roomId: room.roomId }); }
+    if (code) store.addRoomPost(room.roomId, { kind: 'busy', conversationId: c.conversationId, code, text: question, cuts });
+    else { if (isAssistant(c)) assistants.accepted(r.requestId, c.conversationId, { participants, origin: originOf(principal, c, question, { cuts }) }); store.addRoomPost(room.roomId, { kind: 'ask', conversationId: c.conversationId, requestId: r.requestId, cuts }); notify(c.conversationId, { type: 'request', requestId: r.requestId, status: 'queued', roomId: room.roomId }); }
   };
   // 기기: server.json(파일) + 웹에서 등록한 기기(DB, 폐기되지 않은 것). P1-c
   const fileHosts = new Set((config.devices ?? []).map((d) => d.hostId));
@@ -547,7 +553,7 @@ export function createApp(config) {
   const memberLimitOf = (userId) => { if (!store.user(userId)) return null; const m = memberLimits(); const v = m.users?.[userId] !== undefined ? m.users[userId] : m.perDay; return Number.isInteger(v) && v > 0 ? v : null; };
   const kstDayStart = (now = Date.now()) => new Date(Math.floor((now + 9 * 3600_000) / 86400_000) * 86400_000 - 9 * 3600_000).toISOString();
   const uploaderOf = (p) => [p.userId, p.appId, p.room ?? '', p.sender ?? ''].join('|'); // 올린 사람과 자리가 같아야 쓸 수 있다
-  const askConversation = (principal, conv, key, question, { with: together, files: fileIds } = {}) => {
+  const askConversation = (principal, conv, key, question, { with: together, files: fileIds, automatic, forwarded } = {}) => {
     if (hubModeOn()) return { status: 409, body: { error: 'hub_mode' } };
     if (!online(conv.hostId)) return { status: 503, body: { error: isAssistant(conv) ? assistants.notReady(conv.hostId) : 'device_unavailable' } };
     // PA: 함께 부른 비서들(이 자리에서 볼 수 있고 쓸 수 있는 비서만)
@@ -571,7 +577,8 @@ export function createApp(config) {
     if (over) { process.stderr.write(JSON.stringify({ ch: 'server', event: 'account_limit', reason: over.reason }) + '\n'); return { status: 429, body: { error: 'account_limit_reached', reason: over.reason, usage: over.usage, limit: over.limit } }; }
     const r = store.submit(principal, conv.conversationId, key, { question, ...(participants.length ? { with: participants } : {}), ...(files.length ? { files: files.map((f) => [f.name, f.type, f.sha256]) } : {}) }, { accountKey: accountKeyOf(conv), line: Boolean(principal.bot && principal.room) });
     if (r.http === 202 && files.length) store.assistants.bindUploads(r.requestId, files.map((f) => f.fileId), alone);
-    if (r.http === 202 && isAssistant(conv)) assistants.accepted(r.requestId, conv.conversationId, { participants, room: principal.room ?? null, askedBy: conv.guest ? principal.sender : null });
+    if (r.http === 202 && isAssistant(conv)) assistants.accepted(r.requestId, conv.conversationId, { participants, room: principal.room ?? null, askedBy: conv.guest ? principal.sender : null,
+      origin: originOf(principal, conv, question, { automatic, cuts: forwarded && !alone ? [{ at: 0, len: question.length, author: 'unknown' }] : [] }) });
     if (r.http === 202) notify(conv.conversationId, { type: 'request', requestId: r.requestId, status: 'queued' });
     const web = config.publicUrl ?? store.getSetting('web_url')?.value ?? null; // RC3: 작업 열기 링크(공개 주소를 알 때만)
     return r.http === 202 ? { status: 202, body: { requestId: r.requestId, ...(isAssistant(conv) && store.assistants.inLine(r.requestId) ? { waitingTurn: true } : {}), ...(isAssistant(conv) && !participants.length ? assistants.expected(conv.hostId) : {}), ...(web ? { taskUrl: `${web}/#task=${r.requestId}` } : {}) } } : { status: r.http, body: { error: r.code } };
@@ -593,7 +600,7 @@ export function createApp(config) {
       const principal = { userId: s.ownerUserId, appId: 'app_web' };
       const conv = store.conversations(principal).find((c) => c.conversationId === s.conversationId);
       if (!conv) { done('not_found', { pause: 'conversation_gone' }); continue; }
-      const r = askConversation(principal, conv, `sched-${s.scheduleId}-${Date.parse(s.nextRunAt)}`.slice(0, 64), s.question);
+      const r = askConversation(principal, conv, `sched-${s.scheduleId}-${Date.parse(s.nextRunAt)}`.slice(0, 64), s.question, { automatic: true });
       if (r.status === 202 && isAssistant(conv)) { const g = store.assistants.roomKeys(conv.conversationId)[0]; if (g) store.assistants.addDelivery(r.body.requestId, conv.conversationId, g); } // PA: 비서 예약 답은 전달 장부로
       if (r.status === 202) done('sent', { requestId: r.body.requestId, counted: true }); else done(r.body.error ?? 'error');
     }
@@ -1767,7 +1774,7 @@ export function createApp(config) {
         const room = store.room(principal, rm[1]);
         if (!room) return json(res, 404, { error: 'not_found' });
         // 방 기록(다시 보내기용 원문 resend는 서버 안에서만)
-        const postsView = () => store.roomPosts(principal, room.roomId).map(({ resend, ...p }) => ({ ...p, canRetry: !p.retried && Boolean(resend) && (p.kind === 'busy' ? ROOM_RETRY.has(p.code) : p.status === 'failed' && ROOM_RETRY.has(p.errorCode)) }));
+        const postsView = () => store.roomPosts(principal, room.roomId).map(({ resend, cuts: _, ...p }) => ({ ...p, canRetry: !p.retried && Boolean(resend) && (p.kind === 'busy' ? ROOM_RETRY.has(p.code) : p.status === 'failed' && ROOM_RETRY.has(p.errorCode)) }));
         if (!rm[2] && req.method === 'GET') return json(res, 200, { ...room, posts: postsView() });
         if (!rm[2] && req.method === 'PUT') {
           const r = store.saveRoom(principal, room.roomId, await readJson(req));
@@ -1803,7 +1810,7 @@ export function createApp(config) {
           if (!c) return json(res, 400, { error: 'bad_retry' });
           if (!store.markRoomRetried(room.roomId, post.postId)) return json(res, 400, { error: 'bad_retry' });
           store.addRoomPost(room.roomId, { kind: 'user', text: i18nT('server.room.retried', { name: staffView(c).name }), idemKey: key });
-          sendToMember(principal, room, c, post.resend, `${key}-r`);
+          sendToMember(principal, room, c, post.resend, `${key}-r`, '', [], post.cuts);
           return json(res, 202, { posts: postsView() });
         }
         // 넘기기: 사용자가 누를 때만. 다른 AI 직원의 답을 인용해 한 명에게 보낸다(AI끼리 스스로 부르지 않음).
@@ -1814,9 +1821,9 @@ export function createApp(config) {
         const note = String(b.note ?? '').trim().slice(0, 1000) || i18nT('server.room.handoff_note');
         const head = i18nT('server.room.handoff_head', { name: staffView(fromConv).name });
         const room0 = MAX_QUESTION - head.length - note.length - 10;
-        const question = head + (from.answer.length > room0 ? from.answer.slice(0, room0) + '…' : from.answer) + '\n\n' + note;
+        const quoted = from.answer.length > room0 ? from.answer.slice(0, room0) + '…' : from.answer; const question = head + quoted + '\n\n' + note;
         store.addRoomPost(room.roomId, { kind: 'user', text: i18nT('server.room.handed', { name: staffView(target).name, note }), conversationId: from.conversationId, idemKey: key });
-        sendToMember(principal, room, target, question, `${key}-h`);
+        sendToMember(principal, room, target, question, `${key}-h`, '', [], [{ at: head.length, len: quoted.length, author: 'agent' }]);
         return json(res, 202, { posts: postsView() });
       }
       // W2: 대화별 작업 모드 켜기·끄기 — 그 대화 주인의 웹 화면만(메신저·외부 프로그램 키 불가)
@@ -1901,7 +1908,7 @@ export function createApp(config) {
         const conv = [...store.conversations(principal), ...store.guestConversations(principal)].find((c) => c.conversationId === m[1]);
         if (!conv || (conv.guest && body.with !== undefined)) return json(res, 404, { error: 'not_found' }); // F52: 더 허용된 사람은 다른 비서와 함께 부르지 못한다
         // 허브 연결 중(U2)·PC 끊김·엔진 꺼짐·서비스용(SV3)·계정 한도(SV3-b)·동시 질문 수 검사는 askConversation 한 곳에서
-        const r = askConversation(principal, conv, key, question, { with: body.with, files });
+        const r = askConversation(principal, conv, key, question, { with: body.with, files, forwarded: body.forwarded === true }); // forwarded: 전달한 글(지시를 참고로 낮추기만 하므로 보내는 쪽 말을 받는다)
         return json(res, r.status, r.body);
       }
       // --- W3 예약 작업: 만들기·켜기(= 사람의 승인)·끄기·지우기는 주인의 웹 화면만, 보기는 주인 ---

@@ -286,7 +286,7 @@ export function createBridge(opts) {
     if (m.files?.length && conv.engine === 'itmaru_a2a') { try { files = await putFiles(m, conv); } catch (e) { if (!e.say) throw e; return { say: e.say }; } }
     return opts.api({
       method: 'POST', path: `/v1/conversations/${conv.conversationId}/requests`,
-      headers: { 'idempotency-key': idemKey(m) }, body: { question, ...(files.length ? { files } : {}), ...(together.length ? { with: together.map((c) => c.conversationId) } : {}) },
+      headers: { 'idempotency-key': idemKey(m) }, body: { question, ...(m.forwarded ? { forwarded: true } : {}), ...(files.length ? { files } : {}), ...(together.length ? { with: together.map((c) => c.conversationId) } : {}) },
     });
   }
 
