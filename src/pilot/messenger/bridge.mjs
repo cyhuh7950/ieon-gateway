@@ -191,12 +191,20 @@ export function createBridge(opts) {
     }
   }
   // 이 방을 웹의 방 목록에 알린다(방 이름·종류만, 글 내용 없음). 같은 방은 10분에 한 번.
+  // 단체방은 주인이 봇이나 비서를 부른 때에만 비서가 더해진다. names: 부르면 더해질 비서의 이름(아직 부르지 않음)
   const roomSeen = new Map();
-  async function reportRoom(m) {
+  async function reportRoom(m, text, called) {
     const k = `${channelKey(m)}|${isOwner(m)}`;
-    if (Date.now() - (roomSeen.get(k) ?? 0) < (opts.seenMs ?? 10 * 60_000)) return;
-    roomSeen.set(k, Date.now()); if (roomSeen.size > 1000) roomSeen.delete(roomSeen.keys().next().value);
-    return await opts.api({ method: 'POST', path: '/v1/assistant-rooms/seen', body: { kind: m.isGroup ? 'group' : 'dm', title: m.title ?? (m.isGroup ? null : m.userName ?? m.name ?? null), owner: isOwner(m) } }).catch(() => null);
+    const tell = async (on) => (await opts.api({ method: 'POST', path: '/v1/assistant-rooms/seen', body: { kind: m.isGroup ? 'group' : 'dm', title: m.title ?? (m.isGroup ? null : m.userName ?? m.name ?? null), owner: isOwner(m), ...(on ? { called: true } : {}) } }).catch(() => null))?.body;
+    let seen = roomSeen.get(k);
+    if (!seen || Date.now() - seen.at >= (opts.seenMs ?? 10 * 60_000)) {
+      seen = { at: Date.now(), names: [] }; roomSeen.set(k, seen); if (roomSeen.size > 1000) roomSeen.delete(roomSeen.keys().next().value);
+      const r = await tell(called); if (r?.joined) return { joined: true };
+      seen.names = Array.isArray(r?.names) ? r.names : [];
+    }
+    if (!seen.names.length) return {};
+    if (!called && !stripCallName(text, seen.names, `${t('messenger.call_suffixes')}|${t('messenger.assistant.joins')}`).called) return { names: seen.names };
+    seen.names = []; return { joined: (await tell(true))?.joined === true };
   }
   // 1:1 방에 비서를 더하면 그 방의 대화가 바로 비서가 되고, 빼면 전에 연결했던 대화로 돌아간다.
   async function followGrant(m, list) {
@@ -408,7 +416,10 @@ export function createBridge(opts) {
     lastSend.set(roomKey(m), send);
     { const k = roomKey(m); const addr = { chatId: String(m.chatId), ...(m.threadKey ? { threadKey: String(m.threadKey) } : {}), ...(routes[k]?.grants ? { grants: routes[k].grants } : {}), ...(routes[k]?.prev ? { prev: routes[k].prev } : {}) };
       if (JSON.stringify(routes[k]) !== JSON.stringify(addr)) { routes[k] = addr; saveRooms(); } }
-    if ((await reportRoom(m))?.body?.joined) loaded = undefined; // 이 방에 비서가 저절로 더해졌으면 목록을 다시 읽는다
+    const bound = m.isGroup && (Boolean(roomConv(m)) || text.startsWith('/')); // 이미 다른 대화와 쓰는 단체방의 글과 명령으로는 비서를 저절로 더하지 않는다
+    const room = await reportRoom(m, bound ? '' : text, !bound && m.isGroup && Boolean(m.called || call.called));
+    if (room.joined) loaded = undefined; // 이 방에 비서가 저절로 더해졌으면 목록을 다시 읽는다
+    else if (room.names && !bound) return; // 비서의 봇: 부르지 않은 단체방 글에는 답하지 않는다
     const all = await load();
     // 보관된 새 세션은 목록·번호에서 빼고 /archived로 따로 본다.
     const list = all.filter((c) => c.newSession?.state !== 'archived');

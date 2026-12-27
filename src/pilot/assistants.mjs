@@ -306,6 +306,13 @@ export function createAssistants({ store, secrets, url: defaultUrl = DEFAULT_ITM
     const list = [bot.botId, bot.name, ...(bot.callNames ?? [])].filter(Boolean).map(normalizeCallName);
     const hits = A.links(userId).filter((l) => l.state !== 'removing' && [l.assistant, l.name, ...callNames(l)].some((n) => list.includes(normalizeCallName(n)))); return hits.length === 1 ? hits[0] : null;
   }
+  // 이 방에 저절로 더할 비서. 이미 있거나 사람이 뺐으면 없음
+  function autoLink(userId, roomKey, bot) {
+    if (!bot) return null;
+    const chosen = talk(userId)[botKey(bot)]; const has = A.roomLinks(roomKey);
+    const l = chosen !== undefined ? chosen && linkNamed(userId, chosen) : has.length ? null : sameName(userId, bot);
+    return !l || has.some((x) => x.linkId === l.linkId) || A.roomOff(userId, roomKey, l.assistant) ? null : l;
+  }
   function putRoom(userId, linkId, roomKey) {
     const l = A.link(linkId); if (l.state !== 'ready') return { http: 409, code: 'assistant_not_ready' };
     const room = A.knownRoom(userId, roomKey);
@@ -964,14 +971,12 @@ export function createAssistants({ store, secrets, url: defaultUrl = DEFAULT_ITM
       if (l?.state === 'ready') for (const r of rooms) if (!A.roomLinks(r.roomKey).some((x) => x.linkId === l.linkId) && !A.roomOff(userId, r.roomKey, l.assistant)) A.addRoom(l, r);
       return { http: 200 };
     },
-    // 봇의 1:1 방은 주인이 처음 글을 쓸 때 저절로 더한다: 웹에서 고른 비서, 고르지 않았으면 비서 이름으로 만든 봇(봇 ID·이름·부르는 이름이 같음)의 그 비서. 웹에서 뺀 방은 직접 다시 더할 때까지 더하지 않는다(assistant_room_offs, 지워지지 않음).
+    // 봇의 1:1 방은 주인이 처음 글을 쓸 때, 단체방은 주인이 봇이나 비서를 부를 때 저절로 더한다: 웹에서 고른 비서, 고르지 않았으면 비서 이름으로 만든 봇(봇 ID·이름·부르는 이름이 같음)의 그 비서. 웹에서 뺀 방은 직접 다시 더할 때까지 더하지 않는다(assistant_room_offs, 지워지지 않음).
     autoRoom(userId, roomKey, bot) {
-      if (!bot) return false;
-      const chosen = talk(userId)[botKey(bot)]; const has = A.roomLinks(roomKey);
-      const l = chosen !== undefined ? chosen && linkNamed(userId, chosen) : has.length ? null : sameName(userId, bot);
-      if (!l || has.some((x) => x.linkId === l.linkId) || A.roomOff(userId, roomKey, l.assistant)) return false;
-      return putRoom(userId, l.linkId, roomKey).http === 200;
+      const l = autoLink(userId, roomKey, bot); return Boolean(l) && putRoom(userId, l.linkId, roomKey).http === 200;
     },
+    // 단체방에서 부르면 저절로 더해질 비서의 부르는 이름(없으면 빈 목록)
+    autoNames(userId, roomKey, bot) { const l = autoLink(userId, roomKey, bot); return l?.state === 'ready' ? callNames(l) : []; },
     // 비서가 만든 파일을 이 방에 올릴지
     setRoomFiles(userId, linkId, roomKey, on) { return own(userId, linkId) && A.setRoomFiles(linkId, roomKey, on) ? { http: 200 } : { http: 404, code: 'not_found' }; },
     // 파일 하나의 본문을 잇마루에서 받는다. 이어온에는 저장하지 않는다

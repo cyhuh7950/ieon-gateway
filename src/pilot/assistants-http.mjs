@@ -2,6 +2,7 @@
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import { validBaseUrl } from './itmaru-client.mjs';
+import { DEFAULT_BOT } from './bots.mjs';
 
 const ROOM = /^[a-z]+:[\w-]+:[\w.@=+/-]{1,120}$/;
 // 메신저 요청이 어느 방에서 왔는지(x-ieon-room). 그 요청의 봇 것이 아니면 받지 않는다.
@@ -38,7 +39,13 @@ export function createAssistantRoutes({ assistants, access, store, json, readJso
       const b = await readJson(req);
       A.sawRoom({ roomKey: principal.room, userId: principal.userId, platform: principal.bot.platform, botId: principal.bot.botId, kind: b.kind === 'group' ? 'group' : 'dm',
         title: typeof b.title === 'string' && b.title.trim() ? b.title.replace(/\s+/g, ' ').trim().slice(0, 60) : null, byOwner: access.isOwner(principal) }); // 주인인지는 메신저의 말이 아니라 서버가 판단(F52)
-      if (b.kind !== 'group' && access.isOwner(principal) && assistants.autoRoom(principal.userId, principal.room, store.bot(principal.bot.platform, principal.bot.botId))) { json(res, 200, { joined: true }); return true; }
+      if (access.isOwner(principal)) {
+        const known = store.bot(principal.bot.platform, principal.bot.botId);
+        const bot = b.kind === 'group' && known?.botId === DEFAULT_BOT ? null : known; // 여럿이 함께 쓰는 기본 봇은 단체방에 저절로 더하지 않는다
+        if ((b.kind !== 'group' || b.called === true) && assistants.autoRoom(principal.userId, principal.room, bot)) { json(res, 200, { joined: true }); return true; }
+        const names = b.kind === 'group' && b.called !== true ? assistants.autoNames(principal.userId, principal.room, bot) : [];
+        if (names.length) { json(res, 200, { names }); return true; }
+      }
       json(res, 204); return true;
     }
     if (path === '/v1/assistant-rooms/reserved' && req.method === 'GET') {

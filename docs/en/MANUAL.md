@@ -852,9 +852,9 @@ Set "Talk with" to "Codex and Claude" to go back to the conversation you used be
 
 #### 18-3. Use it in a group (Telegram, Discord, Slack)
 
-1. Write one message in a group the bot is in.
-2. Tick that group in "Messenger chats" under **Settings → Assistants**.
-3. Call it by name: `Dots, make a shopping list`. It does not answer messages that don't call it.
+1. Add the assistant's bot to the group.
+2. Call the bot: `@botname make a shopping list`. The group is added by itself the first time you call it. It does not answer messages that don't call it. The **default bot** is not added by itself: write one message, then tick that group in "Messenger chats" under **Settings → Assistants**.
+3. If the bot also gets ordinary group messages, the name alone works: `Dots, make a shopping list`
 4. To have two work together, put the names side by side: `Dots Duet, plan a trip`. The result ends with who worked on it.
 
 Everyone in the group can see the answers.
@@ -1370,7 +1370,7 @@ Members see only "My password".
 | **Open chat** | Talk to the assistant on the web |
 | **Connect a messenger** | Switch to this assistant in the [Messengers tab](#my-settings--messengers) |
 | **Disconnect** | Removes it from every chat and deletes its conversation history in Ieon |
-| "Messenger chats" | Groups where someone wrote to the bot. The assistant can be called only in ticked ones |
+| "Messenger chats" | Groups where someone wrote to the bot. Groups where you called the assistant's own bot are ticked by themselves. Untick one and the assistant stops answering there, and calling it again does not tick it |
 | "Also post files the assistant makes here" | Whether to post files in a group. Off by default |
 | "People who can use it in this room" | Choose others who may use the assistant. Shown only if the assistant supports it |
 | **Advanced settings** | Call names, group conversations (separate from 1:1 by default), maximum rounds of working together, approvals, features checked and not supported |
@@ -1670,7 +1670,6 @@ The status shown in the conversation list and header.
 | Item | Why |
 | --- | --- |
 | Sending files other than PNG, and messages sent while the assistant is answering | Not tried with a real assistant yet (checked with a test assistant) |
-| Sending forwarded text as reference material | Not tried with a real assistant yet (checked with a test assistant) |
 | Dots in a group, approvals, long-running answers | Not tried with a real assistant yet (checked with a test assistant) |
 | Duet, Pickle, Muse, Bird | Not registered in Itmaru yet |
 | Getting an assistant's files in Discord and Slack | Not tried with real bots yet |
