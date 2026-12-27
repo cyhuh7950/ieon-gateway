@@ -1669,7 +1669,7 @@ The status shown in the conversation list and header.
 
 | Item | Why |
 | --- | --- |
-| Sending files other than PNG, and messages sent while the assistant is answering | Not tried with a real assistant yet (checked with a test assistant) |
+| Messages sent while the assistant is answering | Not tried with a real assistant yet (checked with a test assistant) |
 | Approvals and long-running answers from Dots | Not tried with a real assistant yet (checked with a test assistant) |
 | Duet, Pickle, Muse, Bird | Not registered in Itmaru yet |
 | Getting an assistant's files in Discord and Slack | Not tried with real bots yet |
