@@ -39,7 +39,7 @@ CREATE TABLE IF NOT EXISTS assistant_room_offs (room_key TEXT NOT NULL, user_id 
 const LINK = { linkId: 'link_id', userId: 'user_id', assistant: 'assistant', name: 'name', callName: 'call_name', state: 'state', step: 'step', error: 'error', seq: 'seq',
   connectionId: 'connection_id', consentUrl: 'consent_url', a2aUrl: 'a2a_url', primaryContext: 'primary_context', path: 'path', capabilities: 'capabilities',
   remoteSettings: 'remote_settings', settings: 'settings', verifyId: 'verify_id', verifyNonce: 'verify_nonce', verifyTask: 'verify_task', verifySince: 'verify_since', verifyContext: 'verify_context',
-  verifiedAt: 'verified_at', grade: 'grade', streaming: 'streaming', inputModes: 'input_modes', nextAt: 'next_at', tries: 'tries' };
+  verifiedAt: 'verified_at', grade: 'grade', streaming: 'streaming', origin: 'origin', inputModes: 'input_modes', nextAt: 'next_at', tries: 'tries' };
 const ACCOUNT = { state: 'state', pairingId: 'pairing_id', approveUrl: 'approve_url', userCode: 'user_code', expiresAt: 'expires_at', organization: 'organization', account: 'account', mode: 'mode', credentialId: 'credential_id', error: 'error', nextAt: 'next_at', tries: 'tries' };
 const JSON_COLS = new Set(['capabilities', 'remoteSettings', 'settings', 'grade', 'inputModes']);
 const TERMINAL = "('completed', 'failed', 'cancelled', 'abandoned')";
@@ -48,7 +48,7 @@ export function createAssistantStore(db, { tx }) {
   const firstOffs = !db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'assistant_room_offs'").get();
   db.exec(SCHEMA);
   // A2A 표준 연결(2026-12-22): 이미 있는 표에 열 더하기
-  for (const [table, col] of [['assistant_links', 'verify_context'], ['assistant_tasks', 'steps'], ['assistant_tasks', 'sent'], ['itmaru_accounts', 'mode'], ['itmaru_accounts', 'credential_id'], ['assistant_links', 'grade'], ['assistant_links', 'streaming'], ['assistant_links', 'input_modes'], ['assistant_rooms', 'files'], ['assistant_tasks', 'asked_by'], ['assistant_convs', 'pending_by'], ['assistant_tasks', 'sent_at'], ['assistant_tasks', 'cancel_refused'], ['assistant_tasks', 'waiting'], ['assistant_tasks', 'reason'], ['assistant_deliveries', 'notice_state'], ['assistant_deliveries', 'notice_at']]) {
+  for (const [table, col] of [['assistant_links', 'verify_context'], ['assistant_tasks', 'steps'], ['assistant_tasks', 'sent'], ['itmaru_accounts', 'mode'], ['itmaru_accounts', 'credential_id'], ['assistant_links', 'grade'], ['assistant_links', 'streaming'], ['assistant_links', 'origin'], ['assistant_tasks', 'origin'], ['assistant_links', 'input_modes'], ['assistant_rooms', 'files'], ['assistant_tasks', 'asked_by'], ['assistant_convs', 'pending_by'], ['assistant_tasks', 'sent_at'], ['assistant_tasks', 'cancel_refused'], ['assistant_tasks', 'waiting'], ['assistant_tasks', 'reason'], ['assistant_deliveries', 'notice_state'], ['assistant_deliveries', 'notice_at']]) {
     if (!db.prepare(`PRAGMA table_info(${table})`).all().some((c) => c.name === col)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${col} TEXT`);
   }
   const now = () => new Date().toISOString();
@@ -255,14 +255,14 @@ export function createAssistantStore(db, { tx }) {
     dropRoomLine(conversationId, roomKey, except) { return tx(() => dropLine('r.conversation_id = ? AND d.room_key = ? AND r.request_id != ?', conversationId, roomKey, except)).length; },
 
     // --- 질문 ↔ 잇마루 업무 ---
-    addTask({ requestId, linkId, conversationId, participants = [], askedBy = null }) {
-      db.prepare('INSERT OR IGNORE INTO assistant_tasks (request_id, link_id, conversation_id, kind, participants, asked_by) VALUES (?, ?, ?, ?, ?, ?)')
-        .run(requestId, linkId, conversationId, participants.length ? 'collaboration' : 'task', JSON.stringify(participants), askedBy);
+    addTask({ requestId, linkId, conversationId, participants = [], askedBy = null, origin = null }) {
+      db.prepare('INSERT OR IGNORE INTO assistant_tasks (request_id, link_id, conversation_id, kind, participants, asked_by, origin) VALUES (?, ?, ?, ?, ?, ?, ?)')
+        .run(requestId, linkId, conversationId, participants.length ? 'collaboration' : 'task', JSON.stringify(participants), askedBy, origin ? JSON.stringify(origin) : null);
       return S.task(requestId);
     },
     task(requestId) {
       const r = db.prepare('SELECT * FROM assistant_tasks WHERE request_id = ?').get(requestId);
-      return r ? { requestId, linkId: r.link_id, conversationId: r.conversation_id, kind: r.kind, remoteId: r.remote_id, participants: JSON.parse(r.participants), approvals: JSON.parse(r.approvals), steps: JSON.parse(r.steps ?? '[]'), sent: JSON.parse(r.sent ?? 'null'), askedBy: r.asked_by, sentAt: r.sent_at, cancelRefused: r.cancel_refused === '1', waiting: r.waiting, reason: r.reason } : null;
+      return r ? { requestId, linkId: r.link_id, conversationId: r.conversation_id, kind: r.kind, remoteId: r.remote_id, participants: JSON.parse(r.participants), approvals: JSON.parse(r.approvals), steps: JSON.parse(r.steps ?? '[]'), sent: JSON.parse(r.sent ?? 'null'), origin: JSON.parse(r.origin ?? 'null'), askedBy: r.asked_by, sentAt: r.sent_at, cancelRefused: r.cancel_refused === '1', waiting: r.waiting, reason: r.reason } : null;
     },
     // 표준 연결의 협업 단계와, 보낸 글 그대로(응답을 잃었을 때 같은 번호로 되묻는 데 씀 — 끝나면 지움)
     setSteps(requestId, steps) { db.prepare('UPDATE assistant_tasks SET steps = ? WHERE request_id = ?').run(JSON.stringify(steps), requestId); },

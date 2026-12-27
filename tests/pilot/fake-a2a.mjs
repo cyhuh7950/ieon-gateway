@@ -14,6 +14,7 @@ const CODE = { gone: -32001, notCancelable: -32002, unsupported: -32004, malform
 export async function startFakeA2a({ agents = { dots: 'Dots', duet: '듀엣 비서', travel: '여행 도우미' }, cards = true, multiTurn = true } = {}) {
   const f = {
     tokens: new Set(['itm_test.caller-1']), agents: new Map(), tasks: new Map(), byMessage: new Map(), contexts: new Map(), calls: [], requests: [], executed: [], used: [], gate: null, // used: 어느 열쇠로 왔는지, gate: 붙잡아 두기(열쇠 검사 전)
+    origins: new Set(), // 누가 쓴 글인지(message-origin)를 카드에 밝히고 받는 비서
     grades: {}, brokenCards: new Set(), // grades: 비서 → 카드의 등급 확장 값, brokenCards: 읽히지 않는 카드
     prints: new Map(), moved: 0, refuseKey: null, lose: null, // prints: 지문으로 등록된 열쇠(번호 → sha256), refuseKey: 본인 교체를 이 상태 번호로 거절, lose: 참이면 이 요청에 답하지 않는다
     hold: null, // hold(비서, 글): 참이면 비서 앱의 승인을 기다린다
@@ -30,9 +31,19 @@ export async function startFakeA2a({ agents = { dots: 'Dots', duet: '듀엣 비�
   // 파일은 raw(메시지 안에 담음)만 받는다. 카드에 없는 종류는 실행하지 않고 -32005
   const CONTENT = (skill, parts) => { const modes = f.modes?.[f.agents.get(skill).id] ?? []; for (const p of parts) if (p.raw !== undefined && !modes.includes(p.mediaType)) throw rpcError('type'); };
   const textOf = (parts) => parts.map((p) => p.text).filter((x) => typeof x === 'string').join('\n');
-  function work(t, text, parts = []) {
+  // 잇마루 src/server/message-origin.ts와 같은 검사
+  const ORIGIN = 'https://itmaru.sinsan.kr/a2a/extensions/message-origin/v1'; const WHO = ['person', 'agent', 'automatic', 'unknown'];
+  function originOf(skill, m) {
+    if (!m.extensions?.length && !(m.metadata && ORIGIN in m.metadata)) return null;
+    const v = m.metadata?.[ORIGIN]; const only = (x, names) => x && typeof x === 'object' && !Array.isArray(x) && Object.keys(x).every((k) => names.includes(k));
+    const ok = f.origins.has(f.agents.get(skill).id) && m.extensions?.length === 1 && m.extensions[0] === ORIGIN && only(v, ['author', 'owner', 'authority', 'room', 'authorRef', 'roomRef', 'references']) && WHO.includes(v.author) && typeof v.owner === 'boolean'
+      && ['instruct', 'inform'].includes(v.authority) && ['direct', 'group', 'web'].includes(v.room) && (v.authority !== 'instruct' || (v.owner && ['person', 'automatic'].includes(v.author)))
+      && (v.references === undefined || (Array.isArray(v.references) && v.references.length <= 20 && v.references.every((r) => only(r, ['author', 'authorRef', 'text']) && WHO.includes(r.author) && typeof r.text === 'string' && r.text)));
+    if (!ok) throw rpcError('malformed'); return v;
+  }
+  function work(t, text, parts = [], origin = null) {
     const agent = f.agents.get(t.skill); const log = f.contexts.get(t.contextId) ?? []; log.push(text); f.contexts.set(t.contextId, log);
-    f.executed.push({ assistant: agent.id, text, contextId: t.contextId, files: parts.filter((p) => p.raw !== undefined).map((p) => [p.filename, p.mediaType, Buffer.from(p.raw, 'base64')]), parts: parts.length });
+    f.executed.push({ assistant: agent.id, text, contextId: t.contextId, files: parts.filter((p) => p.raw !== undefined).map((p) => [p.filename, p.mediaType, Buffer.from(p.raw, 'base64')]), parts: parts.length, ...(origin ? { origin } : {}) });
     const made = f.makes?.(agent.id, text); if (made) { t.files = (made.files ?? []).map((x) => ({ id: randomUUID(), type: 'text/plain', ...x, bytes: Buffer.from(x.bytes) })); t.missing = made.missing; }
     const done = (answer) => { t.state = 'COMPLETED'; t.answer = made?.answer ?? answer; };
     const ask = text.split('\n\n함께 부른')[0]; // 협업에서 붙은 다른 비서의 답은 낱말로 읽지 않는다
@@ -47,19 +58,19 @@ export async function startFakeA2a({ agents = { dots: 'Dots', duet: '듀엣 비�
   }
   function run(skill, method, params) {
     if (method === 'SendMessage') {
-      const m = params.message; const print = JSON.stringify([m.parts, m.taskId ?? null, m.contextId ?? null]);
+      const m = params.message; const origin = originOf(skill, m); const print = JSON.stringify([m.parts, m.taskId ?? null, m.contextId ?? null, origin]);
       CONTENT(skill, m.parts);
       const prior = f.byMessage.get(`${skill}|${m.messageId}`);
       if (prior) { if (prior.print !== print) throw rpcError('malformed'); return view(prior.task); }
       if (m.taskId) {
         const t = f.tasks.get(m.taskId); if (!t || t.skill !== skill) throw rpcError('gone');
         if (t.state !== 'INPUT_REQUIRED') throw rpcError('unsupported');
-        f.byMessage.set(`${skill}|${m.messageId}`, { print, task: t }); work(t, textOf(m.parts), m.parts); return view(t);
+        f.byMessage.set(`${skill}|${m.messageId}`, { print, task: t }); work(t, textOf(m.parts), m.parts, origin); return view(t);
       }
       if (m.contextId && !f.multiTurn) throw rpcError('unsupported');
       if (m.contextId && !f.contexts.has(m.contextId)) throw rpcError('gone');
       const t = { id: randomUUID(), skill, contextId: m.contextId ?? randomUUID(), state: 'WORKING' };
-      f.tasks.set(t.id, t); f.byMessage.set(`${skill}|${m.messageId}`, { print, task: t }); work(t, textOf(m.parts), m.parts);
+      f.tasks.set(t.id, t); f.byMessage.set(`${skill}|${m.messageId}`, { print, task: t }); work(t, textOf(m.parts), m.parts, origin);
       return view(t);
     }
     const t = f.tasks.get(params.id); if (!t || t.skill !== skill) throw rpcError('gone');
@@ -78,7 +89,8 @@ export async function startFakeA2a({ agents = { dots: 'Dots', duet: '듀엣 비�
     const task = out.result?.task ?? out.result; if (task?.status && !task.status.state) task.status.state = 'TASK_STATE_UNSPECIFIED'; // 잇마루의 includeUnspecifiedTaskState
     return out;
   }
-  const card = (skill) => ({ name: f.agents.get(skill).name, description: '', version: '1.0.0', capabilities: { ...(f.streaming ? { streaming: true } : {}), ...(f.agents.get(skill).id in f.grades ? { extensions: [{ uri: 'https://itmaru.sinsan.kr/a2a/extensions/assistant-grade/v1', required: false, params: f.grades[f.agents.get(skill).id] }] } : {}) }, supportedInterfaces: [{ url: f.cardUrl ?? `${f.url}/a2a/${skill}`, protocolBinding: 'JSONRPC', protocolVersion: '1.0' }], defaultInputModes: f.modes?.[f.agents.get(skill).id] ?? ['text/plain'], defaultOutputModes: ['text/plain'], skills: [] });
+  const extensions = (id) => { const list = [...(id in f.grades ? [{ uri: 'https://itmaru.sinsan.kr/a2a/extensions/assistant-grade/v1', required: false, params: f.grades[id] }] : []), ...(f.origins.has(id) ? [{ uri: ORIGIN, required: false }] : [])]; return list.length ? { extensions: list } : {}; };
+  const card = (skill) => ({ name: f.agents.get(skill).name, description: '', version: '1.0.0', capabilities: { ...(f.streaming ? { streaming: true } : {}), ...extensions(f.agents.get(skill).id) }, supportedInterfaces: [{ url: f.cardUrl ?? `${f.url}/a2a/${skill}`, protocolBinding: 'JSONRPC', protocolVersion: '1.0' }], defaultInputModes: f.modes?.[f.agents.get(skill).id] ?? ['text/plain'], defaultOutputModes: ['text/plain'], skills: [] });
   // 첫 이벤트는 지금 업무, 그 뒤 상태가 바뀔 때마다 하나, 끝나면 닫는다. 이미 끝났으면 -32004, 모르는 업무는 -32001
   const FINAL = ['COMPLETED', 'FAILED', 'CANCELED', 'REJECTED', 'UNSPECIFIED'];
   function subscribe(req, res, skill, body, send) {

@@ -156,7 +156,7 @@ export function runTelegram({ token, onMessage, log, signal, retryMs = 5000, alb
           const send = (text) => api('sendMessage', { chat_id: msg.chat.id, text, ...(threadKey ? { message_thread_id: threadKey } : {}) }).then((b) => messengerOk('telegram', b), (e) => { throw Object.assign(e, { retryable: true }); });
           send.file = Object.assign((f) => fileTo(msg.chat.id, threadKey, f), FILE_MAX);
           const a = telegramAddress(file ? { ...msg, text: msg.caption } : msg, me?.ok ? me.result.username : null);
-          handle(file && msg.media_group_id ? `${msg.chat.id}:${msg.media_group_id}` : null, { platform: 'telegram', userName: [msg.from.first_name, msg.from.last_name].filter(Boolean).join(' ') || null, title: msg.chat.title ?? null, userId: msg.from.id, chatId: msg.chat.id, threadKey, msgId: telegramMsgId(msg), ...a, ...(file ? { files: [file], fileOnly: true } : {}) }, send);
+          handle(file && msg.media_group_id ? `${msg.chat.id}:${msg.media_group_id}` : null, { platform: 'telegram', userName: [msg.from.first_name, msg.from.last_name].filter(Boolean).join(' ') || null, title: msg.chat.title ?? null, userId: msg.from.id, chatId: msg.chat.id, threadKey, msgId: telegramMsgId(msg), ...a, ...(msg.forward_origin && msg.forward_origin.sender_user?.id !== msg.from.id ? { forwarded: true } : {}), ...(file ? { files: [file], fileOnly: true } : {}) }, send);
         }
       } catch (e) {
         log({ platform: 'telegram', event: 'network_error', error: String(e.cause?.code ?? e.message).slice(0, 60) });
