@@ -1670,7 +1670,7 @@ The status shown in the conversation list and header.
 | Item | Why |
 | --- | --- |
 | Sending files other than PNG, and messages sent while the assistant is answering | Not tried with a real assistant yet (checked with a test assistant) |
-| Dots in a group, approvals, long-running answers | Not tried with a real assistant yet (checked with a test assistant) |
+| Approvals and long-running answers from Dots | Not tried with a real assistant yet (checked with a test assistant) |
 | Duet, Pickle, Muse, Bird | Not registered in Itmaru yet |
 | Getting an assistant's files in Discord and Slack | Not tried with real bots yet |
 | Sending files in Ieon App 0.1.12 | Not tried on a real phone yet |
