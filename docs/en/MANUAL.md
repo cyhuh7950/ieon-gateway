@@ -1669,7 +1669,6 @@ The status shown in the conversation list and header.
 
 | Item | Why |
 | --- | --- |
-| Approvals from Dots | Not tried with a real assistant yet (checked with a test assistant) |
 | Duet, Pickle, Muse, Bird | Not registered in Itmaru yet |
 | Getting an assistant's files in Discord and Slack | Not tried with real bots yet |
 | Real answers from Grok | Not tried because there is no subscription |
