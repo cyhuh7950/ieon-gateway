@@ -1,7 +1,8 @@
 // 사용 설명서(docs/MANUAL.md·영어판) 구성 지키기: 화면마다 여는 법·기능·목적·사용 순서·주요 항목, 안쪽 링크, 화면에 실제로 있는 버튼 이름.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, readdirSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { SHOTS } from '../../tools/manual/shots.mjs';
 
 const ROOT = new URL('../../', import.meta.url);
 const read = (path) => readFileSync(new URL(path, ROOT), 'utf8').replace(/\r/g, '');
@@ -40,5 +41,15 @@ for (const b of BOOKS) {
       }
     }
     assert.deepEqual(gone, []);
+  });
+  test(`설명서(${b.lang}): 그림이 모두 있고, 그림 아래 번호 줄이 찍을 때 붙인 번호와 같음`, () => {
+    const at = new URL(b.file, ROOT); const bad = []; const used = new Set();
+    for (const [, src, line] of read(b.file).matchAll(/^!\[[^\]]+\]\(([^)]+\.webp)\)\n\n(.*)$/gm)) {
+      const name = src.split('/').pop().replace('.webp', ''); used.add(name);
+      if (!existsSync(new URL(src, at))) bad.push(`${name}: 파일 없음`);
+      const want = SHOTS.find((s) => s.name === name)?.marks.map((m, i) => `${'①②③④⑤⑥⑦⑧⑨⑩⑪⑫'[i]} ${m[b.lang === 'ko' ? 1 : 2]}`).join(' · ');
+      if (line !== want) bad.push(`${name}: 번호 줄이 다름`);
+    }
+    assert.deepEqual(bad, []); assert.deepEqual(SHOTS.map((s) => s.name).filter((n) => !used.has(n)), []);
   });
 }

@@ -1,7 +1,7 @@
-<!-- source: docs/MANUAL.md @ 4b474eb -->
+<!-- source: docs/MANUAL.md @ db0ca7d -->
 # Ieon User Manual
 
-- As of: the 2026-12-25 screens, Ieon App 0.1.12. Menu and button names are **exactly the text on the screen**.
+- As of: the 2026-12-29 screens, Ieon App 0.1.12. Menu and button names are **exactly the text on the screen**.
 - Basis: an AI worker opened the screens in a test environment and wrote this from what was there. What was checked, and how far, is at the end in [Test evidence](#test-evidence-and-what-is-not-yet-verified).
 - To follow the install commands line by line, see the [Beginner's Guide](BEGINNER_GUIDE.md). For advanced behavior and the HTTP API, see the [Reference Manual](MANUAL_REFERENCE.md).
 
@@ -9,8 +9,8 @@
 
 | I... | Read it like this |
 | --- | --- |
-| am new | Find your role in [The workflow at a glance](#the-workflow-at-a-glance) and follow the chapters listed there **in order**. Each chapter gives what you need → steps → check the result → if it doesn't work → next |
-| have used it and want only what I need | Look up the job in the [Index](#index) or the screen name in the [Screen map](#screen-map) and go straight there |
+| am new | Find your role in [The workflow at a glance](#the-workflow-at-a-glance) and follow the chapters listed there **in order**. Each chapter gives what you need → steps → check the result → try it → if it doesn't work → next |
+| have used it and want only what I need | Look up the job in the [Index](#index), the text on the screen in [Find a button or word](#find-a-button-or-word-az), or the screen name in the [Screen map](#screen-map) and go straight there |
 | have something that doesn't work | Find the text you see on the screen in [Part 3 Troubleshooting](#part-3-troubleshooting) |
 
 There are three parts. **Part 1** is the order of work, **Part 2** is each screen, and **Part 3** is troubleshooting.
@@ -71,9 +71,21 @@ Work in Ieon goes in this order: **Prepare → Connect → Ask → Expand → Ma
 
 The numbers (①②③…) are the order you must follow the first time. Pick the rest when you need them.
 
+**Your first day (PC mode)**
+
+| Order | Do this | How to tell it worked | If stuck |
+| --- | --- | --- | --- |
+| 1 | Install | Opening **Ieon** on the desktop shows the screen | [Chapter 1](#chapter-1-what-you-need-and-installation) |
+| 2 | Pick one conversation you use | It is in the left list and ready to send | [Chapter 2](#chapter-2-start-using-it-on-this-pc-only-first-time-setup) |
+| 3 | Ask "How far did you get with yesterday's work?" | It answers from where you left off | [Chapter 7](#chapter-7-ask-questions-and-get-answers) |
+| 4 | Turn on **Notifications** | You are told when an answer comes while you look at another window | [Chapter 7](#chapter-7-ask-questions-and-get-answers) |
+| 5 | To use it while out, connect a Telegram bot | Ask the bot and the same conversation answers | [Chapter 12](#chapter-12-use-it-from-messengers) |
+
+Hana, Duri, and the conversation names in this manual's examples are made up. The pictures are of screens made for testing.
+
 ## Index
 
-Find what you want to do and go straight there.
+Find what you want to do and go straight there. To look up text you saw on the screen, see [Find a button or word](#find-a-button-or-word-az).
 
 **Start and connect**
 
@@ -129,6 +141,77 @@ Find what you want to do and go straight there.
 | Call Ieon from my own program | [Chapter 17](#chapter-17-operations) | [External programs tab](#admin--external-programs) |
 | Change the screen language | — | [Settings header and tabs](#header-and-tabs), [Log in](#log-in) |
 | Fix something that doesn't work | [Part 3](#part-3-troubleshooting) | — |
+
+### Find a button or word (A–Z)
+
+Look up the text you saw on the screen, what it does, and where it is explained.
+
+| Text on the screen | What it does | Explained in |
+| --- | --- | --- |
+| **Add a messenger** | Use one more bot | [Messengers › Add a messenger](#my-settings--messengers--add-a-messenger) |
+| **Add account** | Add an engine account | [Account › Engine account sections](#my-settings--account--engine-account-sections) |
+| **Add my address** | Allow the place you are connecting from | [Hub security](#admin--hub-security) |
+| **AI replies** switch | Turn AI answers on or off | [Conversation header](#conversation-header) |
+| **Allow** (messengers) | Let someone else use your bot | [Messengers](#my-settings--messengers) |
+| **Allow**, **Deny** (card) | Permit what the AI wants to do | [To-do cards](#to-do-cards) |
+| "Allowed IPs" | Addresses that can open the hub | [Hub security](#admin--hub-security) |
+| **Alternate** | Use the same conversation in the Codex app too | [Connection settings](#connection-settings) |
+| "Approval card (minutes)" | How long an approval waits | [Register conversations](#admin--register-conversations) |
+| **Approve** (members) | Accept a sign-up request | [Hub security](#admin--hub-security) |
+| "Archive" | Where unused sessions go | [Left list](#left-list) |
+| "Call names" (assistant) | Names that call an assistant in groups | [Assistants › Assistant advanced settings](#my-settings--assistants--assistant-advanced-settings) |
+| "Call names" (bot) | Names that call a bot without @ | [Messengers › Bot advanced settings](#my-settings--messengers--bot-advanced-settings) |
+| **Change** (messengers) | Change who the bot talks with and your account | [Messengers](#my-settings--messengers) |
+| "Compatible endpoint" | Use another company's model | [Account › Engine account sections](#my-settings--account--engine-account-sections) |
+| "Concurrent questions" | How many questions one PC takes at once | [Register conversations](#admin--register-conversations) |
+| **Connect conversation** | Connect a Codex conversation you use | [Connect conversation window](#connect-conversation-window) |
+| **Create install command** | Install on a new server | [Hub security](#admin--hub-security) |
+| **Create pairing code** | Connect the Ieon App | [Apps and devices](#my-settings--apps-and-devices) |
+| **Create schedule** | Send a question at a set time | [Work](#my-settings--work) |
+| "Default account" | Account for conversations not set separately | [Account › Engine account sections](#my-settings--account--engine-account-sections) |
+| "Default permission" | Permission first chosen for new sessions | [Register conversations › New session settings](#admin--register-conversations--new-session-settings) |
+| **Delete this conversation's server history** | Delete questions and answers kept in Ieon | [Connection settings](#connection-settings) |
+| **Disconnect** | Disconnect an assistant | [Assistants](#my-settings--assistants) |
+| **Fast replies** | The default: kept ready so answers come fast | [Connection settings](#connection-settings) |
+| **Get linking number** | Members link to the shared bot | [Messengers](#my-settings--messengers) |
+| **Hand off to another AI staff member** | Show an answer to other staff and give them the next step | [Room screen](#room-screen) |
+| "Human tasks" | Choose what the AI must leave to you | [Connection settings](#connection-settings) |
+| "Isolation level" | How much is really blocked outside the folder | [Work › Set folders](#my-settings--work--set-folders) |
+| **Issue key** | Call Ieon from your program | [External programs](#admin--external-programs) |
+| **It ran** | Settle a question with an unknown result | [To-do cards](#to-do-cards) |
+| **Itmaru link** | Key and address for assistants | [Assistants](#my-settings--assistants) |
+| **Load conversation list** | See the Codex conversations on that PC | [This PC / PC settings](#my-settings--this-pc--pc-settings) |
+| **Log in with API key** | Use an account billed by use | [Account › Engine account sections](#my-settings--account--engine-account-sections) |
+| **Log out** | Leave on this browser | [Header and tabs](#header-and-tabs) |
+| **Mute** | Turn off your sound in a live conversation | [Voice window and live bar](#voice-window-and-live-bar) |
+| **New session** | A new conversation with its own folder | [New session window](#new-session-window) |
+| **Notifications** | Be told about answers and approvals | [Left list](#left-list) |
+| **PC connection link** | Make a link that connects a PC to the hub | [Apps and devices](#my-settings--apps-and-devices) |
+| **Personal assistants** | Connect assistants such as Dots | [Assistants](#my-settings--assistants) |
+| **Phone notifications** | Get notifications with the app closed | [Apps and devices](#my-settings--apps-and-devices) |
+| **Read aloud** | Hear new answers | [Conversation header](#conversation-header) |
+| **Resend** | Send a question that did not go out | [To-do cards](#to-do-cards) |
+| **Restore** | Use an archived session again | [Left list](#left-list) |
+| **Revoke** (device) | Cut off a PC right away | [Apps and devices](#my-settings--apps-and-devices) |
+| "Role" | A guide for AI staff | [Messenger advanced](#admin--messenger-advanced) |
+| **Room** ＋ | Put several AI staff in one room | [Room create and edit window](#room-create-and-edit-window) |
+| **Save visible sessions** | Choose conversations for an external program | [External programs](#admin--external-programs) |
+| "Server language" | Language of messenger replies and server text | [Register conversations](#admin--register-conversations) |
+| **Set folders** | Folders a staff member uses | [Work › Set folders](#my-settings--work--set-folders) |
+| "Shared guide" | Text put before every question in a room | [Room create and edit window](#room-create-and-edit-window) |
+| **Shared** | Connection you and Ieon use together | [Connection settings](#connection-settings) |
+| "Skill URL" | Address for the Kakao builder | [Messenger advanced](#admin--messenger-advanced) |
+| **Sleep** | Rest a new session | [Connection settings](#connection-settings) |
+| **Stop waiting** | Stop waiting for an assistant's late answer | [Messages and input bar](#messages-and-input-bar) |
+| **Stop** | Stop only this question | [Messages and input bar](#messages-and-input-bar) |
+| "Talk with" | Change who the bot talks with | [Messengers](#my-settings--messengers) |
+| **Tasks** | All approvals, progress, and results | [Tasks drawer](#tasks-drawer) |
+| **Temporary password** | Help a member who forgot the password | [Hub security](#admin--hub-security) |
+| **Turn on work mode** | Let it change files and run commands | [Connection settings](#connection-settings) |
+| "Usage mode" | Switch between PC mode and hub mode | [This PC / PC settings](#my-settings--this-pc--pc-settings) |
+| **Usage · limits** | See use and set limits | [Account › Usage and limits](#my-settings--account--usage-and-limits) |
+| "Voice method" | How you speak and listen | [Account › OpenAI voice](#my-settings--account--openai-voice) |
+| "What this bot can see" | Choose which conversations a bot shows | [Messengers › Bot advanced settings](#my-settings--messengers--bot-advanced-settings) |
 
 ---
 
@@ -202,6 +285,12 @@ Ieon sends questions from the web, messengers, and apps into **Codex and Claude 
 
 **Check the result:** the conversation is in the left list with the status "Ready to send". First-time setup does not open again next time.
 
+**Try it — Hana's first day**
+
+> 1. Hana used a conversation called "Payment module work" in Codex yesterday. She opens **Ieon** on the desktop.
+> 2. She presses **This PC only** → **Continue** → "Payment module work" at the top of the list.
+> 3. She presses **Open conversation** and asks "How far did you get with yesterday's work?". If the answer carries on from yesterday, it works.
+
 **If it doesn't work**
 
 | If you see | Do this |
@@ -273,6 +362,12 @@ Ieon sends questions from the web, messengers, and apps into **Codex and Claude 
 - To change that PC's settings, pick the PC in **Settings → PC settings** on the hub screen.
 - To go back to using only the PC, choose "This PC only" in **Settings → This PC → Usage mode** on the PC screen and press **Change usage mode**. Conversation history and bot settings are not deleted.
 
+**Try it — connect a laptop to the hub**
+
+> 1. On her laptop, Hana opens the hub screen and presses **Create link** → **Copy**.
+> 2. She pastes it into a new tab on the same laptop and presses **Connect**.
+> 3. When "Hana's laptop · Connected" is in the hub's "Devices" table, it is done. For the office PC, she does the same there with a new link.
+
 **If it doesn't work**
 
 | If you see | Do this |
@@ -311,6 +406,8 @@ Ieon sends questions from the web, messengers, and apps into **Codex and Claude 
 | An Antigravity or Grok session | ① Enter the session ID in **Settings → This PC (PC settings on a hub) → Advanced settings → Antigravity · Grok allowlist** and press **Add to allowlist** ② Enter the same ID in **Settings → Admin → Register conversations → Register manually** and press **Save** |
 | A running Claude Code window (channel) | See the Claude channel part of the [Reference Manual](MANUAL_REFERENCE.md) |
 
+**Try it:** press **＋ Connect conversation** and choose "Trip planning notes". A dimmed row marked "Connected" is already in your list.
+
 **If it doesn't work**
 
 | If you see | Do this |
@@ -326,7 +423,7 @@ Ieon sends questions from the web, messengers, and apps into **Codex and Claude 
 
 ### Chapter 6 Create a new session
 
-- **Who:** everyone. The **＋ New session** button shows only where the admin has turned the feature on
+- **Who:** everyone. It works after the admin (or you, in PC mode) turns the feature on
 - **Purpose:** make a new conversation with its own work folder
 - **When:** you want to start new work without mixing it into a conversation you use
 - **You need:** the feature turned on ("Turn on new session creation" in **Settings → Admin → Register conversations → New session settings**)
@@ -350,11 +447,13 @@ Ieon sends questions from the web, messengers, and apps into **Codex and Claude 
 | Take it out of the archive | It is archived after 14 days without use. Press **Restore** in the archive at the bottom of the left list |
 | Delete it | **Connection settings → New session → Delete**. This can't be undone. The engine's own history stays |
 
+**Try it:** make one with engine Codex, name `trip-plan`, and the default permission, then send "Make a packing table for a four-day trip and save it as a file". The file is made in that session's own folder, so it doesn't mix with other work.
+
 **If it doesn't work**
 
 | If you see | Do this |
 | --- | --- |
-| No **＋ New session** button | The admin must turn the feature on |
+| A message that new sessions are turned off | Turn them on in **Settings → Admin → Register conversations → New session settings**. Members ask the admin |
 | "Couldn't create a new session: …" | Fix the reason shown after it (name format, same name, limit) |
 | The "The hub needs a Codex login" card | Press **Go to login** and log in to Codex on the hub |
 
@@ -386,6 +485,14 @@ Ieon sends questions from the web, messengers, and apps into **Codex and Claude 
 - **Fast replies (default):** Ieon keeps the Codex conversation loaded so answers come quickly. The first question after about an hour of rest takes around 10 seconds more. In this mode, **don't use the same conversation in the Codex app at the same time.**
 - **Alternating with the Codex app:** choose **Alternate** in **Connection settings → Advanced**. Close that conversation in the Codex app before you send.
 - **Deleting history:** **Connection settings → Delete this conversation's server history**. Only the questions and answers kept in Ieon are deleted. The original Codex or Claude history stays.
+
+**Try it — questions people often ask**
+
+> - Carry on: "How far did you get with yesterday's work? Only what's left, in three lines."
+> - Keep it short: "Answer in one line."
+> - Stop and ask again: if the answer gets long, **Stop** → "Do it again as a table only."
+>
+> The question goes into the same conversation, so you don't have to explain the earlier part again.
 
 **If it doesn't work:** a **card** in the conversation shows the reason and buttons. Do what the button says. The full list is in the [Card table](#card-table).
 
@@ -420,6 +527,14 @@ Normal questions only read. Only a conversation with work mode on can edit files
 
 **Choosing human tasks (optional):** in **Connection settings → Human task**, pick "Run any command", "Edit any file", or "Request more permissions", or type text such as `git push`, and press **Save**. The AI does not do anything that matches; it hands it to you as a card. Press **Done by me** if you did it, or **Won't do** if you decided not to.
 
+**Try it — hand over a test run**
+
+> 1. In "Payment module work", turn on **Work mode**.
+> 2. Send "Run the refund tests and tell me the result".
+> 3. The card shows `npm test -- refund` and the work folder. That is what you asked for, so press **Allow**.
+> 4. If it shows a command you didn't ask for or a folder you don't know, press **Deny** and ask why.
+> 5. When the work is done, turn work mode off. It goes back to reading only.
+
 **If it doesn't work**
 
 | If you see | Do this |
@@ -449,6 +564,17 @@ Normal questions only read. Only a conversation with work mode on can edit files
 
 **Check the result:** approvals you handled leave the list, and finished questions are under "Recent".
 
+**What to look at first**
+
+| What the drawer shows | Meaning | Do this |
+| --- | --- | --- |
+| An approval request | The AI has stopped and is waiting for you. After 15 minutes (default) it is denied | Look at the command and folder and decide right away |
+| "Sending" for a long time | Long work, or waiting for an approval | See whether an approval is waiting on the same row. To give up, **Stop** |
+| "Needs review" | It isn't known whether it ran | Press **To conversation** and settle the card |
+| Finished under "Recent" | A finished question | Read the answer again with **Details** |
+
+**Try it:** send one question to each of three conversations and open **Tasks**. Allow one approval here and you are done without moving between conversations.
+
 **If it doesn't work:** if a task link shows "Can't view this task", the task belongs to someone else.
 
 **Next:** to name conversations and have them work together, [Chapter 10](#chapter-10-ai-staff-and-rooms).
@@ -472,6 +598,13 @@ Normal questions only read. Only a conversation with work mode on can edit files
 5. To show an answer to another staff member and have them continue, press **Hand off to another AI staff member** on that answer.
 
 **Check the result:** the list shows icons and @names, and each answer in the room shows who gave it.
+
+**Try it — two staff members write a tax article**
+
+> 1. Name the "Tax advice" conversation `TaxBot` and the "Blog writing" conversation `Writer`.
+> 2. Make a "Writing room" with both and make `TaxBot` the lead. The shared guide is "We write tax articles for the blog".
+> 3. Ask "@TaxBot what do I need for this VAT return?".
+> 4. Under the answer, hand it off to `Writer` with "Write this so a beginner can read it".
 
 **If it doesn't work**
 
@@ -514,13 +647,23 @@ Normal questions only read. Only a conversation with work mode on can edit files
 
 **Changing it:** press **Edit** in the table, change the values, and press **Save changes**. Use **Turn off** to pause it and **Delete** to remove it.
 
+**Try it — a summary every morning**
+
+> 1. Under scheduled tasks, choose "Payment module work", daily, 09:00.
+> 2. Enter "Summarize yesterday's changes in three lines" as the question and 1 as the daily max, then create it.
+> 3. When the table shows it is on with the next time, it is done. The answer is in that conversation the next morning.
+
 **If it doesn't work**
 
 | If you see | Meaning and what to do |
 | --- | --- |
 | "That folder doesn't exist on that PC" | Make the folder first and enter its full path |
 | "AI staff are using this folder…" | Detach the folder from that staff member, then remove it |
-| "Skipped: in progress", "Skipped: PC disconnected" | Only that run was skipped. The next one is sent as usual |
+| "Skipped: in progress", "Skipped: busy" | It was working on another question then. Only that run is skipped |
+| "Skipped: PC disconnected", "Skipped: session off" | The PC or the Claude session was off. Keep it on at that time |
+| "Skipped: daily limit", "Skipped: account limit" | The schedule's daily max or the account's limit was used up. Raise it or leave it |
+| "Skipped: work mode" | A schedule only sends questions. Turn off work mode for that conversation |
+| "Skipped: connected to hub" | This PC is connected to a hub. Make the schedule on the hub screen |
 | "Paused — the last question's result needs review…" | Settle the card in that conversation and press **Turn back on** |
 
 **Next:** to get answers in a messenger too, [Chapter 12](#chapter-12-use-it-from-messengers).
@@ -582,6 +725,13 @@ Changes apply right away. There is no separate save button.
 
 To unlink, press **Disconnect** in the same table. **Bot owners should not use this.** They were already registered in 12-1.
 
+**Try it — ask from Telegram while out**
+
+> 1. On the PC, Hana connects the bot and sends it the number. This is needed only once.
+> 2. On the subway she sends the bot `/sessions`, then `/use 1` to pick "Payment module work".
+> 3. She sends "Which tests are left?" and the same conversation she uses on the PC answers.
+> 4. When her coworker Duri writes to the bot, it shows under "Access requests". Duri gets answers only after Hana presses **Allow**.
+
 **If it doesn't work**
 
 | If you see | Do this |
@@ -621,6 +771,23 @@ To unlink, press **Disconnect** in the same table. **Bot owners should not use t
 5. End a live conversation with **Hang up** in the bar below. It also ends by itself when no one speaks.
 
 **Check the result:** what you said is in the input box, or the bar says "Listening — go ahead".
+
+**Which method to choose**
+
+| When | Method |
+| --- | --- |
+| You speak now and then and don't want to pay | Built-in device (default) |
+| The browser's voice doesn't work or often mishears | OpenAI speak once, then listen |
+| You talk at length and can't look at the screen, such as driving or cooking | OpenAI live conversation |
+
+**Good to know**
+
+- If you worry about cost, lower the daily max (30 minutes by default) under [OpenAI voice](#my-settings--account--openai-voice) in **Settings → Account**.
+- Press **Mute** on the bar while you talk to someone beside you. Press it again to undo.
+- Read aloud skips code. To hear just one answer, press the read button on that answer in the app.
+- Live conversation doesn't work in rooms. Choose one conversation.
+
+**Try it:** press 🎤 and say "When is the VAT return due?". If the text in the box is right, press **Send**. If a word is wrong, fix it first.
 
 **If it doesn't work**
 
@@ -662,6 +829,8 @@ You can't give approvals by voice. Use the card's buttons.
 | Notifications, language, disconnect | [App list screen](#app-list-screen) |
 
 **Settings** such as connecting conversations, accounts, and messengers **are changed only on the web screen.**
+
+**Try it:** open `hub address/app` on the phone and install it, then make a connection code on the PC screen. Enter the address and the 8 digits on the phone and a list such as "Codex · Hana's laptop" appears. Turn notifications on to hear about approval requests right away.
 
 **If it doesn't work**
 
@@ -719,6 +888,13 @@ Even the admin can't see what members say in conversations. Backups and limits a
 
 **Changing your password:** in "My password" under **Settings → Account**, enter the current and new passwords and press **Change**. Logins elsewhere end. If you forgot it, ask the admin for a temporary password.
 
+**Try it — invite Duri**
+
+> 1. Hana turns on multi-user and tells Duri the hub address.
+> 2. Duri requests an account by email and sees "Waiting for approval".
+> 3. Hana checks Duri's email in the table and presses **Approve**.
+> 4. Duri logs in and connects their own laptop. Duri sees only Duri's conversations.
+
 **If it doesn't work**
 
 | If you see | Do this |
@@ -761,6 +937,12 @@ There is a separate guide for members: the [Member Guide](MEMBER_GUIDE.md).
 
 1. Open **Settings → Account → Usage · limits** to see "Questions today" and "Tokens this month" per account.
 2. For API key accounts you can set "Daily question limit" and "Monthly token limit". Empty means no limit.
+
+**Try it — work on the work account**
+
+> 1. Open the Codex account section, use the label "Work", **Add account** → **Log in**.
+> 2. Leave the default account and change only "Payment module work" to "Work" in the conversation table.
+> 3. When that conversation's header shows the "Work" account, it is done. Other conversations go out from your own account as before.
 
 **If it doesn't work**
 
@@ -810,6 +992,27 @@ Ieon never switches to another account or a paid API by itself. Antigravity comp
 4. See the [API Guide](API_GUIDE.md) for how to call it. When you no longer need it, press **Revoke**.
 
 **Check the result:** changes are saved right away and a green message appears at the top. The approval card time applies to new cards, and the login period from the next login.
+
+**Check these now and then**
+
+| When | Where | How it should look |
+| --- | --- | --- |
+| Answers don't come | **Settings → Apps and devices → Devices** | Every PC you use is "Connected" |
+| Daily | Numbers and the access request band in the left list | No approval waiting and no request from a stranger |
+| Weekly | Usage and limits in **Settings → Account** | API key accounts used about what you expected |
+| Monthly | The member table and the "Devices" table | No person or PC that is no longer used. If there is, cut it off |
+| Before updating | Backup in the [Hub Operations Guide](OPERATIONS.md) | There is a backup you just made |
+
+**If it doesn't work**
+
+| If you see | Do this |
+| --- | --- |
+| A message that this setting would block where you are now | It was not saved. Press **Add my address** and save again |
+| The install command doesn't work | An hour has passed. Create the install command again |
+| An external program can't find a conversation | Check that you chose its conversations and saved them |
+| You lost an external program's key | It can't be shown again. Revoke it and issue a new one |
+
+**Next:** for each screen in detail, [Part 2](#part-2-screen-by-screen). For backup and updates, the [Hub Operations Guide](OPERATIONS.md).
 
 ---
 
@@ -890,6 +1093,12 @@ You can get files only while Itmaru keeps them (usually 7 days). For a Slack app
 - **When it takes long:** leave it and the answer comes when it is done. To ask for something else first, use **Stop waiting** (`/giveup` in a messenger). The assistant may keep working, and you are not told about a late answer.
 - **Disconnecting:** press **Disconnect** in the assistant's row. It leaves every chat and its conversation history in Ieon is deleted. The conversation in the assistant's app stays. The Itmaru key stays in Itmaru, so delete it there if you no longer need it.
 
+**Try it — hand a file to Dots**
+
+> 1. In **Settings → Assistants**, check that Dots is "Connected" and open the chat.
+> 2. Choose a table file with **📎** and send "Summarize it in three lines and turn the table into a PDF".
+> 3. Press the PDF's name under the answer to get it. If you asked in Telegram, it comes as an attachment after the answer.
+
 **If it doesn't work**
 
 | If you see | Do this |
@@ -905,7 +1114,7 @@ You can get files only while Itmaru keeps them (usually 7 days). For a Slack app
 
 ## Part 2 Screen by screen
 
-Every screen is described in the same order: **how to open · what it does · steps · main items**.
+Every screen is described in the same order: **how to open · what it does · steps · picture · main items**. The red numbers in a picture match the numbers on the line below it.
 
 ### Screen map
 
@@ -915,8 +1124,8 @@ Every screen is described in the same order: **how to open · what it does · st
 | Conversation screen | [Left list](#left-list) · [Conversation header](#conversation-header) · [To-do cards](#to-do-cards) · [Messages and input bar](#messages-and-input-bar) | The first screen |
 | Windows on it | [Connect conversation](#connect-conversation-window) · [New session](#new-session-window) · [Room](#room-create-and-edit-window) · [Messenger connection](#messenger-connection-wizard) | Buttons in the left list |
 | Side panels on it | [Tasks drawer](#tasks-drawer) · [Connection settings](#connection-settings) | **Tasks** at the bottom left · **Connection settings** at the top right |
-| Settings → My settings | [This PC / PC settings](#my-settings--this-pc--pc-settings) · [Work](#my-settings--work) · [Account](#my-settings--account) · [Messengers](#my-settings--messengers) · [Assistants](#my-settings--assistants) · [Apps and devices](#my-settings--apps-and-devices) | **Settings** at the bottom left |
-| Settings → Admin | [Register conversations](#admin--register-conversations) · [Messenger advanced](#admin--messenger-advanced) · [Hub security](#admin--hub-security) · [External programs](#admin--external-programs) | **Settings → Admin** |
+| Settings → My settings | [This PC / PC settings](#my-settings--this-pc--pc-settings) · [Work](#my-settings--work) ([folders](#my-settings--work--set-folders)) · [Account](#my-settings--account) ([engine accounts](#my-settings--account--engine-account-sections), [usage](#my-settings--account--usage-and-limits), [voice](#my-settings--account--openai-voice)) · [Messengers](#my-settings--messengers) ([add](#my-settings--messengers--add-a-messenger), [advanced](#my-settings--messengers--bot-advanced-settings)) · [Assistants](#my-settings--assistants) ([advanced](#my-settings--assistants--assistant-advanced-settings)) · [Apps and devices](#my-settings--apps-and-devices) | **Settings** at the bottom left |
+| Settings → Admin | [Register conversations](#admin--register-conversations) ([new session settings](#admin--register-conversations--new-session-settings)) · [Messenger advanced](#admin--messenger-advanced) · [Hub security](#admin--hub-security) · [External programs](#admin--external-programs) | **Settings → Admin** |
 | Ieon App | [Connect](#app-connect-screen) · [List](#app-list-screen) · [Conversation](#app-conversation-screen) · [Room](#app-room-screen) · [Tasks](#app-tasks-screen) | The Ieon App on a phone or PC |
 
 ### Conversation screen (`/`)
@@ -929,6 +1138,10 @@ Every screen is described in the same order: **how to open · what it does · st
   1. The admin leaves the email empty and enters only the password. Members enter email and password.
   2. Press **Log in**.
   3. If you are new, tick the agreement box and press **Sign-up request**.
+
+![Log in](../images/manual/en/login.webp)
+
+① Email · ② Password · ③ Log in · ④ Agreement · ⑤ Sign-up request · ⑥ Language
 
 | Item | Description |
 | --- | --- |
@@ -947,6 +1160,10 @@ Every screen is described in the same order: **how to open · what it does · st
   1. Enter the same password in both boxes.
   2. Press **Create**. The conversation screen opens right away.
 
+![Create admin](../images/manual/en/admin.webp)
+
+① Password · ② Confirm password · ③ Create
+
 | Item | Description |
 | --- | --- |
 | "Password", "Confirm password" | 10 or more characters; both boxes must match |
@@ -959,6 +1176,10 @@ Every screen is described in the same order: **how to open · what it does · st
 - **Steps:**
   1. Tell the admin that you applied.
   2. When you hear it is approved, reload the screen or log in again.
+
+![Waiting for approval](../images/manual/en/pending.webp)
+
+① Waiting for approval · ② Log out
 
 | Item | Description |
 | --- | --- |
@@ -984,6 +1205,14 @@ Every screen is described in the same order: **how to open · what it does · st
 - **What it does:** choose the usage mode and connect the first conversation.
 - **Steps:** go through the steps below from the top. Steps already decided are skipped.
 
+![First-time setup (4 steps) 1](../images/manual/en/setup-mode.webp)
+
+① This PC only · ② Connect to my hub · ③ Do it later
+
+![First-time setup (4 steps) 2](../images/manual/en/setup-pick.webp)
+
+① Conversation to continue · ② Do it later
+
 | Step | Text on the screen | What to do |
 | --- | --- | --- |
 | 1 | "How will you use it?" | **This PC only** or **Connect to my hub**. "Ieon public service" is coming soon |
@@ -1005,11 +1234,15 @@ Every screen is described in the same order: **how to open · what it does · st
   2. A number badge means something needs your attention. Open those first.
   3. Use the top buttons for new conversations and the bottom buttons for other screens.
 
+![Left list](../images/manual/en/list.webp)
+
+① Connect conversation · ② New session · ③ Messenger access requests · ④ New room · ⑤ Conversation (AI staff) · ⑥ Notifications · ⑦ Tasks · ⑧ Messenger · ⑨ Personal assistant · ⑩ Settings
+
 | Item | Description |
 | --- | --- |
 | Text under "Ieon" | Where you are: "This PC" or "Hub · address · Administrator" (or your email) |
 | **＋ Connect conversation** | Opens the [connect conversation window](#connect-conversation-window) |
-| **＋ New session** | Opens the [new session window](#new-session-window). Shown only when the feature is on |
+| **＋ New session** | Opens the [new session window](#new-session-window). If the feature is off, you are told when you create one |
 | "Choose a usage mode — …" | Shown only on a PC with no usage mode set. Press it to go to Settings |
 | "Messenger access requests" strip | Shown when someone who isn't allowed wrote to the bot |
 | "Rooms", **＋ Room** | Room list and [creating a room](#room-create-and-edit-window) |
@@ -1031,6 +1264,10 @@ Every screen is described in the same order: **how to open · what it does · st
   2. To hear answers, turn on **🔈 Read aloud**.
   3. Change settings for this conversation only in **Connection settings**.
 
+![Conversation header](../images/manual/en/chat.webp)
+
+① Engine · ② Account · ③ Status · ④ AI replies switch · ⑤ Read aloud · ⑥ Connection settings · ⑦ My question · ⑧ Answer · ⑨ Voice input · ⑩ Message box · ⑪ Send
+
 | Item | Description |
 | --- | --- |
 | **←** | Back to the list on a phone |
@@ -1050,6 +1287,10 @@ Every screen is described in the same order: **how to open · what it does · st
   1. Read the card's title and text. For an approval card, check the command and work folder.
   2. Press the card's button. The card disappears or shows the result.
 
+![To-do cards](../images/manual/en/card.webp)
+
+① Work mode mark · ② Command to run · ③ Allow (this once) · ④ Deny
+
 | Item | Description |
 | --- | --- |
 | Title | What is needed. All kinds are in the [Card table](#card-table) |
@@ -1068,6 +1309,10 @@ Every screen is described in the same order: **how to open · what it does · st
   2. Press **Send**.
   3. The answer appears after "✓ Received" → "Running…" → "✓ Done". Press **Stop** to stop it.
   4. If a file name is under the answer, press it to get the file.
+
+![Messages and input bar](../images/manual/en/chat.webp)
+
+① Engine · ② Account · ③ Status · ④ AI replies switch · ⑤ Read aloud · ⑥ Connection settings · ⑦ My question · ⑧ Answer · ⑨ Voice input · ⑩ Message box · ⑪ Send
 
 | Item | Description |
 | --- | --- |
@@ -1090,9 +1335,13 @@ Every screen is described in the same order: **how to open · what it does · st
   1. (Hub) Choose the PC.
   2. Press one conversation in the list. It connects and opens right away.
 
+![Connect conversation window](../images/manual/en/connect.webp)
+
+① PC (on a hub) · ② Conversation to connect · ③ Enter an ID yourself · ④ Close
+
 | Item | Description |
 | --- | --- |
-| "PC" | Shown only on a hub. Members see only their own PCs |
+| "PC" | Choose it on a hub. Members see only their own PCs. On the PC screen it is empty and there is nothing to choose |
 | Conversation list | Recent Codex conversations with title, folder, and last use. Ones already connected say "Connected" |
 | **Advanced: enter conversation ID** | When it isn't in the list: enter the Codex conversation ID and a name, then **Connect** |
 | **Try again** | Loads the list again when it failed |
@@ -1107,10 +1356,14 @@ Every screen is described in the same order: **how to open · what it does · st
   2. Set the name and permissions.
   3. Press **Create** and send the first question to the new conversation.
 
+![New session window](../images/manual/en/newsess.webp)
+
+① Engine · ② Where · ③ Name · ④ Permissions · ⑤ Count and limit · ⑥ Create
+
 | Item | Description |
 | --- | --- |
 | "Engine" | Codex, Claude, Antigravity, Grok |
-| "Where" | Shown only on a hub. PCs and engine cells can do commands and file work; "Hub (text replies only)" answers in text. A PC that is off is marked "(off)" |
+| "Where" | Choose it on a hub. PCs and engine cells can do commands and file work; "Hub (text replies only)" answers in text. A PC that is off is marked "(off)". On the PC screen leave it, and the session is made on this PC |
 | "Name" | 2–32 letters, numbers, or - |
 | "Permissions" | "Read/write inside work folder (default)", "Read only", or "Full (run commands, internet)". Full is shown only if the admin allows it |
 | Current count | How many sessions exist, and the limit |
@@ -1125,6 +1378,10 @@ Every screen is described in the same order: **how to open · what it does · st
   1. Set the room name.
   2. Tick the members and choose the lead.
   3. Write shared instructions if you need them, then press **Save**.
+
+![Room create and edit window](../images/manual/en/room-new.webp)
+
+① Room name · ② Members · ③ Lead · ④ Shared guide · ⑤ Save
 
 | Item | Description |
 | --- | --- |
@@ -1144,6 +1401,10 @@ Every screen is described in the same order: **how to open · what it does · st
   2. If someone should continue from an answer, press **Hand off to another AI staff member**.
   3. Choose who receives it, write a message to include, and hand it off.
 
+![Room screen](../images/manual/en/room.webp)
+
+① Room settings · ② Who answered · ③ Hand off · ④ Call with @name
+
 | Item | Description |
 | --- | --- |
 | Room name and note | Number of members and the lead |
@@ -1159,6 +1420,14 @@ AI staff do not call each other by themselves. Work passes on only when a person
 - **How to open:** **Messengers** at the bottom left (PC mode, admin), or **Set up** in the last step of first-time setup.
 - **What it does:** connects the first bot of a messenger and registers you as its owner.
 - **Steps:** go through the steps below in order.
+
+![Messenger connection wizard 1](../images/manual/en/wizard-pick.webp)
+
+① Messenger and status · ② Advanced · ③ Close
+
+![Messenger connection wizard 2](../images/manual/en/wizard-token.webp)
+
+① How to make the bot · ② Token box · ③ Back · ④ Connect
 
 | Step | Text on the screen | What to do |
 | --- | --- | --- |
@@ -1184,6 +1453,10 @@ AI staff do not call each other by themselves. Work passes on only when a person
   2. Look at "In progress · needs review".
   3. Open the content with **Details** and the conversation with **To conversation**.
 
+![Tasks drawer](../images/manual/en/tasks.webp)
+
+① Waiting for approval · ② Allow here · ③ Details · ④ To conversation · ⑤ Close
+
 | Item | Description |
 | --- | --- |
 | "Awaiting approval · human tasks" | **Allow (this time only)**, **Deny**, **Done by me**, **Won't do** right here |
@@ -1201,6 +1474,10 @@ AI staff do not call each other by themselves. Work passes on only when a person
   1. Open the conversation you want to change first.
   2. Open the section you need and change it. Sections with **Save** are saved only when you press it.
   3. Close with **✕**.
+
+![Connection settings](../images/manual/en/panel.webp)
+
+① Current connection · ② Turn on work mode · ③ Human tasks · ④ AI staff name and role · ⑤ Delete stored history · ⑥ Sleep, delete · ⑦ Codex connection mode
 
 | Item | Description |
 | --- | --- |
@@ -1235,6 +1512,10 @@ AI staff do not call each other by themselves. Work passes on only when a person
   2. Speak. For a live conversation, a bar appears at the bottom.
   3. Press **Hang up** when done.
 
+![Voice window and live bar](../images/manual/en/voice.webp)
+
+① Cancel · ② OK
+
 | Item | Description |
 | --- | --- |
 | "Before using voice", "Before using OpenAI voice" | Tells you which company's servers the voice passes through |
@@ -1255,6 +1536,10 @@ AI staff do not call each other by themselves. Work passes on only when a person
   2. Press a tab below. The last tab you opened is remembered.
   3. Press **← Conversations** when done. Most changes are saved right away.
 
+![Header and tabs](../images/manual/en/set-head.webp)
+
+① Conversations · ② Screen language · ③ Log out · ④ My settings, Admin · ⑤ Tabs
+
 | Item | Description |
 | --- | --- |
 | **← Conversations** | Back to the conversation screen |
@@ -1274,7 +1559,7 @@ Who sees which tab:
 | My settings | Apps and devices | ○ | ○ | ○ |
 | Admin | Register conversations | ○ | ○ | — |
 | Admin | Messenger advanced | ○ | ○ | — |
-| Admin | Hub security | — | ○ | — |
+| Admin | Hub security | shown, no use | ○ | — |
 | Admin | External programs | ○ | ○ | — |
 
 #### My settings › This PC / PC settings
@@ -1285,6 +1570,10 @@ Who sees which tab:
   1. (Hub) Choose the PC in the "PC" box. A PC that is off says "(disconnected)" and can't be changed.
   2. Check that "Turn on AI replies" is on.
   3. To change work folders or connection modes per conversation, open **Advanced settings**.
+
+![My settings › This PC / PC settings](../images/manual/en/set-pc.webp)
+
+① PC (on a hub) · ② Change usage mode · ③ Turn on AI replies · ④ Codex model · ⑤ Conversations to use · ⑥ Load conversation list
 
 | Item | Description |
 | --- | --- |
@@ -1304,6 +1593,10 @@ Who sees which tab:
   1. **Register** a folder by name and path, then attach it with **Set folders** in a staff row.
   2. For a schedule, enter the conversation, time, and question, then press **Create schedule**.
 
+![My settings › Work](../images/manual/en/set-work.webp)
+
+① Folder name and path · ② Register · ③ Set folders · ④ Conversation · ⑤ Daily, interval, once · ⑥ Question to send · ⑦ Create schedule · ⑧ Edit, off, delete
+
 | Item | Description |
 | --- | --- |
 | "PC · cell" | Shown only on a hub. Which PC's folders to handle |
@@ -1315,6 +1608,27 @@ Who sees which tab:
 | **Create schedule** | Saves after a confirmation. Up to 20 schedules |
 | **Edit**, **Turn off**, **Turn back on**, **Delete** in the table | Handle existing schedules. After editing, **Save changes** |
 
+#### My settings › Work › Set folders
+
+- **How to open:** **Set folders** on that staff member's row in the "AI staff" table under **Settings → Work**.
+- **What it does:** sets which folders one staff member uses, and whether it may only read them or also change them.
+- **Steps:**
+  1. **Register** the folders first. With no folder registered there is nothing to choose.
+  2. Choose one personal folder. The work is done there.
+  3. For folders to share, choose "Read only" or "Read and write".
+  4. Read the "Isolation level" and press **Save**.
+
+![My settings › Work › Set folders](../images/manual/en/folder.webp)
+
+① Personal folder · ② Shared folders · ③ Save
+
+| Item | Description |
+| --- | --- |
+| "Personal folder" | The one folder that staff member works in. A new session made in Ieon keeps its own folder, so this doesn't change |
+| Not used, read only, or read and write for each folder | Folders several staff members share, up to 10 |
+| "Isolation level" | What you choose and **what is really blocked** can differ. It depends on the engine and the PC, so read it before you decide |
+| **Save**, **Close** | Save after a confirmation, or stop |
+
 #### My settings › Account
 
 - **How to open:** **Settings → Account**.
@@ -1323,6 +1637,10 @@ Who sees which tab:
   1. (Hub) Choose "Account location".
   2. Open the engine's section, add an account, and log in.
   3. Choose the default account. Detailed steps are in [Chapter 16](#chapter-16-engine-accounts-and-usage).
+
+![My settings › Account](../images/manual/en/set-acct.webp)
+
+① Codex accounts · ② Claude accounts · ③ Antigravity accounts · ④ Grok accounts · ⑤ Usage · limits · ⑥ OpenAI voice
 
 | Item | Description |
 | --- | --- |
@@ -1336,6 +1654,73 @@ Who sees which tab:
 
 Members see only "My password".
 
+#### My settings › Account › Engine account sections
+
+- **How to open:** in **Settings → Account**, open one of the Codex, Claude, Antigravity, or Grok account sections.
+- **What it does:** adds accounts for each engine and sets which account questions go out from.
+- **Steps:**
+  1. Enter a label and press **Add account**.
+  2. On the new row, **Log in** or enter an API key.
+  3. Choose the "Default account", or choose per conversation in the table below.
+
+![My settings › Account › Engine account sections](../images/manual/en/acct-codex.webp)
+
+① Log in · ② Label · ③ Add account · ④ Default account · ⑤ Account per conversation
+
+| Item | Description |
+| --- | --- |
+| First row, the default login | The login that PC already uses. If you add nothing, this is used |
+| "Account label" | A name to recognize the account by, such as Personal or Work |
+| **Add account** | Adds a row. It is not logged in yet |
+| **Log in**, **Open approval window** | Log in with a subscription account |
+| **Log in with API key**, **Enter API key** | Use an API key, which is billed by use |
+| "Compatible endpoint", **Save compatible endpoint** | Use another company's compatible endpoint. Only for new sessions made in Ieon |
+| "Default account" | The account for every conversation you haven't set separately |
+| "Use default account" in the conversation table | Choose here to use a different account for that conversation only |
+
+#### My settings › Account › Usage and limits
+
+- **How to open:** open **Usage · limits** in **Settings → Account**. You can also get here from the card on a conversation that hit its limit.
+- **What it does:** shows how much each account has used and keeps API costs down.
+- **Steps:**
+  1. Look at today's questions and this month's tokens for each account.
+  2. For an API key account, enter limits and press **Save**.
+
+![My settings › Account › Usage and limits](../images/manual/en/acct-usage.webp)
+
+① Account and questions today · ② Daily question and monthly token limits · ③ Save
+
+| Item | Description |
+| --- | --- |
+| "Questions today", "Tokens this month" | What was used through Ieon. Use in other programs is not included |
+| "Daily question limit", "Monthly token limit" | Empty means no limit. They apply only to API key accounts |
+| **Save** | Applies from the next question. Over the limit, the question is not sent and a card tells you. It is not sent again by itself |
+
+#### My settings › Account › OpenAI voice
+
+- **How to open:** "OpenAI voice" in the lower part of **Settings → Account**.
+- **What it does:** chooses how you speak and listen, and limits OpenAI costs.
+- **Steps:**
+  1. If the device's built-in voice is enough, leave it. It needs no key and costs nothing.
+  2. To use OpenAI, enter a key and press **Save key**.
+  3. Choose the "Voice method" and the "Voice".
+  4. Open **Limits, members and models** and check the time limits.
+
+![My settings › Account › OpenAI voice](../images/manual/en/acct-voice.webp)
+
+① Voice method · ② OpenAI key · ③ Voice · ④ Daily max · ⑤ Hang up when silent · ⑥ Longest call · ⑦ Members can use it · ⑧ Models
+
+| Item | Description |
+| --- | --- |
+| "Voice method" | Built-in device, speak once then listen, or live conversation ([Chapter 13](#chapter-13-voice)) |
+| "OpenAI API key", **Save key**, **Delete key** | Saved after it is checked. A saved key is never shown again |
+| "Voice" | The voice that reads answers |
+| "Daily max (min)" | Time you can use in a day. 30 minutes by default |
+| "Hang up after silence (sec)" | Ends a live conversation when nobody speaks. 60 seconds by default |
+| "Max per call (min)" | Length of one live conversation. 15 minutes by default |
+| **Members can use it**, "Member daily max (min)" | Whether members can use this key, and how long each may use it in a day (10 minutes by default) |
+| "Live model", "Transcription model", "Read-aloud model" | Normally leave them. Change them only when OpenAI changes its models |
+
 #### My settings › Messengers
 
 - **How to open:** **Settings → Messengers**.
@@ -1344,6 +1729,10 @@ Members see only "My password".
   1. Press **Change** on the messenger's row.
   2. Choose "Talk with" and "My account". They apply right away.
   3. To use another bot, enter the messenger, token, and who to talk with in **Add a messenger**, then press **Add bot**.
+
+![My settings › Messengers](../images/manual/en/set-msg.webp)
+
+① Who you talk to · ② Talk with · ③ Add a messenger · ④ Advanced settings · ⑤ Access requests · ⑥ Get linking number (members)
 
 | Item | Description |
 | --- | --- |
@@ -1355,6 +1744,52 @@ Members see only "My password".
 | **Allow** in "Access requests" | People who aren't allowed and wrote in the last 24 hours. Allowing them lets them use that bot |
 | **Get linking number** in "Messenger connection" | Where members link their account to the shared bot ([12-4](#12-4-link-my-account-to-the-shared-bot-members)) |
 
+#### My settings › Messengers › Add a messenger
+
+- **How to open:** **Add a messenger** in **Settings → Messengers**.
+- **What it does:** lets you use one more bot, for example to keep a work bot and an assistant bot apart.
+- **Steps:**
+  1. Choose the messenger and paste the token you got from it.
+  2. Choose who this bot talks with.
+  3. Press **Add bot**, then write to the bot once in the messenger.
+
+![My settings › Messengers › Add a messenger](../images/manual/en/msg-add.webp)
+
+① Messenger · ② Token · ③ Talk with · ④ Add bot
+
+| Item | Description |
+| --- | --- |
+| Messenger | Telegram, Discord, Slack, LINE, and so on |
+| "Token" | The text the messenger gave you when you made the bot. Don't enter the token of a bot you already use |
+| Who it talks with | Codex/Claude or a connected assistant |
+| **Add bot** | That is all. Ieon reads the bot's name and ID by itself |
+
+#### My settings › Messengers › Bot advanced settings
+
+- **How to open:** in **Settings → Messengers**, **Change** on that row → **Advanced settings**.
+- **What it does:** changes one bot's token, name, role, people, and visible conversations. You normally don't need to open it.
+- **Steps:**
+  1. Change only the box you need. It is saved right away.
+  2. Only for the token, enter the new one and press **Save**.
+
+![My settings › Messengers › Bot advanced settings](../images/manual/en/msg-adv.webp)
+
+① Change the token · ② Name · ③ Role · ④ Call names · ⑤ Extra allowed users · ⑥ Reply language · ⑦ What this bot can see · ⑧ Turn this bot on · ⑨ Delete bot
+
+| Item | Description |
+| --- | --- |
+| "Token" | Change it only when the messenger gave you a new one |
+| "Status" | Whether it is connected, and the bot's name. The reason is here when it doesn't work |
+| "Name" | The name shown in Ieon. The bot's name in the messenger doesn't change |
+| "Role" | The role for this bot's staff (made in the [Messenger advanced tab](#admin--messenger-advanced)) |
+| "Call names" | Names that call it in a group without @. Separate them with commas |
+| "Extra allowed users" | Messenger user IDs of people who may use this bot only. Normally use **Allow** under "Access requests" |
+| "Reply language" | The language of this bot's notices. It follows the server language at first |
+| "What this bot can see" | "All chats open to messengers" or "Only chosen chats" |
+| "Visible existing sessions" | Conversations this bot shows. A conversation chosen here is not shown to other bots |
+| **Turn on this bot** | When off, the bot doesn't answer. Its settings stay |
+| **Delete bot** | Removes the bot from Ieon. The bot in the messenger stays |
+
 #### My settings › Assistants
 
 - **How to open:** **Personal assistants** at the bottom left, or **Settings → Assistants**.
@@ -1363,6 +1798,14 @@ Members see only "My password".
   1. The first time, enter the "Itmaru key" and press **Connect**.
   2. If the assistants found are right, press the one button that connects them all.
   3. When "Connected" appears, press **Open chat** or **Connect a messenger**.
+
+![My settings › Assistants 1](../images/manual/en/asst-start.webp)
+
+① Assistant and status · ② Connect · ③ Itmaru link
+
+![My settings › Assistants 2](../images/manual/en/set-asst.webp)
+
+① Assistant and status · ② Open chat · ③ Connect a messenger · ④ Disconnect · ⑤ Advanced settings · ⑥ Itmaru link
 
 | Item | Description |
 | --- | --- |
@@ -1376,6 +1819,26 @@ Members see only "My password".
 | **Advanced settings** | Call names, group conversations (separate from 1:1 by default), maximum rounds of working together, approvals, features checked and not supported |
 | **Itmaru link** | Itmaru address (usually leave it), **Change key**, **Unlink from Itmaru**. Unlinking disconnects all assistants |
 
+#### My settings › Assistants › Assistant advanced settings
+
+- **How to open:** in **Settings → Assistants**, open **Advanced settings** on a connected assistant's row.
+- **What it does:** changes the names that call one assistant in groups and how it works. Normally leave it.
+- **Steps:**
+  1. Change the box you need.
+  2. Look at what is working and what is not available below to see what that assistant can do.
+
+![My settings › Assistants › Assistant advanced settings](../images/manual/en/asst-adv.webp)
+
+① Call names · ② Group conversation · ③ Collaboration limit · ④ Approval
+
+| Item | Description |
+| --- | --- |
+| "Call names" | It answers to these names in groups. Separate them with commas, up to 5 |
+| "Group conversation" | "Separate from 1:1" (recommended) keeps your 1:1 talk out of groups. "Continue from 1:1" uses one conversation |
+| "Collaboration limit" | How many times assistants pass work between them, 1–20 |
+| Boxes from the assistant, such as approval | Different for each assistant. Only what that assistant lets you change is shown |
+| "Checked and working", "Not checked yet", "Not available" | What that assistant can do, such as approvals, files, and long work |
+
 #### My settings › Apps and devices
 
 - **How to open:** **Settings → Apps and devices**.
@@ -1385,9 +1848,13 @@ Members see only "My password".
   2. To use the app, download it and press **Create pairing code** ([Chapter 14](#chapter-14-ieon-app-phone-and-pc)).
   3. Disconnect devices you don't use in the tables.
 
+![My settings › Apps and devices](../images/manual/en/set-apps.webp)
+
+① Create pairing code · ② Server address and code · ③ PC connection link · ④ Connection requests · ⑤ Connected PCs
+
 | Item | Description |
 | --- | --- |
-| **PC connection link → Create link**, **Copy** | Shown only on a hub. A link that works once, for 10 minutes |
+| **PC connection link → Create link**, **Copy** | Create it on the hub screen. A link that works once, for 10 minutes |
 | **Connection requests → Approve**, **Reject** | For connecting with a 6-digit code. Approve only if the code is the same |
 | **Revoke** in the "Devices" table | Disconnects that PC at once. To use it again, connect it anew |
 | **Turn on PC connection** | For a hub used only on its server, when you want to add PCs |
@@ -1403,6 +1870,10 @@ Members see only "My password".
 - **Steps:**
   1. If you opened a link, check the hub address and press **Connect**.
   2. To do it by hand, enter the hub address, press **Connect**, and approve the 6-digit code on the hub.
+
+![Hub connection (PC screen)](../images/manual/en/hub-link.webp)
+
+① Hub address · ② This PC's name · ③ Connect
 
 | Item | Description |
 | --- | --- |
@@ -1421,11 +1892,15 @@ Members see only "My password".
   2. For another engine's session, open **Register manually**, fill it in, and press **Save**.
   3. For new sessions, open **New session settings** and turn it on. The values below are saved as soon as you change them.
 
+![Admin › Register conversations](../images/manual/en/set-reg.webp)
+
+① Registered conversations · ② Register yourself · ③ Turn on new sessions · ④ Limits · ⑤ Sleep and archive · ⑥ Default permission · ⑦ Allow full · ⑧ Approval card (minutes) · ⑨ Stay signed in (days) · ⑩ Server language
+
 | Item | Description |
 | --- | --- |
 | "Register sessions manually" table | Registered conversations. Press one to fill the boxes below. Those from the "Install file" are for viewing only |
 | **Register manually** | ID (starts with `c_`), name, engine, PC, session ID, where it shows (web / default messenger bot). **Save**, **Delete**, **Enter new** |
-| **New session settings** → "Turn on new session creation" | Adds the **＋ New session** button |
+| **New session settings** → "Turn on new session creation" | **＋ New session** works only when this is on. For each box, see [New session settings](#admin--register-conversations--new-session-settings) |
 | New session limits | Total sessions (default 30), running at once (default 5), and per engine |
 | "Sleep after (minutes)", "Archive after (days)" | When unused sessions sleep and are archived (default 30 minutes and 14 days) |
 | "Allow choosing full (commands, internet) when creating" | Lets people make sessions that can change things outside the work folder. Turn it on only when needed |
@@ -1434,6 +1909,28 @@ Members see only "My password".
 | "Server language" | Language of messenger bot replies and text the server makes. Separate from the screen language |
 | **Back to default** | Returns that section to its first values |
 
+#### Admin › Register conversations › New session settings
+
+- **How to open:** open **New session settings** in **Settings → Admin → Register conversations**.
+- **What it does:** lets people make new sessions in Ieon, and sets how many, when they are tidied up, and their permission.
+- **Steps:**
+  1. Tick "Turn on new session creation". That alone is enough to use it.
+  2. The rest have defaults. Change only the box you need and it is saved right away.
+
+| Item | Description |
+| --- | --- |
+| **Turn on new session creation** | When off, creating one in the **＋ New session** window is refused |
+| "Session count limit", "Concurrent processing limit" | How many sessions can exist (30 by default) and how many work at once (5 by default) |
+| Limit for each engine | 30 for Codex and 10 each for Claude, Antigravity, and Grok by default |
+| "Sleep after (minutes)" | A session unused for this long goes to sleep. 30 minutes by default. A question wakes it |
+| "Archive after (days)" | A session unused for this long moves to the archive. 14 days by default |
+| "Archive notice (days before)" | How many days before archiving you are told. 3 days by default |
+| "Default permission" | The permission already chosen in the new session window |
+| "full permission" | When on, sessions with commands and internet can be made. They can change things outside the work folder, so turn it on only when needed |
+| "When deleting" | Whether to confirm by name, and whether to delete the work folder too |
+| "Work folder" | Where new sessions' folders are made. View only |
+| **Back to default** | Puts every box back |
+
 #### Admin › Messenger advanced
 
 - **How to open:** **Settings → Admin → Messenger advanced**.
@@ -1441,6 +1938,10 @@ Members see only "My password".
 - **Steps:**
   1. To allow the same person on several bots, enter their user ID in that messenger's box. It is saved right away.
   2. For a role, open **Create · edit roles**, fill it in, and press **Save role**.
+
+![Admin › Messenger advanced](../images/manual/en/set-msgadv.webp)
+
+① Allowed users · ② Skill URL · ③ Relay address · ④ Role ID and name · ⑤ AI role instructions · ⑥ Save role
 
 | Item | Description |
 | --- | --- |
@@ -1455,12 +1956,16 @@ Members see only "My password".
 
 #### Admin › Hub security
 
-- **How to open:** **Settings → Admin → Hub security** on the hub. PC mode doesn't have it.
+- **How to open:** **Settings → Admin → Hub security** on the hub. The tab is also on the PC screen, but it is only of use on a hub.
 - **What it does:** decides where the hub can be reached from and who may use it.
 - **Steps:**
   1. Check "Your current address".
   2. Turn on a method, fill in its values, and press **Save**. Settings that would block you are not saved.
   3. If other people use it too, turn on "Multiple users" and approve requests.
+
+![Admin › Hub security](../images/manual/en/set-hubsec.webp)
+
+① My address now · ② How to restrict · ③ Add my address · ④ Save · ⑤ Create install command · ⑥ Several people · ⑦ Daily question limit · ⑧ Members · ⑨ Codex login for the hub
 
 | Item | Description |
 | --- | --- |
@@ -1484,6 +1989,10 @@ Members see only "My password".
   2. **Copy** the key into the program. You can't see it again.
   3. Choose the sessions it may see and press **Save visible sessions**.
 
+![Admin › External programs](../images/manual/en/set-ext.webp)
+
+① Program name · ② Issue key · ③ New key (shown once) · ④ Copy · ⑤ Issued keys and conversations
+
 | Item | Description |
 | --- | --- |
 | "Program name (e.g. My automation)" | 1–40 characters |
@@ -1504,6 +2013,10 @@ The Android app and the PC app have the same screens. Installation is in [Chapte
   1. Press **Create pairing code** on the web screen first.
   2. Enter the server address and pairing code and press **Connect**.
 
+![App connect screen](../images/manual/en/app-pair.webp)
+
+① Server address · ② Pairing code · ③ Connect
+
 | Item | Description |
 | --- | --- |
 | "Server address" | The address shown on the web. You can leave out `https://` |
@@ -1520,6 +2033,10 @@ The Android app and the PC app have the same screens. Installation is in [Chapte
   1. Press a room or staff member to open it.
   2. If a row shows a notification count or "Needs review", open it first.
   3. To see approvals together, press **☰ Tasks**.
+
+![App list screen](../images/manual/en/app-list.webp)
+
+① New room · ② AI staff · ③ Tasks · ④ Notifications
 
 | Item | Description |
 | --- | --- |
@@ -1540,6 +2057,10 @@ The Android app and the PC app have the same screens. Installation is in [Chapte
   2. If a permission card appears, read it and press **Allow** or **Deny**.
   3. If there is a file under the answer, press it to get it.
 
+![App conversation screen](../images/manual/en/app-chat.webp)
+
+① Back to list · ② Rename, delete history · ③ Voice input · ④ Type a question · ⑤ Send
+
 | Item | Description |
 | --- | --- |
 | **←** | Back to the list |
@@ -1559,6 +2080,10 @@ The Android app and the PC app have the same screens. Installation is in [Chapte
   1. Press the staff to call, or write `@name`, and ask. If you call no one, the lead answers.
   2. Press **Hand off to another AI staff member** under an answer, choose who receives it, and press **Hand off**.
 
+![App room screen](../images/manual/en/app-room.webp)
+
+① Type a question · ② Send
+
 | Item | Description |
 | --- | --- |
 | "AI staff to call" | Press one to put @name in the question |
@@ -1576,6 +2101,10 @@ Live voice conversation doesn't work in rooms. Use it in a 1:1 conversation.
 - **Steps:**
   1. Handle "Awaiting approval and human tasks" first.
   2. See the question and answer with **Details**, and open the conversation with **To conversation**.
+
+![App tasks screen](../images/manual/en/app-tasks.webp)
+
+① Details · ② To conversation
 
 | Item | Description |
 | --- | --- |
@@ -1659,6 +2188,10 @@ The status shown in the conversation list and header.
 
 | When | What | How |
 | --- | --- | --- |
+| 2026-12-29 | Every picture in this manual | Opened and captured test PC-mode, hub, and Ieon App screens filled with made-up conversations. No real conversation or account was used |
+| 2026-12-29 | Whether Ieon starts by itself when the PC starts | Restarted a real PC and saw Ieon running |
+| 2026-12-28 | Real Dots: groups, files, follow-up questions, writing on while it answers, long work, approvals | Tried each in Telegram and all worked |
+| 2026-12-28 | The Ieon App on a phone | Used it on a real Android phone |
 | 2026-12-25 | The screen names and buttons in this manual | Ran test PC-mode and hub servers and compared the conversation screen, every settings tab, create admin, login, sign-up request, and waiting for approval. The Ieon App screens were compared with the text in the app's source |
 | 2026-12-26 | Sending a PNG to the real Dots from Telegram | Dots received and opened it, and when a question was sent with it, summarized the text in the picture correctly |
 | 2026-12-25 | Real Dots in a Telegram 1:1 chat | One request returned a text answer and two attached files |
