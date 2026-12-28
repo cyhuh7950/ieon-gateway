@@ -821,7 +821,7 @@ Ieon never switches to another account or a paid API by itself. Antigravity comp
 - **You need:** the assistant's account, that assistant registered in Itmaru, and an Itmaru key (the Itmaru admin makes it on the admin screen)
 - **Screens used:** [Assistants tab](#my-settings--assistants), [Messengers tab](#my-settings--messengers), [Messages and input bar](#messages-and-input-bar)
 
-> The assistant checked for real is Dots (Telegram 1:1 chat and getting files). Others connect with the same steps once they are registered in Itmaru.
+> The assistant checked for real is Dots (Telegram 1:1 chat, group chats, and sending and getting files, plus Ieon App on a phone). Others connect with the same steps once they are registered in Itmaru.
 
 #### 18-1. Connect assistants
 
@@ -1673,5 +1673,4 @@ The status shown in the conversation list and header.
 | Approvals and long-running answers from Dots | Not tried with a real assistant yet (checked with a test assistant) |
 | Duet, Pickle, Muse, Bird | Not registered in Itmaru yet |
 | Getting an assistant's files in Discord and Slack | Not tried with real bots yet |
-| Sending files in Ieon App 0.1.12 | Not tried on a real phone yet |
 | Real answers from Grok | Not tried because there is no subscription |
