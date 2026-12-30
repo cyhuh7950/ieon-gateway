@@ -176,7 +176,7 @@ export function createApp(config) {
     const names = [...String(text).matchAll(/@([\p{L}\p{N}_-]{1,20})/gu)].map((m) => m[1].toLowerCase());
     return [...new Set(names.flatMap((n) => members.filter((c) => staffView(c).name.toLowerCase() === n).map((c) => c.conversationId)))];
   };
-  // F60 누가 쓴 글인지: 말한 사람과 장소는 서버가 정한다. cuts = 글 안에서 남이 쓴 자리 [{ at, len, author }]
+  // F60 누가 쓴 글인지: 말한 사람과 장소는 서버가 정한다. cuts = 글 안에서 남이 쓴 자리 [{ at, len, author, by? }](by = 쓴 AI의 대화, 밖으로 보내지 않는다)
   const originOf = (principal, conv, question, { automatic = false, cuts = [] } = {}) => {
     const kind = principal.bot && principal.room ? assistants.roomView(principal, conv.conversationId)?.kind ?? 'group' : null;
     return { author: automatic || !(principal.bot || ['app_web', 'app_messenger'].includes(principal.appId)) ? 'automatic' : 'person', owner: !conv.guest, authority: conv.guest ? 'inform' : 'instruct',
@@ -1826,7 +1826,7 @@ export function createApp(config) {
         const room0 = MAX_QUESTION - head.length - note.length - 10;
         const quoted = from.answer.length > room0 ? from.answer.slice(0, room0) + '…' : from.answer; const question = head + quoted + '\n\n' + note;
         store.addRoomPost(room.roomId, { kind: 'user', text: i18nT('server.room.handed', { name: staffView(target).name, note }), conversationId: from.conversationId, idemKey: key });
-        sendToMember(principal, room, target, question, `${key}-h`, '', [], [{ at: head.length, len: quoted.length, author: 'agent' }]);
+        sendToMember(principal, room, target, question, `${key}-h`, '', [], [{ at: head.length, len: quoted.length, author: 'agent', by: from.conversationId }]);
         return json(res, 202, { posts: postsView() });
       }
       // W2: 대화별 작업 모드 켜기·끄기 — 그 대화 주인의 웹 화면만(메신저·외부 프로그램 키 불가)

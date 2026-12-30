@@ -545,14 +545,16 @@ export function createAssistants({ store, secrets, url: defaultUrl = DEFAULT_ITM
   // F60 누가 쓴 글인지: 의뢰 글에서 남이 쓴 자리(origin.cuts)를 빼 참고 자료로 옮긴다. 머리말(방 안내)이 앞에 붙으므로 자리는 글 끝에서 잰다
   function marked(task, text, more = []) {
     const { cuts = [], len, by = 'owner', place = 'web', ...who } = task.origin; const shift = text.length - len; const references = []; let out = ''; let at = 0;
-    if (shift >= 0) for (const c of cuts) { out += text.slice(at, shift + c.at) + t('assistants.see_reference'); at = shift + c.at + c.len; references.push({ author: c.author, text: text.slice(shift + c.at, at) }); }
+    if (shift >= 0) for (const c of cuts) { out += text.slice(at, shift + c.at) + t('assistants.see_reference'); at = shift + c.at + c.len; references.push({ author: c.author, by: c.by, text: text.slice(shift + c.at, at) }); }
     references.push(...more);
     const x = joined(A.link(task.linkId)?.userId); // 이은 계정: 사람과 방의 번호. 장소는 쓴 곳이 아니라 대화를 따른다(단체방 대화를 웹에서 이어 써도 그 방)
     if (x) {
       const group = A.conv(task.conversationId)?.kind === 'group' ? task.conversationId.split('_g')[1] : null;
       Object.assign(who, { room: group ? 'group' : who.room === 'group' ? 'direct' : who.room, authorRef: refOf(x.salt, 'person', by), roomRef: refOf(x.salt, 'room', group ? `g:${group}` : place) });
     }
-    return { text: out + text.slice(at), origin: { ...who, ...(references.length ? { references } : {}) } };
+    // 참고 글을 쓴 비서를 알면 그 번호도(이은 계정만). 함께 부른 답이든 방에서 넘긴 답이든 같은 비서는 같은 번호다
+    const refs = references.map(({ by: from, ...r }) => (x && from && r.author === 'agent' ? { ...r, authorRef: refOf(x.salt, 'agent', A.conv(from)?.linkId ?? from) } : r));
+    return { text: out + text.slice(at), origin: { ...who, ...(refs.length ? { references: refs } : {}) } };
   }
   // 표시를 붙인 글이 거절되면 카드가 바뀐 것일 수 있다: 다시 보내지 않고 카드를 바로 다시 읽는다
   const post = (l, message) => forLink(l, (c, token) => via(c).sendMessage(l, token, message)).catch((e) => {
@@ -568,7 +570,7 @@ export function createAssistants({ store, secrets, url: defaultUrl = DEFAULT_ITM
     }
     const conv = A.conv(conversationId);
     if (typeof task.sent.text !== 'string') {
-      const heard = task.steps.map((s) => ({ author: s.text ? 'agent' : 'automatic', text: `[${s.name}] ${s.text ? s.text.slice(0, 1500) + (s.text.length > 1500 ? t('assistants.cut') : '') : t('assistants.collab_none', { state: stateWord(s.state) })}` }));
+      const heard = task.steps.map((s) => ({ author: s.text ? 'agent' : 'automatic', by: s.linkId, text: `[${s.name}] ${s.text ? s.text.slice(0, 1500) + (s.text.length > 1500 ? t('assistants.cut') : '') : t('assistants.collab_none', { state: stateWord(s.state) })}` }));
       const { question } = task.sent; const m = task.origin && A.link(l.linkId)?.origin ? marked(task, question, heard) : null; // 카드에 밝힌 비서에게만
       const text = !heard.length ? m?.text ?? question : m ? t('assistants.collab_final_ref', { question: m.text }) : t('assistants.collab_final', { question, answers: heard.map((x) => x.text).join('\n\n') });
       const sent = { ...task.sent, text, ...(m ? { origin: m.origin } : {}), // 다시 보낼 때도 처음과 같은 표시
