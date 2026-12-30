@@ -147,6 +147,17 @@ test('모든 의뢰에 사람과 방의 번호가 붙고 메신저의 번호는 
   await s.join(); await w.ready('dots'); await w.ask(conv, '다시'); assert.notEqual(s.last().origin.authorRef, web.authorRef);
 });
 
+test('참고 글에는 쓴 비서의 번호가 붙고, 함께 부른 답과 방에서 넘긴 답이 같은 번호다', async (t) => {
+  const s = await setup(t); const { w } = s; await s.join(); const dots = await w.ready('dots'); const duet = await w.ready('duet'); let k = 0; const once = () => ({ 'idempotency-key': `k-ref-000${++k}` });
+  const r = await w.web('POST', `/v1/conversations/${dots}/requests`, { question: '여행 계획', with: [duet] }, once()); await w.status(r.body.requestId, 'completed');
+  const [ref] = s.last().origin.references; assert.deepEqual([s.last().assistant, ref.author, s.last().origin.references.length], ['dots', 'agent', 1]); assert.match(ref.authorRef, /^[\w-]{1,64}$/); assert.notEqual(ref.authorRef, s.last().origin.authorRef);
+  const room = (await w.web('POST', '/v1/rooms', { name: '방', members: [duet, dots], lead: duet })).body; const at = `/v1/rooms/${room.roomId}`; await w.web('POST', `${at}/posts`, { text: '설계해 줘' }, once());
+  const post = await until(async () => (await w.web('GET', at)).body.posts.find((p) => p.kind === 'ask' && p.status === 'completed')); const n = w.fake.executed.length;
+  await w.web('POST', `${at}/handoff`, { requestId: post.requestId, to: dots, note: '검토해 줘' }, once()); await until(() => w.fake.executed.length === n + 1);
+  assert.deepEqual(s.last().origin.references, [{ author: 'agent', text: post.answer, authorRef: ref.authorRef }]);
+  const { linkId } = (await w.assistant('duet')).link; const sent = JSON.stringify(w.fake.requests); for (const id of [linkId, duet]) assert.ok(!sent.includes(id));
+});
+
 test('예약은 주인의 번호로 간다', async (t) => {
   const s = await setup(t, { config: () => ({ schedulesOff: false, scheduleTickMs: 20 }) }); await s.join(); const conv = await s.w.ready('dots'); await s.w.ask(conv, '먼저'); const me = s.last().origin.authorRef;
   const S = s.w.app.store; const real = S.dueSchedules.bind(S); let first = true;
