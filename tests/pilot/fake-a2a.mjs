@@ -21,6 +21,7 @@ export async function startFakeA2a({ agents = { dots: 'Dots', duet: '듀엣 비�
     refuseCancel: false, reasons: {}, // refuseCancel: 취소를 거절, reasons: 상태 → 비서가 붙인 상태 글
     streaming: false, subFault: null, aliveMs: 50, subs: 0, streams: new Set(), // 구독(SubscribeToTask): subFault = 429·500·'silent'(아무것도 안 옴)·'mute'(첫 이벤트 뒤 멈춤)·'close'(첫 이벤트 뒤 끊음)
     makes: null, fileFault: null, fileGets: 0, // makes(비서, 글) → { files: [{ name, type, bytes, url? }], missing, answer }, fileFault: 상태 번호·'corrupt'·'cut'
+    service: null, codes: new Map(), grants: new Map(), linked: null, stopped: false, tokenFault: null, // 직접 잇기(F67): service = 잇마루가 확인한 소개 문서, linked = 이은 열쇠의 번호, stopped = 서비스를 잠시 중지(503)
     cards, multiTurn, down: false, fault: null, cardUrl: null, // cardUrl: 카드가 가리키는 주소를 바꿔 본다
   };
   for (const [id, name] of Object.entries(agents)) f.agents.set(randomUUID(), { id, name });
@@ -38,6 +39,7 @@ export async function startFakeA2a({ agents = { dots: 'Dots', duet: '듀엣 비�
     const v = m.metadata?.[ORIGIN]; const only = (x, names) => x && typeof x === 'object' && !Array.isArray(x) && Object.keys(x).every((k) => names.includes(k));
     const ok = f.origins.has(f.agents.get(skill).id) && m.extensions?.length === 1 && m.extensions[0] === ORIGIN && only(v, ['author', 'owner', 'authority', 'room', 'authorRef', 'roomRef', 'references']) && WHO.includes(v.author) && typeof v.owner === 'boolean'
       && ['instruct', 'inform'].includes(v.authority) && ['direct', 'group', 'web'].includes(v.room) && (v.authority !== 'instruct' || (v.owner && ['person', 'automatic'].includes(v.author)))
+      && [v.authorRef, v.roomRef, ...(v.references ?? []).map((r) => r?.authorRef)].every((x) => x === undefined || /^[\w-]{1,64}$/.test(x))
       && (v.references === undefined || (Array.isArray(v.references) && v.references.length <= 20 && v.references.every((r) => only(r, ['author', 'authorRef', 'text']) && WHO.includes(r.author) && typeof r.text === 'string' && r.text)));
     if (!ok) throw rpcError('malformed'); return v;
   }
@@ -56,9 +58,14 @@ export async function startFakeA2a({ agents = { dots: 'Dots', duet: '듀엣 비�
     else if (/실패/.test(ask)) t.state = 'FAILED';
     else done(`${agent.name}#${log.length}: ${text}`);
   }
-  function run(skill, method, params) {
+  function run(skill, method, params, strict = false) {
     if (method === 'SendMessage') {
-      const m = params.message; const origin = originOf(skill, m); const print = JSON.stringify([m.parts, m.taskId ?? null, m.contextId ?? null, origin]);
+      const m = params.message; const origin = originOf(skill, m);
+      // 이은 계정: 주인의 지시와 두 번호가 있어야 하고, 다른 자리의 대화·업무는 없는 것으로 답한다(잇마루 relay.ts)
+      if (strict && !(origin?.authority === 'instruct' && origin.authorRef && origin.roomRef)) throw rpcError('malformed');
+      const place = strict ? (origin.room === 'group' ? `group:${origin.roomRef}` : 'own') : null;
+      if (strict && ((m.taskId && f.tasks.get(m.taskId)?.place !== place) || (m.contextId && ![...f.tasks.values()].some((x) => x.contextId === m.contextId && x.place === place)))) throw rpcError('gone');
+      const print = JSON.stringify([m.parts, m.taskId ?? null, m.contextId ?? null, origin]);
       CONTENT(skill, m.parts);
       const prior = f.byMessage.get(`${skill}|${m.messageId}`);
       if (prior) { if (prior.print !== print) throw rpcError('malformed'); return view(prior.task); }
@@ -69,7 +76,7 @@ export async function startFakeA2a({ agents = { dots: 'Dots', duet: '듀엣 비�
       }
       if (m.contextId && !f.multiTurn) throw rpcError('unsupported');
       if (m.contextId && !f.contexts.has(m.contextId)) throw rpcError('gone');
-      const t = { id: randomUUID(), skill, contextId: m.contextId ?? randomUUID(), state: 'WORKING' };
+      const t = { id: randomUUID(), skill, contextId: m.contextId ?? randomUUID(), state: 'WORKING', place };
       f.tasks.set(t.id, t); f.byMessage.set(`${skill}|${m.messageId}`, { print, task: t }); work(t, textOf(m.parts), m.parts, origin);
       return view(t);
     }
@@ -77,12 +84,12 @@ export async function startFakeA2a({ agents = { dots: 'Dots', duet: '듀엣 비�
     if (method === 'CancelTask') { if (f.refuseCancel || !['WORKING', 'INPUT_REQUIRED'].includes(t.state)) throw rpcError('notCancelable'); t.state = 'CANCELED'; }
     return view(t);
   }
-  async function answer(skill, rpc) {
+  async function answer(skill, rpc, strict) {
     const wrap = (r) => (rpc.method === 'SendMessage' ? { task: r } : r);
-    if (!SDK) { try { return { jsonrpc: '2.0', id: rpc.id, result: wrap(run(skill, rpc.method, rpc.params)) }; } catch (e) { if (!e.kind) throw e; return { jsonrpc: '2.0', id: rpc.id, error: { code: CODE[e.kind], message: e.message } }; } }
+    if (!SDK) { try { return { jsonrpc: '2.0', id: rpc.id, result: wrap(run(skill, rpc.method, rpc.params, strict)) }; } catch (e) { if (!e.kind) throw e; return { jsonrpc: '2.0', id: rpc.id, error: { code: CODE[e.kind], message: e.message } }; } }
     const ERR = { gone: SDK.TaskNotFoundError, notCancelable: SDK.TaskNotCancelableError, unsupported: SDK.UnsupportedOperationError, malformed: SDK.RequestMalformedError, type: SDK.ContentTypeNotSupportedError };
     let captured = null; // 라이브러리는 처리기가 던진 오류를 -32603으로 뭉뚱그린다 → 잇마루처럼 따로 잡아 표준 번호로 돌려준다
-    const go = async () => { try { return SDK.Task.fromJSON(run(skill, rpc.method, rpc.params)); } catch (e) { const x = e.kind ? new ERR[e.kind]() : e; captured = SDK.toJsonRpcError(x); throw x; } };
+    const go = async () => { try { return SDK.Task.fromJSON(run(skill, rpc.method, rpc.params, strict)); } catch (e) { const x = e.kind ? new ERR[e.kind]() : e; captured = SDK.toJsonRpcError(x); throw x; } };
     const h = new SDK.JsonRpcTransportHandler({ getAgentCard: async () => SDK.AgentCard.fromJSON(card(skill)), sendMessage: go, getTask: go, cancelTask: go });
     const out = await h.handle(rpc, new SDK.ServerCallContext({ requestedVersion: '1.0' }));
     if (out.error && captured) out.error = captured;
@@ -115,7 +122,7 @@ export async function startFakeA2a({ agents = { dots: 'Dots', duet: '듀엣 비�
   }
   const server = createServer(async (req, res) => {
     let raw = ''; for await (const c of req) raw += c;
-    const path = new URL(req.url, 'http://x').pathname; const body = raw ? JSON.parse(raw) : null; const name = body?.method ?? `${req.method} ${path}`;
+    const path = new URL(req.url, 'http://x').pathname; const form = /urlencoded/.test(req.headers['content-type'] ?? ''); const body = form ? Object.fromEntries(new URLSearchParams(raw)) : raw ? JSON.parse(raw) : null; const name = body?.method ?? `${req.method} ${path}`;
     const send = (status, json, headers = {}) => { res.writeHead(status, { 'content-type': 'application/json', ...headers }); res.end(JSON.stringify(json)); };
     f.calls.push(name);
     if (f.down) return req.socket.destroy();
@@ -125,12 +132,30 @@ export async function startFakeA2a({ agents = { dots: 'Dots', duet: '듀엣 비�
     await f.gate?.(name, body, token);
     const holds = () => f.tokens.has(token) || (/^itm_[0-9a-f-]{36}\.[\w-]{43}$/.test(token) && f.prints.get(token.slice(4, 40)) === createHash('sha256').update(token.slice(41)).digest('hex'));
     if (name !== 'POST /a2a/key' && f.lose?.(name)) return req.socket.destroy();
+    if (path === '/.well-known/oauth-authorization-server') return f.service ? send(200, { issuer: f.url, authorization_endpoint: `${f.url}/oauth/authorize`, token_endpoint: `${f.url}/oauth/token`, scopes_supported: ['assistant', 'link'] }) : send(404, { error: 'not_found' });
+    if (name === 'POST /oauth/token') {
+      if (f.tokenFault) return f.tokenFault === 'cut' ? req.socket.destroy() : send(f.tokenFault, { error: 'unavailable' });
+      const c = f.codes.get(body.code); f.codes.delete(body.code);
+      const ok = form && c && body.grant_type === 'authorization_code' && body.client_id === c.client_id && body.redirect_uri === c.redirect_uri && body.resource === c.resource && createHash('sha256').update(body.code_verifier).digest('base64url') === c.code_challenge;
+      if (!ok) return send(400, { error: 'invalid_grant' });
+      const access = randomUUID().replaceAll('-', '').padEnd(43, 'a'); f.grants.set(access, {}); return send(200, { access_token: access, token_type: 'Bearer', expires_in: 600, scope: 'link' });
+    }
+    const grant = f.grants.get(token);
+    if (name === 'POST /a2a/key' && grant) {
+      if (f.stopped) return send(503, { error: 'service_stopped' });
+      const how = f.fault?.(name, body); if (how === 'before') return req.socket.destroy();
+      if (grant.id && (grant.id !== body.id || grant.digest !== body.digest)) return send(409, { error: 'key_exists' });
+      if (!grant.id) { Object.assign(grant, body); if (f.linked) f.prints.delete(f.linked); f.linked = body.id; f.prints.set(body.id, body.digest); } // 앞 연결은 이때 끊긴다
+      return how === 'after' ? req.socket.destroy() : send(200, { id: body.id, expiresAt: f.keyUntil ?? new Date(Date.now() + 8760 * 3600_000).toISOString() });
+    }
     if (!holds()) return send(401, { error: 'caller_required' });
+    const strict = Boolean(f.linked) && token.slice(4, 40) === f.linked; if (strict && f.stopped) return send(503, { error: 'service_stopped' });
+    if (name === 'DELETE /a2a/key') { if (!strict) return send(409, { error: 'not_a_service' }); f.prints.delete(f.linked); f.linked = null; return send(200, { ended: true }); }
     const fault = f.fault?.(name, body);
     if (fault === 'before') return req.socket.destroy();
     if (name === 'POST /a2a/key') { // 지금 열쇠를 가진 쪽만 새 지문을 등록한다. 옛 열쇠는 그 자리에서 끊긴다
       if (f.refuseKey) return send(f.refuseKey, { error: 'key_id_taken' });
-      f.tokens.delete(token); f.prints.delete(token.slice(4, 40)); f.prints.set(body.id, body.digest);
+      f.tokens.delete(token); f.prints.delete(token.slice(4, 40)); f.prints.set(body.id, body.digest); if (strict) f.linked = body.id;
       return fault === 'after' ? req.socket.destroy() : typeof fault === 'number' ? send(fault, {}) : send(200, { id: body.id, expiresAt: new Date(Date.now() + 8760 * 3600_000).toISOString(), movedTasks: f.moved });
     }
     if (fault === 'limit') return send(200, { jsonrpc: '2.0', id: body.id, error: { code: -32602, message: 'Invalid params', data: [{ '@type': 'type.googleapis.com/google.rpc.ErrorInfo', reason: 'FILE_LIMIT_EXCEEDED', metadata: { maxBytes: '1000', maxFiles: '1' } }] } });
@@ -153,12 +178,19 @@ export async function startFakeA2a({ agents = { dots: 'Dots', duet: '듀엣 비�
     if (req.headers['a2a-version'] !== '1.0') return send(200, { jsonrpc: '2.0', id: body.id, error: { code: -32009, message: 'version' } });
     f.requests.push(body);
     if (name === 'SubscribeToTask') return subscribe(req, res, m[1], body, send);
-    const out = await answer(m[1], body);
+    const out = await answer(m[1], body, strict);
     if (f.fault?.(name, body) === 'after') return req.socket.destroy();
     send(200, out);
   });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   f.url = `http://127.0.0.1:${server.address().port}`;
+  // 사람이 잇마루에서 [허용]하거나 거부함: 받은 주소를 잇마루처럼 확인하고 돌아갈 주소를 낸다
+  f.decide = (raw, { deny = false } = {}) => {
+    const u = new URL(raw); const q = Object.fromEntries(u.searchParams); const s = f.service;
+    if (u.origin + u.pathname !== `${f.url}/oauth/authorize` || q.response_type !== 'code' || q.client_id !== s.client_id || !s.redirect_uris.includes(q.redirect_uri) || q.scope !== 'link' || q.resource !== `${f.url}/a2a` || q.code_challenge_method !== 'S256' || !/^[\w-]{43}$/.test(q.code_challenge) || !q.state) throw new Error('bad authorize request');
+    const code = randomUUID(); if (!deny) f.codes.set(code, q);
+    return { ...(deny ? { error: 'access_denied' } : { code }), state: q.state, iss: f.url };
+  };
   f.cardUrlOf = (id) => `${f.url}/a2a/${[...f.agents].find(([, v]) => v.id === id)[0]}/agent-card.json`;
   f.finish = (word, answerText) => { for (const t of f.tasks.values()) if (t.state === 'WORKING' && f.executed.some((e) => e.contextId === t.contextId && e.text.includes(word))) { t.state = 'COMPLETED'; t.answer = answerText; } };
   f.move = (word, state, answer) => { for (const t of f.tasks.values()) if (f.executed.some((e) => e.contextId === t.contextId && e.text.includes(word))) { t.state = state; if (answer) t.answer = answer; } }; // 비서 앱에서 승인함 등

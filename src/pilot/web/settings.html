@@ -34,7 +34,7 @@ button, input, select, textarea { font:inherit; color:inherit; }
 /* 버튼: 기본은 보조(종이 바탕), primary는 청록, danger는 오류색(지우기·끊기·폐기 — 아래 스크립트가 붙임) */
 button, a.btn { display:inline-flex; align-items:center; justify-content:center; gap:6px; min-height:36px; border:1px solid var(--border); background:var(--surface); color:var(--text); border-radius:10px; padding:6px 14px; cursor:pointer; text-decoration:none; white-space:nowrap; }
 button:hover:not(:disabled), a.btn:hover { border-color:var(--accent); }
-button.primary { background:var(--accent); color:var(--on-accent); border-color:var(--accent); font-weight:600; }
+button.primary, a.btn.primary { background:var(--accent); color:var(--on-accent); border-color:var(--accent); font-weight:600; }
 button.primary:hover:not(:disabled) { filter:brightness(1.08); }
 button.danger { color:var(--err); border-color:color-mix(in srgb, var(--err) 45%, var(--border)); }
 button.danger:hover:not(:disabled) { background:var(--err-soft); border-color:var(--err); }
@@ -111,7 +111,7 @@ table.list tr.pick:hover { background:var(--surface-alt); }
 .as-acts { display:flex; gap:8px; margin-left:auto; }
 .as-err { margin:2px 0 4px; } .as-guests { margin:0 0 6px 28px; } .as-guests .chk { display:flex; margin:0; } .as-cap { margin:4px 0; }
 .as-room { display:flex; margin:0; } .as-room > span:nth-child(2) { min-width:0; overflow-wrap:anywhere; }
-.as-pair { display:flex; flex-wrap:wrap; gap:8px; align-items:center; justify-content:space-between; }
+.as-pair > span { min-width:0; flex:1 1 240px; } .as-pair { display:flex; flex-wrap:wrap; gap:8px; align-items:center; justify-content:space-between; }
 /* 예전 대화 화면 일부(기록 보기)에 쓰던 칸 */
 .conv { display:block; width:100%; text-align:left; border:1px solid transparent; background:none; border-radius:10px; padding:10px; }
 .conv[aria-current="true"] { background:var(--accent-soft); }
@@ -1865,6 +1865,9 @@ for (const b of document.querySelectorAll('#atabs button')) b.onclick = () => sh
 for (const g of document.querySelectorAll('#agrp button')) g.onclick = () => showAtab(document.querySelector('#atabs button[data-grp="' + g.dataset.grp + '"]:not([data-need])')?.dataset.atab || (g.dataset.grp === 'admin' ? 'reg' : 'pc'));
 // PC 연결 링크: 주소 끝 #join=<초대>&hub=<허브 주소>. 읽은 뒤 바로 주소에서 지운다(초대가 화면 기록에 남지 않게).
 let join = null;
+/* F67: 잇마루에서 돌아옴. 주소에 남은 값을 바로 지우고, 로그인이 확인되면 한 번만 마무리한다 */
+let asBack = location.pathname === '/assistants' ? Object.fromEntries(new URLSearchParams(location.search)) : null;
+if (asBack) history.replaceState(null, '', '/settings#asst');
 const jm = location.hash.match(/^#join=([\w-]{20,100})&hub=([^&]{1,300})$/);
 if (jm) { try { join = { invite: jm[1], hubUrl: decodeURIComponent(jm[2]) }; } catch { join = null; } history.replaceState(null, '', location.pathname + '#apps'); }
 if (join && !/^https?:\/\/[^\s/?#@]+$/.test(join.hubUrl)) join = null;
@@ -1990,10 +1993,10 @@ async function asDo(path, init, okText) {
   asKey = ''; await loadAssistants(true); return r;
 }
 /* [허용] 창이 없는 잇마루거나 넣었던 열쇠가 끊김 */
-const asNeedKey = () => { const acc = asData.account; return acc.error === 'itmaru_not_supported' || (acc.state === 'revoked' && acc.mode === 'a2a'); };
+const asNeedKey = () => { const acc = asData.account; if (acc.link.can || acc.link.busy) return false; return acc.error === 'itmaru_not_supported' || (acc.state === 'revoked' && acc.mode === 'a2a'); };
 // F52: 이 방에서 비서를 함께 쓸 사람. 비서가 다른 사람의 의뢰를 받는다고 확인됐고, 주인의 1:1과 따로 쓰는 단체방일 때만
 function asGuests(a, g) {
-  const l = a.link; if (!g || g.kind !== 'group' || l.groupContext === 'shared' || !(a.grade?.features || []).some((f) => f.id === 'others' && f.state === 'confirmed')) return null;
+  const l = a.link; if (asData.account.link.on || !g || g.kind !== 'group' || l.groupContext === 'shared' || !(a.grade?.features || []).some((f) => f.id === 'others' && f.state === 'confirmed')) return null;
   const box = el('div', null, 'as-guests'); box.setAttribute('role', 'group'); box.setAttribute('aria-label', t('assistants.ui.guests')); const h = el('div', t('assistants.ui.guests') + ' '); h.append(tip(t('assistants.ui.guests_tip'))); box.append(h);
   for (const { senderId: id, name, on } of [...g.guests.map((x) => ({ ...x, on: true })), ...g.people]) {
     const lab = el('label', null, 'chk'); const c = el('input'); c.type = 'checkbox'; c.checked = on === true;
@@ -2008,7 +2011,7 @@ const asNeedApp = (a) => ['off', 'part'].includes(a.app?.state) && asData.accoun
 const asState = (a) => {
   const l = a.link;
   if (asNeedApp(a) && (a.app.waiting || l)) return ['st-warn', t(a.app.waiting ? 'assistants.ui.st_app_wait' : 'assistants.ui.st_app_off')];
-  if (!l) return a.status === 'unsupported' ? ['', t(asData.account.mode === 'a2a' ? 'assistants.ui.st_unregistered' : 'assistants.ui.st_unsupported')] : ['', t('assistants.ui.st_none')];
+  if (!l) return a.status === 'unsupported' && !asData.account.link.on && !asData.account.link.can ? ['', t(asData.account.mode === 'a2a' ? 'assistants.ui.st_unregistered' : 'assistants.ui.st_unsupported')] : ['', t('assistants.ui.st_none')];
   if (l.state === 'ready') return ['st-ok', t('assistants.ui.st_ready')];
   if (l.state === 'failed') return ['st-err', t('assistants.ui.st_failed')];
   if (l.state === 'consent') return ['st-warn', t('assistants.ui.st_consent')];
@@ -2050,7 +2053,7 @@ function asAdvanced(a) {
   const row = (key, label, help, input) => { const lb = el('label', label); lb.htmlFor = input.id = id(key); if (help) lb.append(' ', tip(help)); f.append(lb, input); return input; };
   const sel = (opts, v) => { const s = el('select'); for (const [val, txt] of opts) { const o = el('option', txt); o.value = val; s.append(o); } s.value = v; return s; };
   const names = el('input'); names.type = 'text'; names.value = l.callNames.join(', '); names.maxLength = 120; row('names', t('assistants.ui.call_names'), t('assistants.ui.call_names_tip'), names);
-  const ctx = row('ctx', t('assistants.ui.ctx'), t('assistants.ui.ctx_tip'), sel([['separate', t('assistants.ui.ctx_separate')], ['shared', t('assistants.ui.ctx_shared')]], l.groupContext));
+  const ctx = asData.account.link.on ? null : row('ctx', t('assistants.ui.ctx'), t('assistants.ui.ctx_tip'), sel([['separate', t('assistants.ui.ctx_separate')], ['shared', t('assistants.ui.ctx_shared')]], l.groupContext));
   const steps = el('input'); steps.type = 'number'; steps.min = 1; steps.max = 20; steps.value = l.maxSteps; if (asData.account.steps) row('steps', t('assistants.ui.steps'), t('assistants.ui.steps_tip'), steps);
   const remote = a.settings.map((s) => {
     const cur = l.remoteSettings?.[s['key']] ?? s.default; let i;
@@ -2061,7 +2064,7 @@ function asAdvanced(a) {
     return [s['key'], () => (s.type === 'boolean' ? i.value === 'true' : s.type === 'number' ? Number(i.value) : i.value)];
   });
   autoSave(f);
-  f.onsubmit = (e) => { e.preventDefault(); asDo('/' + l.linkId, { method: 'PUT', body: { callNames: names.value.split(',').map((x) => x.trim()).filter(Boolean), groupContext: ctx.value, maxSteps: Number(steps.value), ...(remote.length ? { remoteSettings: Object.fromEntries(remote.map(([k, v]) => [k, v()])) } : {}) } }, t('assistants.ui.saved')); };
+  f.onsubmit = (e) => { e.preventDefault(); asDo('/' + l.linkId, { method: 'PUT', body: { callNames: names.value.split(',').map((x) => x.trim()).filter(Boolean), ...(ctx ? { groupContext: ctx.value } : {}), maxSteps: Number(steps.value), ...(remote.length ? { remoteSettings: Object.fromEntries(remote.map(([k, v]) => [k, v()])) } : {}) } }, t('assistants.ui.saved')); };
   d.append(f);
   // 확인된 기능과 아닌 기능을 나누어 그대로 보인다(확인 안 된 것을 된다고 하지 않음)
   for (const st of ['verified', 'unverified', 'unsupported']) {
@@ -2073,16 +2076,21 @@ function asAdvanced(a) {
 function renderAssistants() {
   const acc = asData.account; const ab = $('asAccount'); ab.replaceChildren();
   /* 열쇠 칸은 관리자에게만, 필요하면 펼쳐서 보인다 */
-  const needKey = asNeedKey(); $('asKeyForm').hidden = !asData.keyEntry || (!needKey && !asKeyOpen); if (!$('asKeyForm').hidden) $('asSrvFold').open = true;
-  if (acc.state === 'pairing' && httpUrl(acc.approveUrl)) {
+  const needKey = asNeedKey(); $('asKeyForm').hidden = !asData.keyEntry || acc.link.on || (!needKey && !asKeyOpen); if (!$('asKeyForm').hidden) $('asSrvFold').open = true;
+  if (acc.link.busy) ab.append(el('div', t('assistants.ui.link_busy'), 'state as-pair'));
+  else if (acc.link.can) {
+    const s = el('div', null, 'state as-pair' + (acc.error ? ' warn' : '')); const own = acc.link.origin === location.origin; const b = el(own ? 'button' : 'a', t('assistants.ui.link'), own ? 'primary' : 'btn primary');
+    if (own) { b.type = 'button'; b.onclick = () => { b.disabled = true; linkOpen().catch(() => { b.disabled = false; }); }; } else b.href = acc.link.origin + '/assistants';
+    s.append(el('span', acc.error ? errOf(acc.error) : t('assistants.ui.link_need')), b); ab.append(s);
+  } else if (acc.state === 'pairing' && httpUrl(acc.approveUrl)) {
     const s = el('div', null, 'state warn as-pair'); s.append(el('span', t('assistants.ui.pair_wait', { code: acc.userCode || '' })), outLink(t('assistants.ui.pair_open'), acc.approveUrl)); ab.append(s);
   } else if (needKey) ab.append(el('div', acc.state === 'revoked' ? errOf(acc.error) : t(asData.keyEntry ? 'assistants.ui.callkey_need' : 'assistants.ui.ask_admin'), 'state warn as-pair'));
   else if (acc.error) {
     const s = el('div', null, 'state err as-pair'); s.append(el('span', errOf(acc.error))); const b = el('button', t('assistants.ui.pair_again')); b.type = 'button'; b.onclick = () => pairOpen(() => asDo('/account', { method: 'POST', body: {} })); s.append(b); ab.append(s);
   }
-  if (acc.state === 'paired' && acc.keyEvent) ab.append(el('div', t(`assistants.ui.key_event.${acc.keyEvent.kind}`, { at: new Date(acc.keyEvent.at).toLocaleString() }), 'muted small'));
+  if (acc.state === 'paired' && acc.keyEvent && !acc.link.on) ab.append(el('div', t(`assistants.ui.key_event.${acc.keyEvent.kind}`, { at: new Date(acc.keyEvent.at).toLocaleString() }), 'muted small'));
   /* 읽어 온 비서는 모두 골라 둔 채 보이고, 맞으면 단추 하나로 모두 연결한다 */
-  const found = acc.state === 'paired' ? asData.assistants.filter((a) => !a.link && a.status === 'available' && !asNeedApp(a)) : [];
+  const found = acc.state === 'paired' && !acc.link.on ? asData.assistants.filter((a) => !a.link && a.status === 'available' && !asNeedApp(a)) : [];
   if (found.length) {
     const box = el('div', null, 'row as-found'); const go = el('button'); go.type = 'button'; go.className = 'primary';
     const on = (a) => asPick.get(a.assistant) ?? a.picked; const label = () => { const n = found.filter(on).length; go.textContent = t('assistants.ui.connect_all', { n }); go.disabled = !n; };
@@ -2097,7 +2105,8 @@ function renderAssistants() {
     if (asNeedApp(a)) {
       const b = el('button', t(a.app.waiting ? 'assistants.ui.app_again' : l ? 'assistants.ui.app_relink' : 'assistants.ui.connect')); b.type = 'button'; b.setAttribute('aria-label', t('assistants.ui.connect_name', { name: a.name }));
       b.onclick = () => { b.disabled = true; appOpen(a); }; acts.append(b);
-    } else if (!l) {
+    } else if (acc.link.on && a.status === 'unsupported' && (!l || l.state === 'failed')) acts.append(outLink(t('assistants.ui.link_manage'), acc.link.manage)); /* 잇마루에서 이 비서를 연결하면 저절로 나타난다 */
+    else if (!l && (acc.link.can || acc.link.busy)) { /* 위의 [잇마루 연결] 하나로 모두 연결한다 */ } else if (!l) {
       if (a.status === 'unsupported') head.append(tip(a.reason || errOf('assistant_unsupported')));
       if (found.includes(a)) { const c = el('input'); c.type = 'checkbox'; c.checked = asPick.get(a.assistant) ?? a.picked; c.setAttribute('aria-label', t('assistants.ui.connect_name', { name: a.name })); c.onchange = () => { asPick.set(a.assistant, c.checked); asPickLabel(); }; head.prepend(c); item.append(head); return item; }
       const b = el('button', t('assistants.ui.connect')); b.type = 'button'; b.disabled = a.status === 'unsupported'; b.setAttribute('aria-label', t('assistants.ui.connect_name', { name: a.name }));
@@ -2105,11 +2114,12 @@ function renderAssistants() {
     }
     if (!l || (asNeedApp(a) && l.state !== 'ready')) { /* 위에서 */ } else if (l.state === 'ready') { const o = el('a', t('assistants.ui.talk'), 'btn'); o.href = '/#conv=' + encodeURIComponent(l.conversationId); acts.append(o); }
     else if (l.state === 'consent' && httpUrl(l.consentUrl)) acts.append(outLink(t('assistants.ui.consent'), l.consentUrl));
-    else if (l.state === 'failed') { const b = el('button', t('assistants.ui.retry')); b.type = 'button'; b.onclick = () => asDo('/' + l.linkId + '/retry', { method: 'POST', body: {} }); acts.append(b); }
+    else if (l.state === 'failed' && !(acc.link.on && a.status === 'unsupported')) { const b = el('button', t('assistants.ui.retry')); b.type = 'button'; b.onclick = () => asDo('/' + l.linkId + '/retry', { method: 'POST', body: {} }); acts.append(b); }
     head.append(acts); item.append(head);
     if (asNeedApp(a) && a.app.waiting) item.append(el('div', t('assistants.ui.app_wait', { name: a.name }), 'muted small'));
     if ((!l && a.status !== 'unsupported' && !needKey) || l?.state === 'failed') if (a.checkRequests) item.append(el('div', t('assistants.ui.checks', { n: a.checkRequests }), 'muted small'));
-    if (l?.error && l.state !== 'ready') item.append(el('div', errOf(l.error), 'st-err as-err'));
+    if (l?.error && l.state !== 'ready') item.append(el('div', acc.link.on && a.status === 'unsupported' ? t('assistants.ui.link_gone') : errOf(l.error), 'st-err as-err'));
+    if (l?.groupNote) { const w = el('div', null, 'state warn as-pair'); const b = el('button', t('assistants.ui.group_ok')); b.type = 'button'; b.onclick = () => { b.disabled = true; asDo('/' + l.linkId, { method: 'PUT', body: { groupTold: true } }).catch(() => { b.disabled = false; }); }; w.append(el('span', t('assistants.ui.group_note')), b); item.append(w); }
     if (l && l.state !== 'removing') {
       if (l.state === 'ready') {
         if (asData.keyEntry) { const at = bots.filter((x) => x.assistant === a.assistant && !plainBot(x)); const w = el('div', null, 'row small'); w.append(el('span', at.length ? t('settings.talk.where', { places: at.map((x) => PLAT[x.platform] + (x.status?.username ? ` (${x.status.username})` : '')).join(', ') }) : t('settings.talk.nowhere'), 'muted')); const g = el('button', t(at.length ? 'settings.talk.change' : 'settings.talk.connect')); g.type = 'button'; g.onclick = () => showAtab('msg'); w.append(g); item.append(w); }
@@ -2120,10 +2130,10 @@ function renderAssistants() {
     return item;
   });
   $('asRows').replaceChildren(...rows);
-  $('asKeyShow').hidden = !asData.keyEntry || acc.mode === 'api' || !$('asKeyForm').hidden; $('asKeyShow').textContent = t(acc.mode === 'a2a' ? 'assistants.ui.callkey_change' : 'assistants.ui.callkey');
-  $('asSrvFold').hidden = false;
+  $('asKeyShow').hidden = !asData.keyEntry || acc.link.on || acc.link.busy || acc.mode === 'api' || !$('asKeyForm').hidden; $('asKeyShow').textContent = t(acc.mode === 'a2a' ? 'assistants.ui.callkey_change' : 'assistants.ui.callkey');
+  $('asSrvFold').hidden = false; $('asSrvFold').querySelector('summary').textContent = t(acc.link.can || acc.link.on || acc.link.busy ? 'assistants.ui.itmaru_more' : 'assistants.ui.itmaru'); /* 버튼과 같은 이름을 쓰지 않는다 */
   $('asSrv').hidden = asData.itmaruUrl === undefined; if (document.activeElement !== $('asUrl')) $('asUrl').value = asData.itmaruUrl || '';
-  $('asUnpair').hidden = acc.state === 'none'; $('asWho').textContent = [acc.mode === 'a2a' && acc.state === 'paired' && t('assistants.ui.mode_a2a'), acc.organization, acc.account].filter(Boolean).join(' · ');
+  $('asUnpair').hidden = acc.state === 'none' && !acc.link.busy; $('asWho').textContent = [acc.mode === 'a2a' && acc.state === 'paired' && t(acc.link.on ? 'assistants.ui.link_on' : 'assistants.ui.mode_a2a'), acc.organization, acc.account].filter(Boolean).join(' · ');
 }
 // 처음 연결이면 잇마루 허용 창을 바로 연다(누른 순간 창을 열어 두어야 브라우저가 막지 않음). 막히면 화면의 [잇마루에서 허용]을 누른다.
 async function pairOpen(run) {
@@ -2132,6 +2142,16 @@ async function pairOpen(run) {
   await run().catch(() => {});
   const url = asData?.account.state === 'pairing' && httpUrl(asData.account.approveUrl);
   if (w) { if (url) w.location.replace(url); else w.close(); }
+}
+// F67: 잇마루로 가서 허용하고 돌아온다(새 창 없음). 돌아오면 나머지는 서버가 마무리한다
+async function linkOpen() {
+  const r = await asDo('/link', { method: 'POST', body: {} }); const url = r.status === 200 && httpUrl(r.body.url); if (url) location.assign(url);
+}
+async function asReturn() {
+  const b = asBack; asBack = null; if (!b?.state) return;
+  setStatus('', t('assistants.ui.link_busy'));
+  const r = await asDo('/link/done', { method: 'POST', body: { state: b.state, code: b.code, iss: b.iss, error: b.error } }).catch(() => null);
+  if (r?.status === 200) setStatus('ok', t(r.body.count ? 'assistants.ui.link_ok' : 'assistants.ui.link_empty', { n: r.body.count }));
 }
 // F61: 비서 앱의 허용 창을 연다. 누른 순간 창을 열어 두고, 막혔으면 이 창에서 연다. 끝나면 이어온이 스스로 알아챈다
 async function appOpen(a) {
@@ -2152,7 +2172,7 @@ async function loadAssistants(force) {
   }
   for (const x of asData.assistants) { if (x.app?.waiting) asWaiting.add(x.assistant); else if (x.app?.state === 'on' && x.link?.state === 'ready' && asWaiting.delete(x.assistant)) setStatus('ok', t('assistants.ui.app_done', { name: x.name })); }
   clearTimeout(asTimer);
-  if (asData.account.state === 'pairing' || asData.assistants.some((x) => x.app?.waiting || (x.link && !['ready', 'failed'].includes(x.link.state)))) asTimer = setTimeout(() => loadAssistants().catch(() => {}), 3000);
+  if (asData.account.state === 'pairing' || asData.account.link.busy || asData.assistants.some((x) => x.app?.waiting || (x.link && !['ready', 'failed'].includes(x.link.state)))) asTimer = setTimeout(() => loadAssistants().catch(() => {}), 3000);
 }
 $('asKeyShow').onclick = () => { asKeyOpen = true; renderAssistants(); $('asKeyIn').focus(); };
 $('asKeyForm').onsubmit = async (e) => {
@@ -2178,8 +2198,8 @@ async function boot() {
   if (authState?.role === 'user') $('pushFold').hidden = true; // 2026-11-23 시험: 휴대폰 알림 키(허브 전체 설정)는 관리자 것 — 가입자에게 보이지 않게
   if (!authState?.loggedIn && !(authState?.localAuto && (await authPost('/v1/auth/local')).status === 200)) { location.href = '/'; return; }
   if (authState?.status === 'pending') { location.href = '/'; return; }
-  if (authState?.role === 'user') { applyUserMode(); applyMode(); loadUser().catch(() => {}); return; }
-  applyMode();
+  if (authState?.role === 'user') { applyUserMode(); applyMode(); asReturn(); loadUser().catch(() => {}); return; }
+  applyMode(); asReturn();
   const r = await api('/v1/admin/bots');
   if (r.status !== 200) { $('admin').hidden = true; setStatus('err', t('settings.boot.1')); return; }
   loadAdmin().catch(() => {});

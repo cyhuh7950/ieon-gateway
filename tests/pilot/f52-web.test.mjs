@@ -10,7 +10,7 @@ const has = (page, ...parts) => { for (const p of parts) assert.ok(page.includes
 test('설정: 메신저마다 상대와 내 계정을 한 줄에서 바꾸고, 비서 탭에는 계정 번호가 없다. 열쇠 칸은 관리자의 잇마루 연결 안에만 있다', () => {
   has(SET, 'saveTalk(x, { assistant: w.value }, w)', 'saveTalk(x, { senderId: m.value }, m)', '이야기', '맞아요'); assert.ok(!SET.includes('asOwners'));
   const fold = SET.slice(SET.indexOf('id="asSrvFold"')); assert.ok(fold.slice(0, fold.indexOf('</details>')).includes('id="asKeyForm"'));
-  has(SET, "$('asKeyForm').hidden = !asData.keyEntry || (!needKey && !asKeyOpen)", "$('asKeyShow').hidden = !asData.keyEntry ||", "asData.keyEntry ? 'assistants.ui.callkey_need' : 'assistants.ui.ask_admin'"); assert.equal(KO['assistants.ui.ask_admin'], '관리자에게 연결 준비를 요청하세요.');
+  has(SET, "$('asKeyForm').hidden = !asData.keyEntry || acc.link.on || (!needKey && !asKeyOpen)", "$('asKeyShow').hidden = !asData.keyEntry ||", "asData.keyEntry ? 'assistants.ui.callkey_need' : 'assistants.ui.ask_admin'"); assert.equal(KO['assistants.ui.ask_admin'], '관리자에게 연결 준비를 요청하세요.');
 });
 
 test('설정: 방마다 더 허용할 사람은 확인된 비서의 따로 쓰는 단체방에만 보인다', () => {

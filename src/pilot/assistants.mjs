@@ -7,6 +7,7 @@ import { accepts as takesType } from './upload-types.mjs';
 import { createHash, randomUUID, randomBytes } from 'node:crypto';
 import { t } from '../i18n/index.mjs';
 import { DEFAULT_BOT, normalizeCallName, validCallName } from './bots.mjs';
+import { createLinks, refOf } from './assistant-link.mjs';
 import { createStarts } from './assistant-start.mjs';
 import { createItmaruClient, ItmaruError, validBaseUrl } from './itmaru-client.mjs';
 import { featureOf, guestRoom } from './assistant-access.mjs';
@@ -15,7 +16,7 @@ import { ASSISTANT_ENGINE, HOST_PREFIX, isAssistantHost } from './assistant-stor
 export const ASSISTANTS = Object.freeze(['dots', 'duet', 'pickle', 'muse', 'bird']);
 export const DEFAULT_ITMARU_URL = 'https://itmaru.sinsan.kr';
 export const isAssistant = (c) => c?.engine === ASSISTANT_ENGINE;
-const TIMING = { tickMs: 2000, pairMs: 3000, stepMs: 3000, pollMs: 1000, quickMs: 180_000, pollMaxMs: 15_000, askMaxMs: 300_000, livePollMs: 15_000, subIdleMs: 45_000, subGoodMs: 30_000, fileMaxMs: 300_000, retryMs: 5000, retryMaxMs: 300_000, sweepMs: 60_000, fileBusyMs: 120_000, healthMs: 300_000, verifyMs: 300_000, catalogMs: 60_000, misses: 5, resendMs: 300_000, abandonMs: 6 * 86_400_000, slowAfterMs: 600_000, slowPollMs: 60_000, startLookMs: 3000, startSeenMs: 60_000, startPeekMs: 2500, startMaxMs: 1_800_000 }; // abandonMs: 연결기·잇마루의 7일 기한보다 먼저 닫는다
+const TIMING = { tickMs: 2000, pairMs: 3000, stepMs: 3000, pollMs: 1000, quickMs: 180_000, pollMaxMs: 15_000, askMaxMs: 300_000, livePollMs: 15_000, subIdleMs: 45_000, subGoodMs: 30_000, fileMaxMs: 300_000, retryMs: 5000, retryMaxMs: 300_000, sweepMs: 60_000, fileBusyMs: 120_000, healthMs: 300_000, verifyMs: 300_000, catalogMs: 60_000, misses: 5, resendMs: 300_000, abandonMs: 6 * 86_400_000, slowAfterMs: 600_000, slowPollMs: 60_000, startLookMs: 3000, startSeenMs: 60_000, startPeekMs: 2500, startMaxMs: 1_800_000, linkMs: 1_800_000, supportMs: 60_000, renewMs: 30 * 86_400_000, renewRetryMs: 6 * 3_600_000 }; // abandonMs: 연결기·잇마루의 7일 기한보다 먼저 닫는다
 const TRANSIENT = new Set(['itmaru_unreachable', 'itmaru_busy', 'itmaru_bad_response']);
 const DONE = new Set(['completed', 'failed', 'rejected', 'canceled', 'unknown', 'input_required']); // 더 기다릴 것이 없는 상태. auth_required는 비서 앱의 승인을 기다리는 중(F52)
 // 결정·멈추기를 아직 전하지 못한 것(닿지 않음·바쁨·열쇠 문제) → 다음 차례에 다시 전한다
@@ -24,7 +25,7 @@ const notYet = (e) => !e.definite || TRANSIENT.has(e.code) || e.code === 'itmaru
 const reasonOf = (s) => Array.from(String(s ?? '').replace(/\r\n?/g, '\n').replace(/[^\P{Cc}\n]|[\u200e\u200f\u202a-\u202e\u2066-\u2069]/gu, '').trim()).slice(0, 500).join('') || null;
 class Superseded extends Error {} // 그사이 해제됨·서버 끔 → 조용히 그만둠
 
-export function createAssistants({ store, secrets, url: defaultUrl = DEFAULT_ITMARU_URL, client = createItmaruClient(), notify = () => {}, log = () => {}, who = () => t('assistants.pair_name'), approvalTtl = () => 15 * 60_000, timing = {} }) {
+export function createAssistants({ store, secrets, url: defaultUrl = DEFAULT_ITMARU_URL, client = createItmaruClient(), notify = () => {}, log = () => {}, who = () => t('assistants.pair_name'), publicOrigin = () => null, approvalTtl = () => 15 * 60_000, timing = {} }) {
   const A = store.assistants;
   const T = { ...TIMING, ...timing };
   const active = new Set(); // 진행 중인 일 — 같은 일을 두 번 돌리지 않는다
@@ -38,6 +39,7 @@ export function createAssistants({ store, secrets, url: defaultUrl = DEFAULT_ITM
   const madeKey = (u) => `made:${u}`; const nextKey = (u) => `next:${u}`; // 만들었지만 아직 등록 전인 첫 열쇠 · 바꾸는 중인 새 열쇠(F52)
   const cred = (userId) => secrets.get(acctKey(userId)); // { base, token }
   const std = (c) => c?.mode === 'a2a';
+  const joined = (userId) => cred(userId)?.link ?? null; // 잇마루와 직접 이은 계정(F67): { salt, expiresAt }
   const via = (c) => (std(c) ? client.standard : client);
   // 업무는 A2A 표준이 기본이다. 표준에 없는 두 가지(번호로 묻기 lookup, 협업 맡기기 collaborations)는 잇마루가 준다고 할 때만 쓴다.
   const has = (c, x) => !std(c) && (c?.extensions ?? []).includes(x);
@@ -95,7 +97,7 @@ export function createAssistants({ store, secrets, url: defaultUrl = DEFAULT_ITM
 
   // --- 잇마루 짝맺기 ---
   // 거절된 열쇠가 지금 열쇠일 때만 끊는다(늦게 온 옛 열쇠의 거절이 새 열쇠를 지우지 않게)
-  const revoked = (userId, used) => { if (!used || cred(userId)?.token !== used) return; A.saveAccount(userId, { state: 'revoked', error: std(cred(userId)) ? 'itmaru_key_revoked' : 'itmaru_unauthorized' }); secrets.drop(acctKey(userId)); log({ event: 'itmaru_account', state: 'revoked' }); };
+  const revoked = (userId, used) => { if (!used || cred(userId)?.token !== used) return; A.saveAccount(userId, { state: 'revoked', error: joined(userId) ? 'itmaru_link_lost' : std(cred(userId)) ? 'itmaru_key_revoked' : 'itmaru_unauthorized' }); secrets.drop(acctKey(userId)); log({ event: 'itmaru_account', state: 'revoked' }); };
   const starting = new Map(); // 비서 둘을 연달아 연결해도 허용 창은 하나
   function startAccount(userId) {
     if (!starting.has(userId)) starting.set(userId, openPairing(userId).finally(() => starting.delete(userId)));
@@ -137,7 +139,7 @@ export function createAssistants({ store, secrets, url: defaultUrl = DEFAULT_ITM
   async function useKey(userId, raw) {
     const token = String(raw ?? '').trim().replace(/^Bearer\s+/i, '');
     if (!/^[\x21-\x7e]{8,4000}$/.test(token)) return { http: 400, code: 'a2a_bad_key' };
-    if (cred(userId) && !std(cred(userId))) return { http: 409, code: 'itmaru_already_paired' };
+    if (cred(userId) && (!std(cred(userId)) || joined(userId))) return { http: 409, code: 'itmaru_already_paired' };
     const base = baseUrl(); let list;
     try { list = await client.standard.catalog(base, token); } catch (e) {
       if (!(e instanceof ItmaruError)) throw e;
@@ -147,16 +149,46 @@ export function createAssistants({ store, secrets, url: defaultUrl = DEFAULT_ITM
     secrets.drop(nextKey(userId), madeKey(userId));
     return adoptKey(userId, { base, token }, null, list);
   }
-  function adoptKey(userId, { base, token }, credentialId, list) {
-    secrets.set(acctKey(userId), { base, token, mode: 'a2a' }); secrets.drop(pairKey(userId));
+  function adoptKey(userId, { base, token, link }, credentialId, list) {
+    secrets.set(acctKey(userId), { base, token, mode: 'a2a', ...(link ? { link } : {}) }); secrets.drop(pairKey(userId));
     A.saveAccount(userId, { state: 'paired', mode: 'a2a', credentialId, organization: null, account: null, error: null, approveUrl: null, userCode: null, pairingId: null });
     const items = identify(list);
     catalogs.set(userId, { at: Date.now(), list: items, error: null });
     log({ event: 'itmaru_account', state: 'paired', mode: 'a2a' });
-    keepLinks(userId, items); keepGrades(userId, items);
+    keepLinks(userId, items); keepGrades(userId, items); followCatalog(userId, items);
     setImmediate(tick);
     return { http: 200, count: list.length };
   }
+  // --- 잇마루와 직접 잇기(F67) ---
+  const YEAR = 365 * 86_400_000; const yearFrom = () => new Date(Date.now() + YEAR).toISOString();
+  const retire = ({ base, token }) => orphans.save([...orphans.list(), { id: randomUUID().slice(0, 8), base, token, link: true, n: 0, at: 0 }]);
+  const joins = createLinks({ secrets, client, timing: T, alive, backoff, retire,
+    adopt(userId, j, list) {
+      secrets.drop(nextKey(userId), madeKey(userId));
+      for (const l of A.links(userId)) { A.forgetRemote(l.linkId); ownerOnly(l); } // 새 호출자에게는 지난 업무와 대화가 없다
+      adoptKey(userId, { ...j, link: { salt: randomBytes(32).toString('base64url'), expiresAt: j.expiresAt ?? yearFrom() } }, j.id, list);
+    },
+    failed(userId, code) { if (!cred(userId)) A.saveAccount(userId, { state: 'failed', error: code, approveUrl: null, userCode: null, pairingId: null }); } });
+  const regroup = (linkId) => { for (const r of A.roomsOf(linkId)) if (r.kind === 'group') A.addRoom(A.link(linkId), { ...r, platform: r.roomKey.split(':')[0] }); }; // 이미 더한 단체방에도 바로
+  // 이은 계정은 주인의 지시만 보내고 1:1과 단체방을 나눈다. 전에 정한 것도 되돌린다
+  function ownerOnly(l) {
+    for (const r of A.roomsOf(l.linkId)) for (const id of A.guests(r.roomKey, l.linkId)) A.setGuest(r.roomKey, l.linkId, id, false);
+    if (l.settings.groupContext !== 'separate') { A.saveLink(l.linkId, { settings: { ...l.settings, groupContext: 'separate' } }); regroup(l.linkId); }
+  }
+  // 이은 계정은 잇마루의 목록이 곧 내 비서다: 새 비서는 저절로 연결하고(사람이 해제한 것은 빼고), 다른 주소로 돌아온 비서는 방 설정을 두고 새 대화로 잇는다
+  function followCatalog(userId, list) {
+    if (!joined(userId)) return;
+    for (const x of list) {
+      const l = A.links(userId).find((i) => i.assistant === x.assistant);
+      if (!l) { if (!skipped(userId).includes(x.assistant)) once(`join:${userId}:${x.assistant}`, () => self.connect(userId, x.assistant)); } else if (l.state === 'failed' && ['assistant_gone', 'assistant_not_registered'].includes(l.error) && l.connectionId !== x.cardUrl) {
+        A.forgetRemote(l.linkId); A.saveLink(l.linkId, { state: 'connecting', step: 'account', connectionId: null, error: null, nextAt: 0, tries: 0 });
+      }
+    }
+  }
+  // 끝나기 30일 전부터 스스로 바꾼다. 거절되면 지금 열쇠를 계속 쓰고 나중에 다시 한다
+  const renewAt = new Map();
+  const renewDue = (userId, now) => { const x = joined(userId); return Boolean(x) && Date.parse(x.expiresAt) - now < T.renewMs && (renewAt.get(userId) ?? 0) <= now && !secrets.get(nextKey(userId)) && !joins.busy(userId); };
+
   // --- 사람마다 열쇠 하나(F52): 열쇠는 이어온이 만들고 원문은 밖으로 내보내지 않는다. 잇마루에는 번호와 지문만 등록된다 ---
   const credentialOf = (userId) => (paired(userId) ? A.account(userId).credentialId : null);
   const newToken = (id) => `itm_${id}.${randomBytes(32).toString('base64url')}`;
@@ -205,8 +237,8 @@ export function createAssistants({ store, secrets, url: defaultUrl = DEFAULT_ITM
   async function finishSwap(userId) {
     const n = secrets.get(nextKey(userId)); const c = cred(userId); if (!n) return { movedTasks: null };
     const stop = (error) => { secrets.drop(nextKey(userId)); settleAt.delete(userId); return { error }; };
-    const done = (movedTasks = null) => {
-      secrets.set(acctKey(userId), { base: n.base, token: n.token, mode: 'a2a' });
+    const done = (movedTasks = null, expiresAt = null) => {
+      secrets.set(acctKey(userId), { base: n.base, token: n.token, mode: 'a2a', ...(c.link ? { link: c.token === n.token ? c.link : { ...c.link, expiresAt: expiresAt ?? yearFrom() } } : {}) });
       A.addKeyEvent(userId, n.id, 'replaced'); A.saveAccount(userId, { state: 'paired', credentialId: n.id, error: null });
       secrets.drop(nextKey(userId)); settleAt.delete(userId); log({ event: 'itmaru_account', state: 'key_replaced' }); return { movedTasks };
     };
@@ -222,8 +254,8 @@ export function createAssistants({ store, secrets, url: defaultUrl = DEFAULT_ITM
     }
     secrets.set(nextKey(userId), { ...n, sent: true });
     let r; let refused; try { r = await client.standard.replaceKey(n.base, c.token, { id: n.id, digest: print(n.token) }); } catch (e) { refused = e; }
-    if (!held()) return GONE;
-    if (r) return done(r.movedTasks);
+    if (!held()) { if (c.link) retire(n); return GONE; } // 그사이 끊었으면 방금 등록된 열쇠도 없앤다
+    if (r) return done(r.movedTasks, r.expiresAt);
     if (!answered(refused)) return null;
     // 거절로 보여도 두 열쇠를 다 물어본 뒤에만 새 열쇠를 버린다. 하나라도 모르면 둘 다 두고 다시 한다
     const now = await accepts(n.base, n.token); if (!held()) return GONE;
@@ -280,7 +312,7 @@ export function createAssistants({ store, secrets, url: defaultUrl = DEFAULT_ITM
       let used; const raw = await withToken(userId, (c, token) => { used = c; return via(c).catalog(c.base, token); });
       if (cred(userId)?.token !== used.token) return catalogs.get(userId)?.list ?? null; // 그사이 열쇠가 바뀜 → 새 열쇠로 읽은 목록을 쓴다
       const list = std(used) ? identify(raw) : raw; if (std(used)) { keepGrades(userId, list); for (const l of A.links(userId)) if (waits(l) && list.some((x) => x.cardUrl === l.connectionId)) revive(l); }
-      catalogs.set(userId, { at: Date.now(), list, error: null });
+      catalogs.set(userId, { at: Date.now(), list, error: null }); followCatalog(userId, list);
       return list;
     } catch (e) {
       if (!(e instanceof ItmaruError)) throw e;
@@ -512,9 +544,14 @@ export function createAssistants({ store, secrets, url: defaultUrl = DEFAULT_ITM
   const filesFor = (requestId) => { const f = A.uploadBytes(requestId); if (!f) throw new ItmaruError('assistant_outcome_unknown', { definite: true }); return f; };
   // F60 누가 쓴 글인지: 의뢰 글에서 남이 쓴 자리(origin.cuts)를 빼 참고 자료로 옮긴다. 머리말(방 안내)이 앞에 붙으므로 자리는 글 끝에서 잰다
   function marked(task, text, more = []) {
-    const { cuts = [], len, ...who } = task.origin; const shift = text.length - len; const references = []; let out = ''; let at = 0;
+    const { cuts = [], len, by = 'owner', place = 'web', ...who } = task.origin; const shift = text.length - len; const references = []; let out = ''; let at = 0;
     if (shift >= 0) for (const c of cuts) { out += text.slice(at, shift + c.at) + t('assistants.see_reference'); at = shift + c.at + c.len; references.push({ author: c.author, text: text.slice(shift + c.at, at) }); }
     references.push(...more);
+    const x = joined(A.link(task.linkId)?.userId); // 이은 계정: 사람과 방의 번호. 장소는 쓴 곳이 아니라 대화를 따른다(단체방 대화를 웹에서 이어 써도 그 방)
+    if (x) {
+      const group = A.conv(task.conversationId)?.kind === 'group' ? task.conversationId.split('_g')[1] : null;
+      Object.assign(who, { room: group ? 'group' : who.room === 'group' ? 'direct' : who.room, authorRef: refOf(x.salt, 'person', by), roomRef: refOf(x.salt, 'room', group ? `g:${group}` : place) });
+    }
     return { text: out + text.slice(at), origin: { ...who, ...(references.length ? { references } : {}) } };
   }
   // 표시를 붙인 글이 거절되면 카드가 바뀐 것일 수 있다: 다시 보내지 않고 카드를 바로 다시 읽는다
@@ -802,6 +839,8 @@ export function createAssistants({ store, secrets, url: defaultUrl = DEFAULT_ITM
     for (const id of store.expireWaits(new Date(now - T.abandonMs).toISOString())) { nextReconcile.delete(id); poke(id); notify(store.requestConversation(id), { type: 'request', requestId: id, status: 'abandoned' }); log({ event: 'assistant_request', status: 'abandoned', code: 'assistant_wait_expired' }); }
     for (const a of A.accounts()) if (a.state === 'pairing' && a.nextAt <= now) once(`acct:${a.userId}`, () => pollAccount(a));
     for (const a of A.accounts()) if ((settleAt.get(a.userId)?.at ?? 0) <= now && secrets.get(nextKey(a.userId))) once(`swap:${a.userId}`, async () => { if (!(await finishKey(a.userId))) { const tries = settleAt.get(a.userId)?.tries ?? 0; settleAt.set(a.userId, { at: Date.now() + backoff(tries), tries: tries + 1 }); } });
+    for (const u of joins.due(now)) once(`join:${u}`, () => joins.run(u));
+    for (const a of A.accounts()) if (renewDue(a.userId, now)) { renewAt.set(a.userId, now + T.renewRetryMs); once(`renew:${a.userId}`, () => rotateKey(a.userId, randomUUID())); }
     for (const l of A.links()) {
       if (waits(l)) catalog(l.userId);
       if (l.state !== 'failed' && l.nextAt <= now) once(`link:${l.linkId}`, () => advance(l.linkId));
@@ -821,11 +860,12 @@ export function createAssistants({ store, secrets, url: defaultUrl = DEFAULT_ITM
   };
   async function dropOrphan(o) {
     let done = true;
-    try { await client.unpair(o.base, o.token); } catch (e) { if (!(e instanceof ItmaruError)) throw e; done = e.definite && e.code !== 'itmaru_busy'; }
+    try { await (o.link ? client.standard.endLink(o.base, o.token) : client.unpair(o.base, o.token)); } catch (e) { if (!(e instanceof ItmaruError)) throw e; done = e.definite && e.code !== 'itmaru_busy'; }
     alive();
     orphans.save(done ? orphans.list().filter((x) => x.id !== o.id) : orphans.list().map((x) => (x.id === o.id ? { ...x, n: x.n + 1, at: Date.now() + backoff(x.n) } : x)));
   }
   for (const l of A.links()) if (std(cred(l.userId))) secrets.drop(linkKey(l.linkId)); // 예전 판이 연결마다 남긴 사본
+  joins.sweep();
   const timer = setInterval(tick, T.tickMs); timer.unref?.();
   // F61: 비서 앱에서 허용이 끝남 → 연결이 없으면 만들고, 못 했던 것은 다시 한다. 쓰던 연결은 그대로 둔다
   const starts = createStarts({ secrets, client, timing: T, onError: (e) => log({ event: 'assistant_error', error: String(e?.message ?? e).slice(0, 80) }), onJoined: async (userId, assistant) => {
@@ -837,9 +877,9 @@ export function createAssistants({ store, secrets, url: defaultUrl = DEFAULT_ITM
 
   const self = {
     // 보낼 수 없는 까닭: 열쇠가 끊겼으면 관리자에게 알리라고 한다
-    notReady(hostId) { const l = A.link(String(hostId).slice(HOST_PREFIX.length)); const a = l && A.account(l.userId); return a?.state === 'revoked' && a.error === 'itmaru_key_revoked' ? a.error : 'assistant_not_ready'; },
+    notReady(hostId) { const l = A.link(String(hostId).slice(HOST_PREFIX.length)); const a = l && A.account(l.userId); return a?.state === 'revoked' && ['itmaru_key_revoked', 'itmaru_link_lost'].includes(a.error) ? a.error : 'assistant_not_ready'; },
     expected(hostId) { const l = A.link(String(hostId).slice(HOST_PREFIX.length)); const s = l?.grade?.expectedWaitSeconds; return s ? { expectedWaitSeconds: s, assistantName: l.name } : {}; },
-    tick, poke, pokeAll, available: (hostId) => available(A.link(String(hostId).slice(HOST_PREFIX.length))), isAssistantHost, startAccount, useKey, createKey, activateKey, rotateKey, finishKey, keyState, idle, baseUrl,
+    tick, poke, pokeAll, available: (hostId) => available(A.link(String(hostId).slice(HOST_PREFIX.length))), isAssistantHost, startAccount, useKey, createKey, activateKey, rotateKey, finishKey, keyState, idle, baseUrl, publicOrigin,
     // 이 대화를 이 메신저 방에서 볼 때 붙는 정보(부르는 이름·방 종류)
     roomView(principal, conversationId) {
       const g = principal.room ? A.roomGrant(principal.room, conversationId) : null; const l = g && A.link(g.linkId);
@@ -847,6 +887,9 @@ export function createAssistants({ store, secrets, url: defaultUrl = DEFAULT_ITM
     },
     // 메신저가 "이 글은 내가 받을 것이 아니다"를 가리는 데만 쓴다: 이 방에 더한 비서의 부르는 이름과 대화 번호
     reserved: (roomKey) => A.roomLinks(roomKey).map((l) => ({ callNames: callNames(l), conversationIds: A.convsOf(l.linkId) })),
+    // 잇마루와 직접 잇기: 열 주소를 내고, 돌아온 답으로 마무리한다. 열쇠로 이미 이은 계정은 그대로 둔다(F69까지)
+    async linkStart(userId, login) { return cred(userId) && !joined(userId) ? { http: 409, code: 'itmaru_already_paired' } : joins.start(userId, { login, base: baseUrl(), origin: publicOrigin() }); },
+    async linkFinish(userId, login, b) { return cred(userId) && !joined(userId) ? { http: 409, code: 'itmaru_already_paired' } : joins.finish(userId, { login, state: b.state, code: b.code, iss: b.iss, error: b.error }); },
     // 접수된 질문에 비서 정보를 붙이고 바로 보낸다
     accepted(requestId, conversationId, { participants = [], room = null, askedBy = null, origin = null } = {}) {
       const l = A.linkOf(conversationId);
@@ -887,14 +930,18 @@ export function createAssistants({ store, secrets, url: defaultUrl = DEFAULT_ITM
       for (const id of ids) { const r = await this.connect(userId, id); results.push({ assistant: id, ok: r.http === 201 || r.code === 'assistant_exists', error: r.http === 201 || r.code === 'assistant_exists' ? null : r.code }); }
       return ids.length ? { http: 200, results } : { http: 400, code: 'not_found' };
     },
-    freshApps: (userId) => starts.fresh(userId, ASSISTANTS),
+    // 화면에 내기 전에 밖에 물어볼 것들. 늦으면 기다리지 않고 아는 대로 낸다
+    async freshApps(userId) {
+      let timer; const look = cred(userId) || !publicOrigin() ? null : joins.supported(baseUrl());
+      await Promise.all([joined(userId) ? null : starts.fresh(userId, ASSISTANTS), look && Promise.race([look, new Promise((r) => { timer = setTimeout(r, T.startPeekMs); })])]); clearTimeout(timer);
+    },
     registerStart(userId, assistant, url) {
       const base = validBaseUrl(url); return ASSISTANTS.includes(assistant) && base ? starts.register(userId, assistant, base) : { http: 400, code: 'bad_request' };
     },
     // 비서 앱과 잇기: { url } = 주인이 열 허용 창, { connected } = 이미 이어져 있어 바로 연결함
     async start(userId, assistant) {
       if (!ASSISTANTS.includes(assistant) || !starts.view(userId, assistant)) return { http: 404, code: 'not_found' };
-      if (!paired(userId)) return { http: 409, code: 'assistant_not_ready' };
+      if (!paired(userId) || joined(userId)) return { http: 409, code: 'assistant_not_ready' }; // 이은 계정의 비서는 잇마루에서 연결한다
       return starts.open(userId, assistant, [...String(who(userId)).replace(/[\p{C}\s]+/gu, ' ').trim()].slice(0, 80).join(''));
     },
     async retry(userId, linkId) {
@@ -913,7 +960,8 @@ export function createAssistants({ store, secrets, url: defaultUrl = DEFAULT_ITM
       const l = own(userId, linkId);
       if (!l || l.state === 'removing') return { http: 404, code: 'not_found' };
       const next = { ...l.settings };
-      if (b.groupContext !== undefined) { if (!['separate', 'shared'].includes(b.groupContext)) return { http: 400, code: 'bad_settings' }; next.groupContext = b.groupContext; }
+      if (b.groupContext !== undefined) { if (!['separate', 'shared'].includes(b.groupContext)) return { http: 400, code: 'bad_settings' }; if (b.groupContext === 'shared' && joined(userId)) return { http: 409, code: 'bad_settings' }; next.groupContext = b.groupContext; }
+      if (b.groupTold === true) next.groupTold = true;
       if (b.maxSteps !== undefined) { if (!Number.isInteger(b.maxSteps) || b.maxSteps < 1 || b.maxSteps > 20) return { http: 400, code: 'bad_settings' }; next.maxSteps = b.maxSteps; }
       let callName = l.callName;
       if (b.callNames !== undefined) {
@@ -931,7 +979,7 @@ export function createAssistants({ store, secrets, url: defaultUrl = DEFAULT_ITM
         try { const r = await client.saveSettings(c.base, c.token, l.connectionId, { ...l.remoteSettings, ...b.remoteSettings }); A.saveLink(linkId, { remoteSettings: r.settings }); } catch (e) { if (!(e instanceof ItmaruError)) throw e; return { http: 502, code: e.code }; }
       }
       A.saveLink(linkId, { settings: next, callName });
-      if (next.groupContext !== l.settings.groupContext) for (const r of A.roomsOf(linkId)) if (r.kind === 'group') A.addRoom(A.link(linkId), { ...r, platform: r.roomKey.split(':')[0] }); // 이미 더한 단체방에도 바로
+      if (next.groupContext !== l.settings.groupContext) regroup(linkId);
       return { http: 200 };
     },
     disconnect(userId, linkId) {
@@ -945,7 +993,8 @@ export function createAssistants({ store, secrets, url: defaultUrl = DEFAULT_ITM
     // 잇마루와 연결 끊기(모든 비서 해제). 여기서는 바로 지우고, 잇마루의 열쇠는 닿을 때까지 무효로 만든다.
     unpair(userId, { gone = false } = {}) {
       if (gone) starts.forget(userId, ASSISTANTS); else starts.stop(userId); // 시작 열쇠는 연결기의 것이라 사람을 지울 때만 지운다
-      const c = cred(userId);
+      const c = cred(userId); joins.cancel(userId);
+      if (c?.link) { retire(c); const n = secrets.get(nextKey(userId)); if (n?.sent) retire(n); } // 바꾸던 새 열쇠도
       if (c && !std(c)) orphans.save([...orphans.list(), { id: randomUUID().slice(0, 8), ...c, n: 0, at: 0 }]);
       setSkipped(userId, []);
       for (const l of A.links(userId)) { A.blockLink(l.linkId); secrets.drop(linkKey(l.linkId)); A.purgeLink(l.linkId); }
@@ -1001,6 +1050,7 @@ export function createAssistants({ store, secrets, url: defaultUrl = DEFAULT_ITM
       if (!on) { A.setGuest(roomKey, linkId, senderId, false); return { http: 200 }; }
       const g = A.roomsOf(linkId).find((r) => r.roomKey === roomKey);
       if (!g) return { http: 404, code: 'unknown_room' };
+      if (joined(userId)) return { http: 409, code: 'assistant_others_unsupported' };
       if (!guestRoom(A, g)) return { http: 409, code: 'guest_group_only' };
       if (featureOf(l, 'others') !== 'confirmed') return { http: 409, code: 'assistant_others_unsupported' };
       if (!invitable()) return { http: 400, code: 'guest_not_allowed' };
@@ -1010,15 +1060,16 @@ export function createAssistants({ store, secrets, url: defaultUrl = DEFAULT_ITM
       const named = (roomKey) => (senderId) => ({ senderId, name: A.personName(roomKey, senderId) });
       const list = catalog(userId); const acc = A.account(userId); const links = A.links(userId);
       const ids = [...new Set([...ASSISTANTS, ...(list ?? []).map((x) => x.assistant), ...links.map((l) => l.assistant)])];
+      const on = Boolean(joined(userId)); const origin = publicOrigin();
       return {
-        account: { steps: has(cred(userId), 'collaborations'), mode: paired(userId) ? cred(userId).mode ?? 'api' : acc?.mode ?? null, state: paired(userId) ? 'paired' : acc ? (acc.state === 'paired' ? 'revoked' : acc.state) : 'none', approveUrl: acc?.approveUrl ?? null, userCode: acc?.userCode ?? null, organization: acc?.organization ?? null, account: acc?.account ?? null, keyEvent: A.keyEvent(userId), error: acc?.error ?? catalogs.get(userId)?.error ?? null },
+        account: { link: { can: !cred(userId) && Boolean(origin) && joins.known(baseUrl()) && !joins.busy(userId), on, busy: joins.busy(userId), origin, manage: `${cred(userId)?.base ?? baseUrl()}/my/assistants` }, steps: has(cred(userId), 'collaborations'), mode: paired(userId) ? cred(userId).mode ?? 'api' : acc?.mode ?? null, state: paired(userId) ? 'paired' : acc ? (acc.state === 'paired' ? 'revoked' : acc.state) : 'none', approveUrl: acc?.approveUrl ?? null, userCode: acc?.userCode ?? null, organization: acc?.organization ?? null, account: acc?.account ?? null, keyEvent: A.keyEvent(userId), error: acc?.error ?? catalogs.get(userId)?.error ?? null },
         assistants: ids.map((id) => {
           const item = list?.find((x) => x.assistant === id); const l = links.find((x) => x.assistant === id);
-          const grade = l?.grade?.features ? l.grade : item?.grade ?? null; const open = featureOf({ grade }, 'others') === 'confirmed';
-          return { assistant: id, app: ASSISTANTS.includes(id) ? starts.view(userId, id) : null, picked: !l && item?.status === 'available' && !skipped(userId).includes(id), grade, checkRequests: cred(userId) && !std(cred(userId)) ? 1 : 0, name: l?.name ?? (ASSISTANTS.includes(id) ? t(`assistants.name.${id}`) : item?.name ?? id), status: item?.status ?? (list ? 'unsupported' : 'unknown'), reason: item?.reason ?? (list && !item && std(cred(userId)) ? t('assistants.not_registered') : null),
+          const grade = l?.grade?.features ? l.grade : item?.grade ?? null; const open = !on && featureOf({ grade }, 'others') === 'confirmed';
+          return { assistant: id, app: !on && ASSISTANTS.includes(id) ? starts.view(userId, id) : null, picked: !l && item?.status === 'available' && !skipped(userId).includes(id), grade, checkRequests: cred(userId) && !std(cred(userId)) ? 1 : 0, name: l?.name ?? (ASSISTANTS.includes(id) ? t(`assistants.name.${id}`) : item?.name ?? id), status: item?.status ?? (list ? 'unsupported' : 'unknown'), reason: item?.reason ?? (list && !item && std(cred(userId)) ? t('assistants.not_registered') : null),
             path: item?.path ?? l?.path ?? null, capabilities: { ...item?.capabilities, ...l?.capabilities }, settings: item?.settings ?? [],
             link: l ? { linkId: l.linkId, state: l.state === 'ready' && !available(l) ? 'paused' : l.state, step: l.step, error: l.error, consentUrl: l.consentUrl, verifiedAt: l.verifiedAt, callNames: callNames(l),
-              ...l.settings, originalConversation: Boolean(l.primaryContext), remoteSettings: l.remoteSettings, conversationId: l.state === 'ready' ? A.primaryConv(l.linkId) : null, rooms: A.roomsOf(l.linkId).map((g) => { const guests = A.guests(g.roomKey, l.linkId); return { roomKey: g.roomKey, kind: g.kind, title: g.title, files: g.files, guests: guests.map(named(g.roomKey)), people: open && guestRoom(A, g) ? people(g.roomKey).filter((x) => !guests.includes(x)).map(named(g.roomKey)) : [] }; }) } : null };
+              ...l.settings, groupNote: on && !l.settings.groupTold && A.roomsOf(l.linkId).some((g) => g.kind === 'group'), originalConversation: Boolean(l.primaryContext), remoteSettings: l.remoteSettings, conversationId: l.state === 'ready' ? A.primaryConv(l.linkId) : null, rooms: A.roomsOf(l.linkId).map((g) => { const guests = A.guests(g.roomKey, l.linkId); return { roomKey: g.roomKey, kind: g.kind, title: g.title, files: g.files, guests: guests.map(named(g.roomKey)), people: open && guestRoom(A, g) ? people(g.roomKey).filter((x) => !guests.includes(x)).map(named(g.roomKey)) : [] }; }) } : null };
         }),
         rooms: A.knownRooms(userId).filter((r) => r.byOwner),
       };

@@ -13,6 +13,7 @@ const CONNECTION_STATES = ['provisioning', 'needs_consent', 'ready', 'failed', '
 const id = (v) => (typeof v === 'string' && /^[\w.:-]{1,200}$/.test(v) ? v : null);
 const text = (v, n) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, n) : null);
 const enc = encodeURIComponent;
+const dateOf = (v) => (typeof v === 'string' && v.length <= 40 && Date.parse(v) ? new Date(v).toISOString() : null);
 
 // 바탕 주소: https만(이 PC 안 주소는 http도). 경로·계정·물음표는 받지 않는다.
 export function validBaseUrl(raw) {
@@ -97,12 +98,12 @@ const KNOWN = { assistant_unsupported: 'assistant_unsupported', policy_denied: '
 const RPC = { '-32001': 'assistant_task_gone', '-32002': 'assistant_not_cancelable', '-32004': 'assistant_unsupported_op', '-32005': 'assistant_file_type' };
 
 export function createItmaruClient({ timeoutMs = 30_000, fetchFn = fetch } = {}) {
-  async function send(url, { method = 'GET', token, body, headers = {}, waitMs = timeoutMs }) {
+  async function send(url, { method = 'GET', token, body, form, headers = {}, waitMs = timeoutMs }) {
     let r; let raw = '';
     try {
       r = await fetchFn(url, { method, redirect: 'manual', signal: AbortSignal.timeout(waitMs),
-        headers: { accept: 'application/json', ...(body === undefined ? {} : { 'content-type': 'application/json' }), ...(token ? { authorization: `Bearer ${token}` } : {}), ...headers },
-        body: body === undefined ? undefined : JSON.stringify(body) });
+        headers: { accept: 'application/json', ...(form ? { 'content-type': 'application/x-www-form-urlencoded' } : body === undefined ? {} : { 'content-type': 'application/json' }), ...(token ? { authorization: `Bearer ${token}` } : {}), ...headers },
+        body: form ? new URLSearchParams(form).toString() : body === undefined ? undefined : JSON.stringify(body) });
       const dec = new TextDecoder(); let n = 0;
       if (r.body) for await (const c of r.body) { n += c.length; if (n > MAX_BODY) throw new ItmaruError('itmaru_bad_response'); raw += dec.decode(c, { stream: true }); }
     } catch (e) { if (e instanceof ItmaruError) throw e; throw new ItmaruError('itmaru_unreachable'); }
@@ -242,8 +243,24 @@ export function createItmaruClient({ timeoutMs = 30_000, fetchFn = fetch } = {})
     async replaceKey(base, token, { id: newId, digest }) {
       const r = check(await send(`${base}/a2a/key`, { method: 'POST', token, body: { id: newId, digest } }), { missing: 'itmaru_not_supported' });
       if (r?.id !== newId) throw new ItmaruError('itmaru_bad_response');
-      return { movedTasks: Number.isInteger(r.movedTasks) ? r.movedTasks : null };
+      return { movedTasks: Number.isInteger(r.movedTasks) ? r.movedTasks : null, expiresAt: dateOf(r.expiresAt) };
     },
+    // 직접 잇기(F67): 받는 잇마루인지, 코드 바꾸기, 첫 열쇠 등록, 끊기
+    async takesLinks(base) {
+      const r = await send(`${base}/.well-known/oauth-authorization-server`, { waitMs: 10_000 }); if (r.status === 404) return false;
+      const c = check(r); return c?.issuer === base && Array.isArray(c.scopes_supported) && c.scopes_supported.includes('link');
+    },
+    async linkToken(base, form) {
+      const r = check(await send(`${base}/oauth/token`, { method: 'POST', form }));
+      if (r?.token_type !== 'Bearer' || typeof r.access_token !== 'string' || !/^[\x21-\x7e]{8,4000}$/.test(r.access_token)) throw new ItmaruError('itmaru_bad_response', { definite: true });
+      return { token: r.access_token, ms: Math.min(Number(r.expires_in) > 0 ? Number(r.expires_in) : 600, 600) * 1000 };
+    },
+    async registerLink(base, access, { id: newId, digest }) {
+      const r = check(await send(`${base}/a2a/key`, { method: 'POST', token: access, body: { id: newId, digest } }), { missing: 'itmaru_not_supported' });
+      if (r?.id !== newId) throw new ItmaruError('itmaru_bad_response');
+      return { expiresAt: dateOf(r.expiresAt) };
+    },
+    async endLink(base, token) { check(await send(`${base}/a2a/key`, { method: 'DELETE', token })); },
     findConnection: async () => null, remove: async () => {}, unpair: async () => {}, retry: async () => {},
     sendMessage: standardRpc, subscribe,
     getTask: async (link, token, taskId) => ({ ...fromTask(await rpc(link, token, 'GetTask', { id: taskId })), approval: null, approvalResults: [] }),

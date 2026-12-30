@@ -17,6 +17,7 @@ import { createAssistantAccess } from './assistant-access.mjs';
 import { fileName } from './itmaru-client.mjs';
 import { UPLOAD, typeOf } from './upload-types.mjs';
 import { createAssistantRoutes, roomOf } from './assistants-http.mjs';
+import { INTRO_PATH, LINK_PAGE, introduction } from './assistant-link.mjs';
 import { createAssistantSecrets } from './assistant-secrets.mjs';
 import { isAssistantHost } from './assistant-store.mjs';
 import { validateAllowedUsers, validateKakao, validateNewSessionsWeb, mergeNewSessions, validateBinding, validateInstallKind, validateHostLimit, validateApprovalTtl, validateLoginDays } from './settings.mjs';
@@ -179,7 +180,7 @@ export function createApp(config) {
   const originOf = (principal, conv, question, { automatic = false, cuts = [] } = {}) => {
     const kind = principal.bot && principal.room ? assistants.roomView(principal, conv.conversationId)?.kind ?? 'group' : null;
     return { author: automatic || !(principal.bot || ['app_web', 'app_messenger'].includes(principal.appId)) ? 'automatic' : 'person', owner: !conv.guest, authority: conv.guest ? 'inform' : 'instruct',
-      room: !kind ? 'web' : kind === 'dm' ? 'direct' : 'group', len: question.length, ...(cuts.length ? { cuts } : {}) };
+      room: !kind ? 'web' : kind === 'dm' ? 'direct' : 'group', by: conv.guest ? `${principal.bot.platform}:${principal.sender}` : 'owner', place: kind ? principal.room : 'web', len: question.length, ...(cuts.length ? { cuts } : {}) };
   };
   // 방 → AI 직원 한 명에게 보내기. 사용 중·꺼짐이면 보내지 않고 알림만 남긴다(자동으로 기다렸다 보내지 않음).
   const sendToMember = (principal, room, c, question, key, extraPrefix = '', participants = [], cuts = []) => {
@@ -285,6 +286,7 @@ export function createApp(config) {
   // PA: 개인비서(잇마루) 연결·질문 실행. 열쇠는 DB 옆 비밀 파일에만.
   const assistants = createAssistants({ store, secrets: createAssistantSecrets(config.itmaruSecretsFile ?? join(dirname(config.dbPath), 'itmaru-credentials.json')),
     url: config.itmaruUrl, timing: config.assistantTiming, notify,
+    publicOrigin: () => { if (auth.mode !== 'hub') return null; try { const u = new URL(config.publicUrl ?? store.getSetting('web_url')?.value); return u.protocol === 'https:' ? u.origin : null; } catch { return null; } }, // F67: 잇마루가 소개를 읽고 브라우저가 돌아올 공개 주소
     // 비서 앱의 허용 화면에 보일 이름: 어느 이어온의 누구인지
     who: (u) => { let host = ''; try { host = new URL(config.publicUrl ?? store.getSetting('web_url')?.value).hostname; } catch { /* 주소를 정하지 않음 */ } return `${i18nT('assistants.pair_name')}${host ? ` ${host}` : ''} · ${store.user(u)?.email ?? i18nT('assistants.start_admin')}`; }, approvalTtl: () => approvalTtl(), log: (e) => process.stderr.write(JSON.stringify({ ch: 'server', ...e }) + '\n') });
   // F52: 잇마루 운영자 명령이 보호 폴더로 넘기는 가입자 열쇠(설정이 있을 때만)
@@ -625,6 +627,7 @@ export function createApp(config) {
         }
       }
       if (req.method === 'GET' && path === '/health') return json(res, 200, { ok: true });
+      if (req.method === 'GET' && path === INTRO_PATH) { const at = assistants.publicOrigin(); return at ? json(res, 200, introduction(at)) : json(res, 404, { error: 'not_found' }); } // F67: 잇마루가 읽는 소개(비밀값 없음)
       // 새 서버 설치(신산님 2026-11-19 "허브에서 설치 파일 받기"): 관리자가 만든 열쇠가 있을 때만 설치 스크립트·묶음을 내준다(접속 제한 밖에서도 — 새 서버는 허용 목록에 없음)
       { const im = path.match(/^\/install\/([\w-]{20,40})\/(install\.sh|ieon-gateway\.tar\.gz)$/);
         if (req.method === 'GET' && im) {
@@ -689,9 +692,9 @@ export function createApp(config) {
         return res.end(readFileSync(legalFile('privacy', url, req)));
       }
       if (req.method === 'GET' && path === '/classic') { res.writeHead(302, { location: '/settings' }); return res.end(); }
-      if (req.method === 'GET' && (path === '/' || path === '/settings')) {
+      if (req.method === 'GET' && (path === '/' || path === '/settings' || path === LINK_PAGE)) {
         // 배포 뒤 브라우저가 예전 화면을 그대로 보이지 않게 늘 서버에 다시 묻는다(2026-11-19 A2-c 배포 확인 중 발견 — 캐시 지시가 없어 예전 설정 화면이 보임)
-        res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-cache', vary: 'accept-language, cookie' });
+        res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-cache', vary: 'accept-language, cookie', ...(path === LINK_PAGE ? { 'referrer-policy': 'no-referrer' } : {}) });
         // I18N-a: 고른 언어(쿠키 ieon_lang → 브라우저 언어)의 사전과 t()를 페이지에 넣는다(따로 불러오지 않아 깜빡임 없음)
         return res.end(injectPage(readFileSync(path === '/' ? WEB_PAGE : WEB_SETTINGS, 'utf8'), pickLang(req), PAGE_NAMESPACES[path === '/' ? 'app.html' : 'settings.html']));
       }
@@ -852,7 +855,7 @@ export function createApp(config) {
         user = p;
       }
       if (!user) return json(res, 401, { error: 'unauthorized' });
-      const principal = { userId: user.userId, appId: user.appId };
+      const principal = { userId: user.userId, appId: user.appId, ...(user.login ? { login: user.login } : {}) };
       // M3: 메신저 토큰 요청에 보낸 사람(x-ieon-sender)과 봇(x-ieon-bot)이 있고, 그 메신저 계정이 승인된 가입자에 연결돼 있으면 그 가입자로 처리
       // (그 사람 대화만, 관리 경로는 M2 규칙). 연결 안 된 사람은 지금처럼(관리자가 허용한 사람 = 관리자 대화).
       if (user.appId === 'app_messenger' && req.headers['x-ieon-sender'] && req.headers['x-ieon-bot']) {

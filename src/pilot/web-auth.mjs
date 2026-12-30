@@ -82,7 +82,7 @@ export function createWebAuth({ store, config, access, clientIp, installKind = (
       if (!['GET', 'HEAD'].includes(req.method) && !sameOrigin(req)) return { error: 'bad_origin' };
       const w = who(s.userId);
       if (!w || ['rejected', 'disabled'].includes(w.status)) return null;
-      return { userId: s.userId, appId: 'app_web', role: w.role, status: w.status };
+      return { userId: s.userId, appId: 'app_web', role: w.role, status: w.status, login: sha(`login:${sid}`) }; // login: 이 로그인을 가리키는 값(쿠키를 알 수 없음)
     },
     // /v1/auth/* 처리. 처리했으면 true.
     async handle(req, res, path, { json, readJson }) {
