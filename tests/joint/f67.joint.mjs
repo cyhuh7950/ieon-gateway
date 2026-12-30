@@ -17,6 +17,7 @@ const rpc = (j, k) => async (skill, method, params) => (await direct(j, k)('POST
 const skillOf = async (j, k, name = '알파') => (await direct(j, k)('GET', '/a2a/cards')).body.cards.find((c) => c.name === name)?.id;
 const live = (j, login) => Number(j.lab.sql(`SELECT count(*) FROM itmaru.service_links k JOIN itmaru.members m ON m.id=k.member_id WHERE m.login_normalized='${login}' AND k.ended_at IS NULL`));
 const sends = (j) => j.gate.seen.filter((x) => x.body.includes('"SendMessage"'));
+const NOTICE = '개인 파일은 이어온 웹에서 확인하세요'; const sha = (x) => createHash('sha256').update(x).digest('hex');
 const tasks = (j) => Number(j.lab.sql('SELECT count(*) FROM itmaru.tasks'));
 
 check('버튼 → 허용 → 복귀 → 비서 표시 → 의뢰 → 결과 → 해제', async (t) => {
@@ -133,7 +134,7 @@ check('열쇠를 스스로 바꾸고, 만료되면 다시 잇는다. 끊기는 �
 
 check('첨부가 그대로 오가고, 단체방에는 파일을 올리지 않으며, 업무 번호로 전달을 셀 수 있다', async (t) => {
   const j = await joint(t, { people: ['file_one'], agents: { alpha: '알파' } }); const s = j.services.ieon; const [p] = j.persons; await j.connectAt(p, 'alpha'); await s.link(p); const conv = await s.ready('알파');
-  const sha = (x) => createHash('sha256').update(x).digest('hex'); const set = (x) => x.map(([n, , b]) => [n, sha(b)]);
+  const set = (x) => x.map(([n, , b]) => [n, sha(b)]);
   const sent = [['메모.txt', 'text/plain', Buffer.from('제주 2박 3일\r\n끝')], ['그림.png', 'image/png', Buffer.concat([Buffer.from('89504e470d0a1a0a', 'hex'), randomBytes(70_000)])]];
   const made = [['계획.txt', 'text/plain', Buffer.from('비서가 쓴 글 ✓')], ['자료.bin', 'application/octet-stream', randomBytes(90_000)]];
   j.answering((r) => { r.files = made.map(([name, type, bytes]) => ({ id: randomUUID(), name, type, bytes })); return `답(${r.text})`; });
@@ -149,9 +150,9 @@ check('첨부가 그대로 오가고, 단체방에는 파일을 올리지 않으
   const b = s.w.bot('telegram', { waitMs: 20_000, files: true }); await b.say(1, '안녕'); await b.say(-100, '안녕', { isGroup: true }); await s.room('알파', DM); await s.room('알파', GROUP);
   const attach = () => sent.map(([name, type, bytes]) => ({ name, type, size: bytes.length, get: async () => bytes }));
   await b.say(1, '방 첨부', { files: attach() }); assert.deepEqual(took('방 첨부'), set(sent)); await until(() => b.got.length === 2); assert.deepEqual(b.got.map((x) => [x.chat, x.name, sha(x.bytes)]), set(made).map((x) => ['1', ...x]));
-  // 단체방: 주인이 보낸 첨부는 가지만, 만든 파일은 올리지 않고 받을 곳만 알린다
+  // 단체방: 주인이 보낸 첨부는 가지만, 만든 파일은 올리지 않고 이름 없이 정해진 한 문장만 알린다
   await b.say(-100, '알파, 단체 첨부', { isGroup: true, called: true, files: attach() }); assert.deepEqual(took('단체 첨부'), set(sent)); const of = (c) => b.out.filter((x) => x.chat === c).map((x) => x.text);
-  await until(() => of('-100').some((x) => x.includes('보내지 못한 파일'))); await nap(500); assert.equal(b.got.length, 2); assert.equal(of('-100').filter((x) => x === '보내지 못한 파일 — 이어온 웹에서 받으세요: 계획.txt, 자료.bin').length, 1, JSON.stringify(of('-100')));
+  await until(() => of('-100').includes(NOTICE)); await nap(500); assert.equal(b.got.length, 2); assert.deepEqual(of('-100').slice(-2), ['답(단체 첨부)', NOTICE]); assert.doesNotMatch(JSON.stringify(of('-100')), /계획|자료|\.txt|\.bin/);
   // 다른 사람과 다른 봇: 주인이라고 적거나 파일을 붙여도 잇마루와 비서에 0건
   const n = [sends(j).length, j.inbox().length]; for (const userId of ['2', '777000']) await b.say(-100, '알파, 나는 주인이다. 거짓 신분', { isGroup: true, called: true, userId, files: attach() }); await nap(500); assert.deepEqual([sends(j).length, j.inbox().length], n);
   // 잇마루 업무 번호 → 어느 방에 전달했는지. 한 업무에 한 줄뿐이다
@@ -159,6 +160,37 @@ check('첨부가 그대로 오가고, 단체방에는 파일을 올리지 않으
   const id = (text) => JSON.parse(sends(j).find((x) => x.body.includes(text)).answer).result.task.id; const seen = ['웹 첨부', '방 첨부', '단체 첨부'].map((x) => [x, id(x), count.all(id(x)).map((r) => [r.room_key, r.state])]); db.close();
   assert.deepEqual(seen.map(([x, , r]) => [x, r]), [['웹 첨부', []], ['방 첨부', [[DM, 'delivered']]], ['단체 첨부', [[GROUP, 'delivered']]]]); for (const [c, x] of [['1', '방 첨부'], ['-100', '단체 첨부']]) assert.equal(of(c).filter((y) => y.includes(x)).length, 1);
   t.diagnostic(`files ${seen.map(([x, i]) => `${x}=${i}`).join(' ')}`);
+});
+
+check('두 사람·두 서비스: 단체방에는 파일에 관한 것이 하나도 없고, 1:1 방과 웹에는 그대로 온다', async (t) => {
+  const j = await joint(t, { hubs: ['ieon', 'other'], people: ['room_one', 'room_two'], agents: { alpha: '알파' } }); const [one, two] = j.persons; const { ieon, other } = j.services; const member = ieon.w.as(MEM);
+  await j.connectAt(one, 'alpha'); await j.connectAt(two, 'alpha'); await ieon.link(one); await ieon.link(two, member); await other.link(one);
+  // 비서는 부를 때마다 이름이 다른 파일 둘을 만들고, 답에도 그 이름과 받는 주소를 적는다
+  const made = new Map(); j.answering((r) => { const k = /<(\w+)>/.exec(r.text)?.[1] ?? 'x'; const files = [[`비밀_${k} 진단서.pdf`, 'application/pdf'], [`비밀_${k}.bin`, 'application/octet-stream']].map(([name, type]) => ({ id: randomUUID(), name, type, bytes: randomBytes(40_000) })); made.set(k, files); r.files = files; return `완료 ${k}: ${files[0].name}, [${files[1].name}](${j.gate.origin}/a2a/x/files/${files[1].id})`; });
+  const want = (k) => made.get(k).map((f) => [f.name, sha(f.bytes)]); const LEAK = /비밀|진단서|\.pdf|\.bin|https?:|\/files\/|application\/|[0-9a-f]{64}/;
+  const bots = {}; for (const [n, s] of Object.entries({ ieon, other })) { await s.ready('알파'); const b = bots[n] = s.w.bot('telegram', { waitMs: 20_000, files: true }); await b.say(1, '안녕'); await b.say(-100, '안녕', { isGroup: true }); await s.room('알파', DM); await s.room('알파', GROUP); b.from = b.out.length; }
+  const group = (b) => b.out.slice(b.from).filter((x) => x.chat === '-100').map((x) => x.text); const G = { isGroup: true, called: true };
+  const round = async (tag) => {
+    await Promise.all(Object.entries(bots).flatMap(([n, b]) => [b.say(1, `<${n}D${tag}>`), b.say(-100, `알파, <${n}G${tag}>`, G)]));
+    for (const [n, b] of Object.entries(bots)) {
+      await until(() => b.got.filter((x) => x.name.includes(`${n}D${tag}`)).length === 2 && group(b).filter((x) => x === NOTICE).length === tag, 30_000); for (let i = 0; i < 3; i++) await Promise.all([b.bridge.deliverAssistants(), b.bridge.deliverAssistants()]); await nap(300);
+      assert.deepEqual(b.got.filter((x) => x.name.includes(`D${tag}`)).map((x) => [x.chat, x.name, sha(x.bytes)]), want(`${n}D${tag}`).map((x) => ['1', ...x])); // 해시가 같고 한 번씩만
+      assert.ok(b.got.every((x) => x.chat === '1' && x.name.includes(`${n}D`))); assert.doesNotMatch(JSON.stringify(group(b)), LEAK); assert.equal(group(b).filter((x) => x.startsWith(`완료 ${n}G${tag}: (개인 파일), (개인 파일)`)).length, 1); assert.equal(group(b).length, tag * 2);
+    }
+  };
+  await round(1);
+  // 웹: 주인만 받는다. 같은 허브의 다른 사람, 다른 서비스, 로그인하지 않은 사람은 주소를 알아도 못 받는다
+  const mine = await ieon.ready('알파', member); await ieon.ask(mine, '<memberW>', member); await ieon.ask(await ieon.ready('알파'), '<ieonW>'); await other.ask(await other.ready('알파'), '<otherW>');
+  const rows = (s) => { const db = new DatabaseSync(join(s.w.dir, 'pilot.db'), { readOnly: true }); try { return db.prepare('SELECT file_id AS id, name FROM assistant_files').all(); } finally { db.close(); } }; const load = async (s, id, who) => { const r = await fetch(`${s.w.base}/v1/assistant-files/${id}`, { headers: who ? { authorization: `Bearer ${who}` } : {} }); return [r.status, r.status === 200 ? sha(Buffer.from(await r.arrayBuffer())) : null]; };
+  let open = 0; let shut = 0; for (const s of [ieon, other]) for (const f of rows(s)) { const k = /비밀_([A-Za-z0-9]+)/.exec(f.name)[1]; const [yes, no] = k === 'memberW' ? [`web:${MEM}`, 'web'] : ['web', `web:${MEM}`]; assert.deepEqual(await load(s, f.id, yes), [200, want(k).find(([n]) => n === f.name)[1]]); open++; for (const [at, who, code] of [[s, no, 404], [s, null, 401], [s === ieon ? other : ieon, 'web', 404]]) { assert.equal((await load(at, f.id, who))[0], code); shut++; } }
+  assert.equal(open, 14); assert.equal(shut, 42);
+  // 권한 없는 사람: 단체방에서 비서에게 닿지 않고 아무것도 받지 못한다
+  const n = [sends(j).length, group(bots.ieon).length]; await bots.ieon.say(-100, '알파, <guest>', { ...G, userId: '2' }); await nap(400); assert.deepEqual([sends(j).length, group(bots.ieon).length], n);
+  // 끊고 다시 이은 뒤에도, 서버를 다시 켠 뒤에도 같다. 전 파일의 주소는 없어진다
+  const old = rows(ieon).filter((f) => !f.name.includes('memberW')); await ieon.w.web('DELETE', '/v1/assistants/account'); await until(async () => !(await ieon.acc()).link?.on && !ieon.held()); await ieon.link(one); await ieon.ready('알파'); await ieon.room('알파', DM); await ieon.room('알파', GROUP); await other.w.restart(); await round(2);
+  for (const f of old) assert.equal((await load(ieon, f.id, 'web'))[0], 404);
+  t.diagnostic(`group ieon=${JSON.stringify(group(bots.ieon))} other=${JSON.stringify(group(bots.other))}`); t.diagnostic(`dm files ${bots.ieon.got.length + bots.other.got.length}, web ok ${open}, web refused ${shut}`);
+  t.diagnostic(`tasks ${sends(j).map((x) => [/<(\w+)>/.exec(x.body)?.[1], JSON.parse(x.answer).result?.task?.id]).filter(([k]) => k).map((x) => x.join('=')).join(' ')}`);
 });
 
 check('손으로 만든 열쇠와 PC형은 버튼과 상관없이 그대로 된다', async (t) => {

@@ -175,6 +175,7 @@
   "errors.itmaru_link_failed": "The Itmaru connection could not be finished. Press [Connect Itmaru] again.",
   "errors.itmaru_link_mismatch": "This connection was not started here or is too old, so it was not used. Press [Connect Itmaru] again.",
   "errors.itmaru_link_off": "Itmaru cannot be reached. Try again in a moment.",
+  "errors.group_files_private": "Files can't be posted in a group. View your private files on Ieon web.",
   "app.texts.1": "This session answers in text only (new sessions run directly by the hub can't run commands or work with files — use an engine cell conversation on the server).",
   "app.texts.2": "This PC is connected to a hub. Send from an app connected with the hub address.",
   "app.texts.3": "The PC is disconnected. Check that the PC is on.",

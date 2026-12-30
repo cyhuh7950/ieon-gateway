@@ -84,7 +84,9 @@ function fromTask(task) {
   const out = (Array.isArray(task.artifacts) ? task.artifacts : []).map((a) => partsText(a?.parts)).filter(Boolean);
   if (state !== 'completed' || !out.length) out.push(partsText(task.status?.message?.parts));
   const parts = [...(Array.isArray(task.artifacts) ? task.artifacts : []).map((a) => a?.parts), task.status?.message?.parts].flatMap((x) => (Array.isArray(x) ? x : []));
-  return { files: [...filesOf(parts), ...lostFiles(m.missingFiles)], remoteId: task.id, contextId: id(task.contextId), state: lost ? 'unknown' : state, text: out.filter(Boolean).join('\n\n'), note: partsText(task.status?.message?.parts),
+  // 가릴 때 쓰는 원래 이름(개수를 줄이지 않는다)
+  const names = [...parts.filter((p) => p?.filename), ...(Array.isArray(m.missingFiles) ? m.missingFiles.map((x) => ({ filename: x?.name })) : [])].map((p) => (typeof p.filename === 'string' ? p.filename.slice(0, 500) : '')).filter(Boolean);
+  return { files: [...filesOf(parts), ...lostFiles(m.missingFiles)], names, remoteId: task.id, contextId: id(task.contextId), state: lost ? 'unknown' : state, text: out.filter(Boolean).join('\n\n'), note: partsText(task.status?.message?.parts),
     approval: approvalOf(m['itmaru.approval']), approvalResults: results(m['itmaru.approvalResults']), steps: [] };
 }
 function fromCollab(c) {

@@ -9,6 +9,7 @@ import { t } from '../i18n/index.mjs';
 import { DEFAULT_BOT, normalizeCallName, validCallName } from './bots.mjs';
 import { createLinks, refOf } from './assistant-link.mjs';
 import { createStarts } from './assistant-start.mjs';
+import { createFilePrivacy } from './assistant-privacy.mjs';
 import { createItmaruClient, ItmaruError, validBaseUrl } from './itmaru-client.mjs';
 import { featureOf, guestRoom } from './assistant-access.mjs';
 import { ASSISTANT_ENGINE, HOST_PREFIX, isAssistantHost } from './assistant-store.mjs';
@@ -614,7 +615,7 @@ export function createAssistants({ store, secrets, url: defaultUrl = DEFAULT_ITM
           const v = s.remoteId ? await forLink(p, (c, token) => via(c).getTask(p, token, s.remoteId))
             : await post(p, { messageId: `${requestId}_p${i + 1}`, text: t('assistants.collab_ask', { name: l.name, question: m.text }), files: filesFor(requestId), origin: m.origin });
           beat.ok(); s.remoteId = v.remoteId ?? s.remoteId; s.state = v.state;
-          if (DONE.has(v.state)) { s.text = v.text; keepFiles(p, task, v); }
+          A.addNames(requestId, v.names); if (DONE.has(v.state)) { s.text = v.text; keepFiles(p, task, v); }
           put(); waitingFor(task, steps.some((x) => x.state === 'auth_required'));
         } catch (e) {
           if (!(e instanceof ItmaruError)) throw e;
@@ -795,7 +796,7 @@ export function createAssistants({ store, secrets, url: defaultUrl = DEFAULT_ITM
   // 끝난 상태면 결과를 남기고 true
   function settle(l, task, v, st) {
     const { requestId, conversationId } = task;
-    A.setContext(conversationId, v.contextId);
+    A.setContext(conversationId, v.contextId); A.addNames(requestId, v.names);
     if (std(cred(l.userId)) && ['failed', 'rejected', 'canceled'].includes(v.state)) A.setReason(requestId, reasonOf(v.note));
     for (const r of v.approvalResults) { const a = task.approvals[r.approvalId]; if (a) store.reportApprovalResult(l.hostId, a.id, { outcome: r.outcome }); }
     const question = v.state === 'input_required' && !v.approval;
@@ -1028,8 +1029,8 @@ export function createAssistants({ store, secrets, url: defaultUrl = DEFAULT_ITM
     },
     // 단체방에서 부르면 저절로 더해질 비서의 부르는 이름(없으면 빈 목록)
     autoNames(userId, roomKey, bot) { const l = autoLink(userId, roomKey, bot); return l?.state === 'ready' ? callNames(l) : []; },
-    // 비서가 만든 파일을 이 방에 올릴지
-    setRoomFiles(userId, linkId, roomKey, on) { return own(userId, linkId) && A.setRoomFiles(linkId, roomKey, on) ? { http: 200 } : { http: 404, code: 'not_found' }; },
+    // 메신저로 나가는 응답: 다른 사람이 있는 방이면 파일에 관한 것을 모두 뺀다
+    forRoom: createFilePrivacy({ A, t }).forRoom,
     // 파일 하나의 본문을 잇마루에서 받는다. 이어온에는 저장하지 않는다
     async openFile(f, signal) {
       const l = A.link(f.linkId); if (!available(l)) return { http: 409, code: 'assistant_not_ready' };
@@ -1071,7 +1072,7 @@ export function createAssistants({ store, secrets, url: defaultUrl = DEFAULT_ITM
           return { assistant: id, app: !on && ASSISTANTS.includes(id) ? starts.view(userId, id) : null, picked: !l && item?.status === 'available' && !skipped(userId).includes(id), grade, checkRequests: cred(userId) && !std(cred(userId)) ? 1 : 0, name: l?.name ?? (ASSISTANTS.includes(id) ? t(`assistants.name.${id}`) : item?.name ?? id), status: item?.status ?? (list ? 'unsupported' : 'unknown'), reason: item?.reason ?? (list && !item && std(cred(userId)) ? t('assistants.not_registered') : null),
             path: item?.path ?? l?.path ?? null, capabilities: { ...item?.capabilities, ...l?.capabilities }, settings: item?.settings ?? [],
             link: l ? { linkId: l.linkId, state: l.state === 'ready' && !available(l) ? 'paused' : l.state, step: l.step, error: l.error, consentUrl: l.consentUrl, verifiedAt: l.verifiedAt, callNames: callNames(l),
-              ...l.settings, groupNote: on && !l.settings.groupTold && A.roomsOf(l.linkId).some((g) => g.kind === 'group'), originalConversation: Boolean(l.primaryContext), remoteSettings: l.remoteSettings, conversationId: l.state === 'ready' ? A.primaryConv(l.linkId) : null, rooms: A.roomsOf(l.linkId).map((g) => { const guests = A.guests(g.roomKey, l.linkId); return { roomKey: g.roomKey, kind: g.kind, title: g.title, files: g.files, guests: guests.map(named(g.roomKey)), people: open && guestRoom(A, g) ? people(g.roomKey).filter((x) => !guests.includes(x)).map(named(g.roomKey)) : [] }; }) } : null };
+              ...l.settings, groupNote: on && !l.settings.groupTold && A.roomsOf(l.linkId).some((g) => g.kind === 'group'), originalConversation: Boolean(l.primaryContext), remoteSettings: l.remoteSettings, conversationId: l.state === 'ready' ? A.primaryConv(l.linkId) : null, rooms: A.roomsOf(l.linkId).map((g) => { const guests = A.guests(g.roomKey, l.linkId); return { roomKey: g.roomKey, kind: g.kind, title: g.title, guests: guests.map(named(g.roomKey)), people: open && guestRoom(A, g) ? people(g.roomKey).filter((x) => !guests.includes(x)).map(named(g.roomKey)) : [] }; }) } : null };
         }),
         rooms: A.knownRooms(userId).filter((r) => r.byOwner),
       };

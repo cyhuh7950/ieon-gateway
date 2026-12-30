@@ -304,7 +304,7 @@ Connect the assistant by following [User Manual, Chapter 18](MANUAL.md#chapter-1
 
 To send files to an assistant, send a document, photo, voice message, or video in that chat (Telegram, Discord, Slack, LINE; up to 20 MB and 10 files at a time; not KakaoTalk). A **Slack app made earlier** needs `files:read` added under **Bot Token Scopes**, then a reinstall. If the assistant can't receive files, one line tells you.
 
-Files an assistant makes arrive as attachments in Telegram, Discord, and Slack 1:1 chats (up to 50 MB each; usually 20 MB on Discord). LINE and KakaoTalk bots can't send documents, so one line tells you where to get them: under that answer on Ieon web. Chats with other people also get that line by default. A **Slack app made earlier** needs `files:write` added under **OAuth & Permissions → Bot Token Scopes**, then a reinstall.
+Files an assistant makes arrive as attachments in Telegram, Discord, and Slack 1:1 chats (up to 50 MB each; usually 20 MB on Discord). LINE and KakaoTalk bots can't send documents, so one line tells you where to get them: under that answer on Ieon web. In groups, neither the files nor their names are posted; you only get one line, "View your private files on Ieon web". A **Slack app made earlier** needs `files:write` added under **OAuth & Permissions → Bot Token Scopes**, then a reinstall.
 
 ### 6.4 Creating new sessions from a messenger
 

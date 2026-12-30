@@ -76,7 +76,7 @@ export function createAssistantRoutes({ assistants, access, store, json, readJso
       const m = path.match(/^\/v1\/assistant-deliveries\/([\w-]+)$/);
       if (req.method === 'GET' && !m) {
         const lease = Number(new URL(req.url, 'http://x').searchParams.get('lease'));
-        const list = A.dueDeliveries(prefix, Number.isFinite(lease) && lease >= 0 ? lease : 60_000).map((d) => ({ ...d, name: A.linkOf(d.conversationId)?.name ?? null, reason: d.status === 'failed' ? A.task(d.requestId)?.reason ?? null : null }));
+        const list = A.dueDeliveries(prefix, Number.isFinite(lease) && lease >= 0 ? lease : 60_000).map((d) => ({ ...d, name: A.linkOf(d.conversationId)?.name ?? null, reason: d.status === 'failed' ? A.task(d.requestId)?.reason ?? null : null })).map((d) => assistants.forRoom(d.roomKey, d));
         const notices = A.dueNotices(prefix, Number.isFinite(lease) && lease >= 0 ? lease : 60_000).map((d) => ({ ...d, names: A.waitingNames(d.requestId) }));
         json(res, 200, { deliveries: list, notices, files: A.dueFiles(prefix, Number.isFinite(lease) && lease >= 0 ? lease : 60_000) }); return true;
       }
@@ -126,7 +126,7 @@ export function createAssistantRoutes({ assistants, access, store, json, readJso
     const m = path.match(/^\/v1\/assistants\/([0-9a-f]{16})(?:\/(retry|rooms|guests))?$/);
     if (m) {
       if (req.method === 'POST' && m[2] === 'retry') { reply(res, await assistants.retry(u, m[1])); return true; }
-      if (req.method === 'PUT' && m[2] === 'rooms') { const b = await readJson(req); reply(res, typeof b.files === 'boolean' ? assistants.setRoomFiles(u, m[1], String(b.roomKey ?? ''), b.files) : assistants.setRoom(u, m[1], String(b.roomKey ?? ''), b.on === true)); return true; }
+      if (req.method === 'PUT' && m[2] === 'rooms') { const b = await readJson(req); if (typeof b.on !== 'boolean') { json(res, 400, { error: b.files === undefined ? 'bad_request' : 'group_files_private' }); return true; } /* 전에 열어 둔 화면의 파일 올리기 체크 */ reply(res, assistants.setRoom(u, m[1], String(b.roomKey ?? ''), b.on === true)); return true; }
       if (req.method === 'PUT' && m[2] === 'guests') { const b = await readJson(req); const room = String(b.roomKey ?? ''); const id = String(b.senderId ?? ''); reply(res, assistants.setGuest(u, m[1], room, id, b.on === true, () => access.canInvite(u, room, id))); return true; }
       if (req.method === 'PUT' && !m[2]) { reply(res, await assistants.saveSettings(u, m[1], await readJson(req))); return true; }
       if (req.method === 'DELETE' && !m[2]) { reply(res, assistants.disconnect(u, m[1])); return true; }
