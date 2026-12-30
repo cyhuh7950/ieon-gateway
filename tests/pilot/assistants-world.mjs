@@ -47,7 +47,7 @@ export async function world(t, { fake: fakeOpts, timing, members = [], config: m
       const out = []; const got = []; const fileFails = []; let n = 0; const fails = [];
       if (owners.length) app.store.setSetting('messenger_owners', { ...(app.store.getSetting('messenger_owners')?.value ?? {}), [platform]: owners }); // 숫자로 주인 등록한 사람
       const push = async (chat, text) => { if (fails.length) { const e = fails.shift(); if (e) throw e; } out.push({ chat: String(chat), text }); };
-      const fileTo = async (chat, x) => { const e = fileFails.shift(); if (e && !e.after) throw e; got.push({ chat: String(chat), name: x.name, type: x.type, text: Buffer.from(x.bytes).toString() }); if (e) throw e; };
+      const fileTo = async (chat, x) => { const e = fileFails.shift(); if (e && !e.after) throw e; got.push({ chat: String(chat), name: x.name, type: x.type, text: Buffer.from(x.bytes).toString(), bytes: Buffer.from(x.bytes) }); if (e) throw e; };
       const tokenFile = join(dir, 'msg-token'); writeFileSync(tokenFile, 'msg');
       const bridge = createBridge({ api: async ({ method, path, body, bytes, headers = {}, raw }) => intercept?.(path, body) ?? (raw || bytes ? serverApi(base, tokenFile, `${platform}:${botId}`)({ method, path, bytes, headers, raw }) : null) ?? call('msg', method, path, body, { 'x-ieon-bot': `${platform}:${botId}`, ...headers }), botId, roomStore, pollMs, slowPollMs: 15, waitMs, deliverRetryMs: 5, seenMs: 0, leaseMs: 100,
         lang: 'ko', botInfo: () => ({ name: '봇', callNames: [], otherCallNames: [], otherBotUserIds: [], ...info }), isAllowed: (m) => allowed.includes(String(m.userId)), isOwner: (m) => owners.includes(String(m.userId)),
