@@ -130,5 +130,16 @@
   "ui.app_relink": "Reconnect",
   "ui.app_again": "Open the window again",
   "ui.app_wait": "Press Start in the window that opened and allow access in the {name} app. It connects by itself when you finish.",
-  "ui.app_done": "{name} is connected"
+  "ui.app_done": "{name} is connected",
+  "ui.link": "Connect Itmaru",
+  "ui.link_need": "Allow it once in Itmaru and all your assistants are connected.",
+  "ui.link_busy": "Connecting to Itmaru.",
+  "ui.link_ok": "Connected to Itmaru. Connecting {n} assistant(s).",
+  "ui.link_empty": "Connected to Itmaru. You have no assistants there yet. Press [Connect in Itmaru].",
+  "ui.link_on": "Connected to Itmaru",
+  "ui.link_manage": "Connect in Itmaru",
+  "ui.link_gone": "This assistant is no longer connected in Itmaru.",
+  "ui.group_note": "This assistant may remember what was said in other rooms.",
+  "ui.group_ok": "Got it",
+  "ui.itmaru_more": "Itmaru settings"
 }

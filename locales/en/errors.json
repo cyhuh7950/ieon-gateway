@@ -145,5 +145,9 @@
   "unknown_room": "Can't find this room. Send the bot a message there, then try again.",
   "bad_url": "Only https addresses can be used.",
   "assistant_app_not_ready": "The assistant's side isn't ready yet. Tell your administrator.",
-  "assistant_app_unreachable": "Couldn't open the assistant's connection window. Try again shortly."
+  "assistant_app_unreachable": "Couldn't open the assistant's connection window. Try again shortly.",
+  "itmaru_link_lost": "The Itmaru connection was lost. In ieon, open Settings → Assistants and press [Connect Itmaru].",
+  "itmaru_link_failed": "The Itmaru connection could not be finished. Press [Connect Itmaru] again.",
+  "itmaru_link_mismatch": "This connection was not started here or is too old, so it was not used. Press [Connect Itmaru] again.",
+  "itmaru_link_off": "Itmaru cannot be reached. Try again in a moment."
 }

@@ -14,6 +14,7 @@ export function createAssistantSecrets(path) {
   };
   return {
     get: (name) => read()[name] ?? null,
+    names: (prefix) => Object.keys(read()).filter((n) => n.startsWith(prefix)),
     set: (name, value) => write({ ...read(), [name]: value }),
     drop: (...names) => {
       const v = read();

@@ -95,6 +95,9 @@ export function createAssistantRoutes({ assistants, access, store, json, readJso
     }
     // F61: 비서 앱과 잇기. 답의 주소는 누른 사람의 화면에서만 연다
     if (path === '/v1/assistants/start' && req.method === 'POST') { const r = await assistants.start(u, String((await readJson(req)).assistant ?? '')); reply(res, r, r.url ? { url: r.url } : { connected: true }); return true; }
+    // F67: 잇마루와 직접 잇기. 시작한 로그인으로만 마무리한다. 주소는 누른 사람의 화면에만 답으로 준다
+    if (path === '/v1/assistants/link' && req.method === 'POST') { const r = await assistants.linkStart(u, principal.login ?? null); reply(res, r, { url: r.url }); return true; }
+    if (path === '/v1/assistants/link/done' && req.method === 'POST') { const r = await assistants.linkFinish(u, principal.login ?? null, await readJson(req)); reply(res, r, r.http === 202 ? { linking: true } : { count: r.count }); return true; }
     if (path === '/v1/assistants/account') {
       if (req.method === 'POST') { const a = await assistants.startAccount(u); assistants.tick(); json(res, 200, { state: a.state, approveUrl: a.approveUrl, userCode: a.userCode, error: a.error }); return true; }
       if (req.method === 'DELETE') { assistants.unpair(u); json(res, 204); return true; }

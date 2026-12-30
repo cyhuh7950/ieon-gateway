@@ -236,7 +236,7 @@ Ieon sends questions from the web, messengers, and apps into **Codex and Claude 
 | (Hub) One public server and an https domain | Use it from outside, with several people, or with KakaoTalk and LINE | Use PC mode only. Telegram, Discord, and Slack also work in PC mode |
 | (Messengers) A bot token. For KakaoTalk an Open Builder account, for LINE a LINE Developers account | Ask from messengers | Use the web and the app |
 | (Voice, optional) An OpenAI API key | Speak in any browser, live voice conversation | Use the voice feature built into the browser |
-| (Personal assistants, optional) An assistant account and an Itmaru key | Chapter 18 | Use Ieon without assistants |
+| (Personal assistants, optional) An assistant account and an Itmaru account (an Itmaru key if there is no button) | Chapter 18 | Use Ieon without assistants |
 
 #### 1-2. Installation (PC mode and hub mode)
 
@@ -1021,12 +1021,27 @@ Ieon never switches to another account or a paid API by itself. Antigravity comp
 - **Who:** everyone
 - **Purpose:** use the assistants you already have (Dots, Duet, Pickle, Muse, Bird) in the Ieon web, app, and messengers
 - **When:** you want them in one place without opening each assistant's app
-- **You need:** the assistant's account, that assistant registered in Itmaru, and an Itmaru key (the Itmaru admin makes it on the admin screen)
+- **You need:** the assistant's account and an Itmaru account. If you see the **Connect Itmaru** button, that is all. Without the button, the assistant must be registered in Itmaru and you need an Itmaru key (the Itmaru admin makes it on the admin screen)
 - **Screens used:** [Assistants tab](#my-settings--assistants), [Messengers tab](#my-settings--messengers), [Messages and input bar](#messages-and-input-bar)
 
 > The assistant checked for real is Dots (Telegram 1:1 chat, group chats, and sending and getting files, plus Ieon App on a phone). Others connect with the same steps once they are registered in Itmaru.
 
 #### 18-1. Connect assistants
+
+**If you see the "Connect Itmaru" button (the easiest way):**
+
+1. Press **Personal assistants** at the bottom left, then **Connect Itmaru**.
+2. On the Itmaru screen, allow Ieon. If it asks you to sign in, sign in first.
+3. You come back to Ieon by itself and all your assistants in Itmaru are connected. There is no key or code to copy.
+
+- **Adding a new assistant:** press **Connect in Itmaru** in the assistant's row and connect it there. It appears by itself when you open the assistants screen in Ieon.
+- **When the key expires:** Ieon renews it by itself from 30 days before. You do nothing.
+- **Groups:** the first time an assistant joins a group, "This assistant may remember what was said in other rooms." appears once. Read it and press **Got it**.
+- Assistants connected this way can be used only by their owner, and group conversations are always separate from 1:1.
+
+The button appears on a hub with an internet address (https) when Itmaru supports this. It does not appear in an Ieon installed only on a PC or for an account already connected with a key. Use the steps below there.
+
+**If there is no button (connect with an Itmaru key):**
 
 1. Press **Personal assistants** at the bottom left.
 2. If the "Itmaru key" box appears, paste the key and press **Connect**. You do this only once.
@@ -1091,7 +1106,7 @@ You can get files only while Itmaru keeps them (usually 7 days). For a Slack app
 - **Writing more while you wait (messengers):** you can keep sending while the assistant is answering. Each message goes once, in order, after the previous answer. Up to 10 can wait. If the result of the previous message is unknown, the waiting ones are not sent and you are told. `/stop` stops the current work and every message waiting in that chat. In the Ieon web and app, you can send after the answer arrives.
 - **Forwarded text and other assistants' answers:** when you forward someone's message in Telegram, call other assistants together, or hand over another AI's answer in a room, that text goes as reference material, apart from your instruction. There is nothing to set. Text you paste yourself goes as your own writing. Assistants that don't accept this get one message as before.
 - **When it takes long:** leave it and the answer comes when it is done. To ask for something else first, use **Stop waiting** (`/giveup` in a messenger). The assistant may keep working, and you are not told about a late answer.
-- **Disconnecting:** press **Disconnect** in the assistant's row. It leaves every chat and its conversation history in Ieon is deleted. The conversation in the assistant's app stays. The Itmaru key stays in Itmaru, so delete it there if you no longer need it.
+- **Disconnecting:** press **Disconnect** in the assistant's row. It leaves every chat and its conversation history in Ieon is deleted. The conversation in the assistant's app stays. An Itmaru key you entered yourself stays in Itmaru, so delete it there if you no longer need it. If you connected with the **Connect Itmaru** button, **Unlink from Itmaru** also ends the connection in Itmaru.
 
 **Try it — hand a file to Dots**
 
@@ -1105,6 +1120,8 @@ You can get files only while Itmaru keeps them (usually 7 days). For a Slack app
 | --- | --- |
 | "The assistant's side isn't ready yet…" | Tell your administrator. The assistant's connector isn't switched on yet |
 | "Couldn't open the assistant's connection window…" | Press **Connect** again shortly |
+| "The Itmaru connection was lost…" | Press **Connect Itmaru** and allow it again. Your assistants and room settings stay |
+| "This connection was not started here or is too old…" | Press **Connect Itmaru** again in the browser where you started. Allow it within 30 minutes |
 | "Not registered in Itmaru" | The Itmaru admin must register the assistant and allow it for your key |
 | "Couldn't connect" | Press **Try again** |
 | The "The assistant isn't connected" card | Check the status in **Open assistant settings** and press **Check again** |
@@ -1795,7 +1812,7 @@ Members see only "My password".
 - **How to open:** **Personal assistants** at the bottom left, or **Settings → Assistants**.
 - **What it does:** connects the assistants you already use and decides whether to use them in messenger chats.
 - **Steps:**
-  1. The first time, enter the "Itmaru key" and press **Connect**.
+  1. The first time, press **Connect Itmaru** and allow it in Itmaru. All assistants connect by themselves, so skip step 2. If there is no button, enter the "Itmaru key" and press **Connect**.
   2. If the assistants found are right, press the one button that connects them all.
   3. When "Connected" appears, press **Open chat** or **Connect a messenger**.
 
@@ -1810,14 +1827,16 @@ Members see only "My password".
 | Item | Description |
 | --- | --- |
 | Assistant row | Name and status: "Connected", "Not connected", "App disconnected", "Waiting for approval", "Consent needed", "Couldn't connect", "Not registered in Itmaru", "Not supported yet", and so on |
+| **Connect Itmaru** (button) | Allow once in Itmaru to connect all your assistants. It disappears once connected |
+| **Connect in Itmaru** | Opens the Itmaru screen for connecting an assistant that is not in Itmaru yet |
 | **Open chat** | Talk to the assistant on the web |
 | **Connect a messenger** | Switch to this assistant in the [Messengers tab](#my-settings--messengers) |
 | **Disconnect** | Removes it from every chat and deletes its conversation history in Ieon |
 | "Messenger chats" | Groups where someone wrote to the bot. Groups where you called the assistant's own bot are ticked by themselves. Untick one and the assistant stops answering there, and calling it again does not tick it |
 | "Also post files the assistant makes here" | Whether to post files in a group. Off by default |
-| "People who can use it in this room" | Choose others who may use the assistant. Shown only if the assistant supports it |
+| "People who can use it in this room" | Choose others who may use the assistant. Shown only if the assistant supports it, and not for accounts connected with the **Connect Itmaru** button |
 | **Advanced settings** | Call names, group conversations (separate from 1:1 by default), maximum rounds of working together, approvals, features checked and not supported |
-| **Itmaru link** | Itmaru address (usually leave it), **Change key**, **Unlink from Itmaru**. Unlinking disconnects all assistants |
+| **Itmaru link** (folded; **Itmaru settings** for accounts that use the button) | Itmaru address (usually leave it), **Change key** (if you entered a key yourself), **Unlink from Itmaru**. Unlinking disconnects all assistants |
 
 #### My settings › Assistants › Assistant advanced settings
 
