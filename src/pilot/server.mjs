@@ -76,6 +76,7 @@ const matchToken = (header, entries) => {
   return entries.find((e) => timingSafeEqual(got, Buffer.from(e.tokenSha256, 'hex'))) ?? null;
 };
 const json = (res, status, body) => {
+  if (res.veil && body) body = res.veil(body); // 단체방: 파일에 관한 것을 뺀다(assistant-privacy.mjs)
   res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
   res.end(body === undefined ? '' : JSON.stringify(body));
 };
@@ -892,6 +893,9 @@ export function createApp(config) {
         principal.sender = req.headers['x-ieon-sender'] ? String(req.headers['x-ieon-sender']).slice(0, 128) : null;
         principal.assistantRole = (binding) => assistantAccess.role(principal, binding); // F52: 그것도 주인이 보낸 글일 때만
       }
+
+      // 다른 사람이 있는 방에는 파일에 관한 것을 하나도 내보내지 않는다. 메신저가 읽는 응답은 모두 여기를 지난다(전달 장부는 방마다 따로 거른다)
+      if (user.appId === 'app_messenger' && !path.startsWith('/v1/assistant-')) res.veil = (body) => assistants.forRoom(principal.room, body, /^\/v1\/conversations\/([\w-]+)\//.exec(path)?.[1]);
 
       if (req.method !== 'GET' && BOT_CHANGE.test(path)) res.once('finish', () => { if (res.statusCode < 300) botsSignal.changed(); });
       if (appDevice && path.startsWith('/v1/admin/')) return json(res, 403, { error: 'app_not_allowed' }); // 설정은 웹 화면에서만

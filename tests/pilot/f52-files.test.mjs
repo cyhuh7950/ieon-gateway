@@ -40,15 +40,6 @@ test('글 없이 파일만 만들면 답은 파일 이름이다', async (t) => {
   const s = await setup(t, { made: { answer: '', files: [PLAN] } }); assert.deepEqual(await s.say('파일만'), ['파일: 여행 계획.txt']); assert.equal(s.b.got.length, 1);
 });
 
-test('다른 사람이 있는 방에는 올리지 않고 받을 곳을 한 줄로 알린다. 방에서 허락하면 올린다', async (t) => {
-  const s = await setup(t, { room: GROUP }); const a = await s.say('도츠, 계획'); assert.equal(s.b.got.length, 0); assert.equal(a.length, 2);
-  assert.equal(a[1], '보내지 못한 파일 — 이어온 웹에서 받으세요: 여행 계획.txt'); assert.equal(s.w.fake.fileGets, 0); assert.deepEqual(s.states(), [['여행 계획.txt', 'held', 'room']]);
-  const l = (await s.w.assistant('dots')).link; assert.equal(l.rooms[0].files, false);
-  assert.equal((await s.w.web('PUT', `/v1/assistants/${l.linkId}/rooms`, { roomKey: GROUP, files: true })).status, 200); assert.equal((await s.w.assistant('dots')).link.rooms[0].files, true);
-  assert.equal((await s.say('도츠, 다시')).length, 1); assert.equal(s.b.got.length, 1);
-  await s.w.web('PUT', `/v1/assistants/${l.linkId}/rooms`, { roomKey: GROUP, files: false }); assert.equal((await s.say('도츠, 또')).length, 2); assert.equal(s.b.got.length, 1);
-});
-
 test('첨부를 못 보내는 메신저·한도 초과·잇마루가 못 받은 파일은 한 줄로 알리고 답은 그대로 간다', async (t) => {
   const s = await setup(t, { made: { answer: '답', files: [PLAN], missing: [{ name: '영상.mp4', reason: 'too_large' }] }, bot: { fileMax: 5 } });
   assert.deepEqual(await s.say('해 줘'), ['답', '보내지 못한 파일 — 이어온 웹에서 받으세요: 여행 계획.txt / Dots 앱에서 받으세요: 영상.mp4']);

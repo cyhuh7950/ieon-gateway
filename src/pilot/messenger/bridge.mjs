@@ -156,9 +156,9 @@ export function createBridge(opts) {
   async function sendFiles(send, requestId) {
     const path = `/v1/assistant-deliveries/${requestId}/files`;
     const r = await opts.api({ method: 'GET', path }).catch(() => null); if (r?.status !== 200) return;
-    for (const f of r.body.files) {
+    for (const f of r.body.allowed ? r.body.files : []) { /* 다른 사람이 있는 방에는 아무것도 올리지 않는다 */
       const say = (state, reason) => opts.api({ method: 'POST', path: `/v1/assistant-files/${f.fileId}`, body: { state, reason } }).catch(() => ({ status: 0 }));
-      const why = !r.body.allowed ? 'room' : !send.file ? 'unsupported' : f.size > send.file.max ? 'too_large' : null;
+      const why = !send.file ? 'unsupported' : f.size > send.file.max ? 'too_large' : null;
       if (why) { await say('held', why); continue; }
       if ((await say('sending')).status !== 200) continue;
       const got = await fetchFile(f.fileId);
@@ -167,9 +167,11 @@ export function createBridge(opts) {
     }
     const left = (await opts.api({ method: 'POST', path, body: {} }).catch(() => null))?.body?.left ?? [];
     if (!left.length) return;
+    const untold = () => opts.api({ method: 'POST', path, body: { told: false } }).catch(() => {});
+    if (left.some((x) => x.where === 'private')) { try { await send(t('assistants.files_private')); } catch { await untold(); } return; }
     const groups = new Map(); for (const x of left) { const k = t(`messenger.assistant.files.${x.where}`, { label: x.from ?? '' }); groups.set(k, [...(groups.get(k) ?? []), x.name]); }
     const lost = left.some((x) => x.where !== 'unsure');
-    try { await send(t(lost ? 'messenger.assistant.files_left' : 'messenger.assistant.files_unsure_only', { list: [...groups].map(([k, v]) => `${k}: ${v.join(', ')}`).join(' / ') })); } catch { await opts.api({ method: 'POST', path, body: { told: false } }).catch(() => {}); }
+    try { await send(t(lost ? 'messenger.assistant.files_left' : 'messenger.assistant.files_unsure_only', { list: [...groups].map(([k, v]) => `${k}: ${v.join(', ')}`).join(' / ') })); } catch { await untold(); }
   }
   // F52: 비서 앱의 승인을 기다린다는 안내를 한 번만(기다리던 메신저와 겹쳐도). 하나도 못 보냈으면 다음에 다시
   async function noticeOnce(requestId, names, send) {
@@ -269,7 +271,7 @@ export function createBridge(opts) {
 
   // F52-k: 받은 파일을 이어온 서버에 올린다. 하나라도 안 되면 아무것도 보내지 않고 까닭 한 줄
   async function putFiles(m, conv) {
-    const no = (code, names) => { throw Object.assign(new Error(code), { say: `[${conv.label}] ${t.has(`messenger.assistant.send.${code}`) ? t(`messenger.assistant.send.${code}`) : ERR(code)}${names ? ` (${names})` : ''}` }); };
+    const no = (code, names) => { throw Object.assign(new Error(code), { say: `[${conv.label}] ${t.has(`messenger.assistant.send.${code}`) ? t(`messenger.assistant.send.${code}`) : ERR(code)}${names && !m.isGroup ? ` (${names})` : ''}` }); }; // 다른 사람이 있는 방에는 파일 이름을 적지 않는다
     if (!conv.takesFiles) no('assistant_no_files');
     if (m.files.length > UPLOAD.count) no('assistant_files_many');
     if (m.files.reduce((n, f) => n + (f.size ?? 0), 0) > UPLOAD.bytes) no('assistant_files_big');

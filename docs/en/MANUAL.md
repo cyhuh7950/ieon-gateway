@@ -1094,7 +1094,7 @@ Up to 10 files and 20 MB in total at a time. Text is optional. Press a file's na
 | Where | How they arrive |
 | --- | --- |
 | Telegram, Discord, Slack 1:1 | As attachments after the answer. Up to 50 MB each, usually 20 MB on Discord |
-| Chats with other people | By default, one line says where to get them. To post them, turn on "Also post files the assistant makes here" for that chat in **Settings → Assistants**. Everyone in the chat can see them |
+| Groups | Neither the files nor their names are posted. You only get one line: "View your private files on Ieon web". File names and links inside an answer are replaced with "(private file)". Only you can see the full answer and the files, in the Ieon web or app |
 | Ieon web and app (0.1.11 or later) | Press the file name under the answer to save it. In the Android app, press it again after saving to open it |
 | LINE, KakaoTalk | Bots can't send documents. Get them in the Ieon web or app |
 
@@ -1833,7 +1833,6 @@ Members see only "My password".
 | **Connect a messenger** | Switch to this assistant in the [Messengers tab](#my-settings--messengers) |
 | **Disconnect** | Removes it from every chat and deletes its conversation history in Ieon |
 | "Messenger chats" | Groups where someone wrote to the bot. Groups where you called the assistant's own bot are ticked by themselves. Untick one and the assistant stops answering there, and calling it again does not tick it |
-| "Also post files the assistant makes here" | Whether to post files in a group. Off by default |
 | "People who can use it in this room" | Choose others who may use the assistant. Shown only if the assistant supports it, and not for accounts connected with the **Connect Itmaru** button |
 | **Advanced settings** | Call names, group conversations (separate from 1:1 by default), maximum rounds of working together, approvals, features checked and not supported |
 | **Itmaru link** (folded; **Itmaru settings** for accounts that use the button) | Itmaru address (usually leave it), **Change key** (if you entered a key yourself), **Unlink from Itmaru**. Unlinking disconnects all assistants |

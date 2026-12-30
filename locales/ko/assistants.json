@@ -120,10 +120,6 @@
   "ui.checks": "확인을 위해 의뢰가 {n}번 나갑니다",
   "attached_only": "보낸 파일: {names}",
   "files_only": "파일: {names}",
-  "ui.files": "비서가 만든 파일도 이 방에 올리기",
-  "ui.files_tip": "이 방의 모두가 파일을 볼 수 있어요. 끄면 파일은 올리지 않고, 이어온 웹에서 받으라고 한 줄로 알려요.",
-  "ui.files_on": "이제 이 방에 파일도 올려요",
-  "ui.files_off": "이 방에는 파일을 올리지 않아요",
   "start_admin": "관리자",
   "ui.st_app_off": "앱과 연결 끊김",
   "ui.st_app_wait": "허용 기다리는 중",
@@ -141,5 +137,8 @@
   "ui.link_gone": "잇마루에서 이 비서의 연결이 끝났어요.",
   "ui.group_note": "이 비서는 다른 방에서 나눈 내용을 기억할 수 있습니다.",
   "ui.group_ok": "알겠어요",
-  "ui.itmaru_more": "잇마루 설정"
+  "ui.itmaru_more": "잇마루 설정",
+  "files_private": "개인 파일은 이어온 웹에서 확인하세요",
+  "file_hidden": "(개인 파일)",
+  "files_ready": "다 됐어요."
 }

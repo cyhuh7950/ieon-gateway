@@ -48,7 +48,7 @@ export function createAssistantStore(db, { tx }) {
   const firstOffs = !db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'assistant_room_offs'").get();
   db.exec(SCHEMA);
   // A2A 표준 연결(2026-12-22): 이미 있는 표에 열 더하기
-  for (const [table, col] of [['assistant_links', 'verify_context'], ['assistant_tasks', 'steps'], ['assistant_tasks', 'sent'], ['itmaru_accounts', 'mode'], ['itmaru_accounts', 'credential_id'], ['assistant_links', 'grade'], ['assistant_links', 'streaming'], ['assistant_links', 'origin'], ['assistant_tasks', 'origin'], ['assistant_links', 'input_modes'], ['assistant_rooms', 'files'], ['assistant_tasks', 'asked_by'], ['assistant_convs', 'pending_by'], ['assistant_tasks', 'sent_at'], ['assistant_tasks', 'cancel_refused'], ['assistant_tasks', 'waiting'], ['assistant_tasks', 'reason'], ['assistant_deliveries', 'notice_state'], ['assistant_deliveries', 'notice_at']]) {
+  for (const [table, col] of [['assistant_links', 'verify_context'], ['assistant_tasks', 'steps'], ['assistant_tasks', 'sent'], ['itmaru_accounts', 'mode'], ['itmaru_accounts', 'credential_id'], ['assistant_links', 'grade'], ['assistant_links', 'streaming'], ['assistant_links', 'origin'], ['assistant_tasks', 'origin'], ['assistant_links', 'input_modes'], ['assistant_rooms', 'files'], ['assistant_tasks', 'asked_by'], ['assistant_convs', 'pending_by'], ['assistant_tasks', 'sent_at'], ['assistant_tasks', 'cancel_refused'], ['assistant_tasks', 'waiting'], ['assistant_tasks', 'reason'], ['assistant_tasks', 'names'], ['assistant_deliveries', 'notice_state'], ['assistant_deliveries', 'notice_at']]) {
     if (!db.prepare(`PRAGMA table_info(${table})`).all().some((c) => c.name === col)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${col} TEXT`);
   }
   const now = () => new Date().toISOString();
@@ -82,7 +82,7 @@ export function createAssistantStore(db, { tx }) {
     const l = view(LINK, db.prepare('SELECT * FROM assistant_links WHERE link_id = ?').get(id));
     return l ? { ...l, settings: { ...DEFAULT_LINK_SETTINGS, ...l.settings }, hostId: HOST_PREFIX + l.linkId } : null;
   };
-  const roomView = (r) => (r ? { roomKey: r.room_key, linkId: r.link_id, conversationId: r.conversation_id, kind: r.kind, title: r.title, grantId: r.grant_id, files: r.files === null ? r.kind === 'dm' : r.files === '1' } : null); // files: 비서가 만든 파일을 이 방에 올리는가(기본: 1:1만)
+  const roomView = (r) => (r ? { roomKey: r.room_key, linkId: r.link_id, conversationId: r.conversation_id, kind: r.kind, title: r.title, grantId: r.grant_id, files: r.kind === 'dm' && S.privateRoom(r.room_key) } : null); // files: 비서가 만든 파일을 올리는 방인가(1:1만. 전에 두던 방마다의 설정은 쓰지 않는다)
   const putBinding = (l, id, label) => db.prepare(`INSERT OR IGNORE INTO bindings (conversation_id, owner_user_id, app_ids, host_id, engine, session_ref, label, source) VALUES (?, ?, '["app_web"]', ?, ?, ?, ?, 'assistant')`)
     .run(id, l.userId, HOST_PREFIX + l.linkId, ASSISTANT_ENGINE, id, label);
   // conversation_id 열이 있는 표에서 이 대화를 모두 지운다(표가 늘어도 빠지지 않게 DB에서 찾는다). bindings는 맨 끝.
@@ -238,7 +238,11 @@ export function createAssistantStore(db, { tx }) {
         return S.roomsOf(l.linkId).find((r) => r.roomKey === room.roomKey);
       });
     },
-    setRoomFiles(linkId, roomKey, on) { return db.prepare('UPDATE assistant_rooms SET files = ? WHERE link_id = ? AND room_key = ?').run(on ? '1' : '0', linkId, roomKey).changes === 1; },
+    // 나만 있는 방인가. 1:1이라고 분명히 아는 방만 그렇다(모르거나 한 번이라도 단체방으로 본 방은 아니다)
+    privateRoom(roomKey) {
+      const kinds = db.prepare('SELECT kind FROM messenger_rooms WHERE room_key = ? UNION ALL SELECT kind FROM assistant_rooms WHERE room_key = ?').all(roomKey, roomKey);
+      return kinds.length > 0 && kinds.every((r) => r.kind === 'dm');
+    },
     removeRoom(linkId, roomKey) {
       return tx(() => {
         dropLine('d.room_key = ? AND r.conversation_id IN (SELECT conversation_id FROM assistant_convs WHERE link_id = ?)', roomKey, linkId);
@@ -262,7 +266,7 @@ export function createAssistantStore(db, { tx }) {
     },
     task(requestId) {
       const r = db.prepare('SELECT * FROM assistant_tasks WHERE request_id = ?').get(requestId);
-      return r ? { requestId, linkId: r.link_id, conversationId: r.conversation_id, kind: r.kind, remoteId: r.remote_id, participants: JSON.parse(r.participants), approvals: JSON.parse(r.approvals), steps: JSON.parse(r.steps ?? '[]'), sent: JSON.parse(r.sent ?? 'null'), origin: JSON.parse(r.origin ?? 'null'), askedBy: r.asked_by, sentAt: r.sent_at, cancelRefused: r.cancel_refused === '1', waiting: r.waiting, reason: r.reason } : null;
+      return r ? { requestId, linkId: r.link_id, conversationId: r.conversation_id, kind: r.kind, remoteId: r.remote_id, participants: JSON.parse(r.participants), approvals: JSON.parse(r.approvals), steps: JSON.parse(r.steps ?? '[]'), sent: JSON.parse(r.sent ?? 'null'), origin: JSON.parse(r.origin ?? 'null'), names: JSON.parse(r.names ?? '[]'), askedBy: r.asked_by, sentAt: r.sent_at, cancelRefused: r.cancel_refused === '1', waiting: r.waiting, reason: r.reason } : null;
     },
     // 표준 연결의 협업 단계와, 보낸 글 그대로(응답을 잃었을 때 같은 번호로 되묻는 데 씀 — 끝나면 지움)
     setSteps(requestId, steps) { db.prepare('UPDATE assistant_tasks SET steps = ? WHERE request_id = ?').run(JSON.stringify(steps), requestId); },
@@ -274,6 +278,18 @@ export function createAssistantStore(db, { tx }) {
       if (db.prepare('UPDATE assistant_tasks SET waiting = ? WHERE request_id = ? AND waiting IS NOT ?').run(waiting, requestId, waiting).changes !== 1) return false;
       if (waiting) db.prepare("UPDATE assistant_deliveries SET notice_state = 'pending' WHERE request_id = ? AND notice_state IS NULL").run(requestId);
       return true;
+    },
+    // 비서가 붙인 파일들의 원래 이름(끝난 상태와 관계없이). 단체방에서 가릴 때만 쓴다
+    addNames(requestId, names) {
+      const k = names?.length ? S.task(requestId) : null;
+      if (k) db.prepare('UPDATE assistant_tasks SET names = ? WHERE request_id = ?').run(JSON.stringify([...new Set([...k.names, ...names])].slice(0, 1000)), requestId);
+    },
+    // 이 사람의 비서들과 오간 파일 이름 모두
+    namesOf(userId) {
+      const mine = 'link_id IN (SELECT link_id FROM assistant_links WHERE user_id = ?)';
+      const all = new Set(db.prepare(`SELECT name FROM assistant_files WHERE ${mine} UNION SELECT name FROM assistant_uploads WHERE conversation_id IN (SELECT conversation_id FROM assistant_convs WHERE ${mine})`).all(userId, userId).map((r) => r.name));
+      for (const r of db.prepare(`SELECT names FROM assistant_tasks WHERE names IS NOT NULL AND ${mine}`).all(userId)) for (const n of JSON.parse(r.names)) all.add(n);
+      return [...all];
     },
     setReason(requestId, reason) { db.prepare('UPDATE assistant_tasks SET reason = ? WHERE request_id = ?').run(reason, requestId); },
     // 승인을 기다리는 비서의 이름들(함께 부른 비서 포함)
@@ -351,7 +367,7 @@ export function createAssistantStore(db, { tx }) {
     // 이 의뢰를 받은 방에 보낼 파일. 방에서 뺐으면 null
     roomFiles(requestId, prefix) {
       const g = fileRoom(requestId, prefix); if (!g) return null;
-      return { allowed: g.files, files: db.prepare("SELECT * FROM assistant_files WHERE request_id = ? AND state = 'pending' ORDER BY rowid").all(requestId).map((r) => ({ fileId: r.file_id, name: r.name, size: r.size, type: r.type })) };
+      return { allowed: g.files, files: !g.files ? [] : db.prepare("SELECT * FROM assistant_files WHERE request_id = ? AND state = 'pending' ORDER BY rowid").all(requestId).map((r) => ({ fileId: r.file_id, name: r.name, size: r.size, type: r.type })) };
     },
     markFile(fileId, prefix, state, reason) {
       const f = S.file(fileId); const g = f && fileRoom(f.requestId, prefix); if (!g) return { http: 404, code: 'not_found' };
@@ -369,11 +385,13 @@ export function createAssistantStore(db, { tx }) {
     mayFetch(fileId, prefix) { const f = S.file(fileId); return fileRoom(f?.requestId, prefix)?.files === true && f.state === 'sending'; },
     // 못 보낸 파일들을 한 번만 알리게 맡긴다. 아직 보낼 것이 남았으면 null
     tellFiles(requestId, prefix) {
-      if (!fileRoom(requestId, prefix)) return null;
+      const g = fileRoom(requestId, prefix); if (!g) return null;
       return tx(() => {
+        if (!g.files) db.prepare("UPDATE assistant_files SET state = 'held', reason = 'room' WHERE request_id = ? AND state IN ('pending', 'sending')").run(requestId);
         if (db.prepare("SELECT 1 FROM assistant_files WHERE request_id = ? AND state IN ('pending', 'sending')").get(requestId)) return null;
         const left = db.prepare("SELECT * FROM assistant_files WHERE request_id = ? AND state != 'delivered' AND told IS NULL ORDER BY rowid").all(requestId);
         db.prepare("UPDATE assistant_files SET told = '1' WHERE request_id = ? AND state != 'delivered'").run(requestId);
+        if (!g.files) return left.length ? [{ where: 'private' }] : null; // 이름도 개수도 알리지 않는다
         return left.length ? left.map((r) => ({ name: r.name, from: link(r.link_id)?.name ?? null, where: !canGet(r) ? 'app' : r.state === 'unknown' ? 'unsure' : 'web' })) : null;
       });
     },
