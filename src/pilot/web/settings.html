@@ -585,7 +585,7 @@ const ADMIN_ERR = { bad_bot_id: t('settings.admin_err.1'), bad_name: t('settings
   bad_call_name: t('settings.admin_err.4'), duplicate_call_name: t('settings.admin_err.5'),
   call_name_taken: t('settings.admin_err.6'), default_bot: t('settings.admin_err.7'), unknown_session: t('settings.admin_err.8'),
   bad_role_id: t('settings.admin_err.9'), bad_engines: t('settings.admin_err.10'), bad_profiles: t('settings.admin_err.11'), role_in_use: t('settings.admin_err.12') };
-let bots = [], roles = [], adminSessions = [], editing = null;
+let bots = [], botsKnown = false, roles = [], adminSessions = [], editing = null;
 const el = (tag, text, cls) => { const e = document.createElement(tag); if (text != null) e.textContent = text; if (cls) e.className = cls; return e; };
 const envHint = (platform, id) => {
   if (id === 'default') return { telegram: 'TELEGRAM_BOT_TOKEN', discord: 'DISCORD_BOT_TOKEN', slack: 'SLACK_APP_TOKEN, SLACK_BOT_TOKEN', kakao: 'KAKAO_RELAY_TOKEN', line: 'LINE_CHANNEL_ACCESS_TOKEN, LINE_CHANNEL_SECRET' }[platform] || '';
@@ -1680,8 +1680,8 @@ async function loadAdmin() {
   loadUsers().catch(() => {}); // M2
   const [b, r, s] = await Promise.all([api('/v1/admin/bots'), api('/v1/admin/roles'), api('/v1/admin/sessions')]);
   if (b.status !== 200) return;
-  bots = b.body.bots; roles = r.body.roles; adminSessions = s.body.sessions;
-  botPeople = b.body.assistants || []; renderBots();
+  bots = b.body.bots; botsKnown = true; roles = r.body.roles; adminSessions = s.body.sessions;
+  botPeople = b.body.assistants || []; renderBots(); paintAssistants();
   $('roleRows').innerHTML = '';
   for (const q of roles) {
     const tr = el('tr', null, 'pick'); tr.tabIndex = 0;
@@ -2117,7 +2117,8 @@ function renderAssistants() {
     if (l?.groupNote) { const w = el('div', null, 'state warn as-pair'); const b = el('button', t('assistants.ui.group_ok')); b.type = 'button'; b.onclick = () => { b.disabled = true; asDo('/' + l.linkId, { method: 'PUT', body: { groupTold: true } }).catch(() => { b.disabled = false; }); }; w.append(el('span', t('assistants.ui.group_note')), b); item.append(w); }
     if (l && l.state !== 'removing') {
       if (l.state === 'ready') {
-        if (asData.keyEntry) { const at = bots.filter((x) => x.assistant === a.assistant && !plainBot(x)); const w = el('div', null, 'row small'); w.append(el('span', at.length ? t('settings.talk.where', { places: at.map((x) => PLAT[x.platform] + (x.status?.username ? ` (${x.status.username})` : '')).join(', ') }) : t('settings.talk.nowhere'), 'muted')); const g = el('button', t(at.length ? 'settings.talk.change' : 'settings.talk.connect')); g.type = 'button'; g.onclick = () => showAtab('msg'); w.append(g); item.append(w); }
+        /* 메신저 목록이 오기 전에는 연결했는지 모르므로 아무 말도 하지 않는다 */
+        if (asData.keyEntry && botsKnown) { const at = bots.filter((x) => x.assistant === a.assistant && !plainBot(x)); const w = el('div', null, 'row small'); w.append(el('span', at.length ? t('settings.talk.where', { places: at.map((x) => PLAT[x.platform] + (x.status?.username ? ` (${x.status.username})` : '')).join(', ') }) : t('settings.talk.nowhere'), 'muted')); const g = el('button', t(at.length ? 'settings.talk.change' : 'settings.talk.connect')); g.type = 'button'; g.onclick = () => showAtab('msg'); w.append(g); item.append(w); }
         const rm = asRooms(a); if (rm) item.append(rm); item.append(asAdvanced(a));
       }
       { const c = el('button', t(l.verifiedAt ? 'assistants.ui.disconnect' : 'assistants.ui.cancel')); c.type = 'button'; c.className = 'danger'; c.onclick = () => { if (confirm(t('assistants.ui.disconnect_ask', { name: a.name }))) asDo('/' + l.linkId, { method: 'DELETE' }, t('assistants.ui.disconnected', { name: a.name })); }; acts.append(c); }
@@ -2155,16 +2156,22 @@ async function appOpen(a) {
   if (url) (w ?? window).location[w ? 'replace' : 'assign'](url); else w?.close();
 }
 const asWaiting = new Set();
-async function loadAssistants(force) {
-  if (!$('asRows') || (!force && $('asSection').hidden)) return;
-  const r = await api('/v1/assistants'); if (r.status !== 200) return;
-  asData = r.body; for (const x of asData.assistants) x.name = tMaybe(`assistants.name.${x.assistant}`) || x.name; const now = JSON.stringify(asData); const a = document.activeElement;
+// 비서 정보나 메신저 목록이 바뀌었을 때만 다시 그린다(둘은 따로 오고, 이야기하는 곳은 메신저 목록에서 읽는다)
+function paintAssistants(force) {
+  if (!asData || (!force && $('asSection').hidden)) return;
+  const now = JSON.stringify([asData, botsKnown, bots.map((x) => [x.platform, x.botId, x.assistant, x.status?.state, x.status?.username])]); const a = document.activeElement;
   const typing = $('asRows').contains(a) && a.matches('input:not([type=checkbox]), select');
   if (now !== asKey && (force || !typing)) {
     const back = a && $('asSection').contains(a) ? [...$('asSection').querySelectorAll('button, input, a, summary')].indexOf(a) : -1;
     asKey = now; renderAssistants();
     if (back >= 0 && !document.activeElement?.closest?.('#asSection')) [...$('asSection').querySelectorAll('button, input, a, summary')][back]?.focus();
   }
+}
+async function loadAssistants(force) {
+  if (!$('asRows') || (!force && $('asSection').hidden)) return;
+  const r = await api('/v1/assistants'); if (r.status !== 200) return;
+  asData = r.body; for (const x of asData.assistants) x.name = tMaybe(`assistants.name.${x.assistant}`) || x.name;
+  paintAssistants(force);
   for (const x of asData.assistants) { if (x.app?.waiting) asWaiting.add(x.assistant); else if (x.app?.state === 'on' && x.link?.state === 'ready' && asWaiting.delete(x.assistant)) setStatus('ok', t('assistants.ui.app_done', { name: x.name })); }
   clearTimeout(asTimer);
   if (asData.account.state === 'pairing' || asData.account.link.busy || asData.assistants.some((x) => x.app?.waiting || (x.link && !['ready', 'failed'].includes(x.link.state)))) asTimer = setTimeout(() => loadAssistants().catch(() => {}), 3000);
