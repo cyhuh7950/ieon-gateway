@@ -1,6 +1,7 @@
 // F52: 웹 화면의 비서 부분 — 문구와 조건(화면 코드 모양). 실제 모양은 브라우저로 따로 본다. 모델 0.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import vm from 'node:vm';
 import { koView } from './web-page.mjs';
 import { loadDict } from '../../src/i18n/index.mjs';
 
@@ -26,3 +27,17 @@ test('대화: 승인 대기·이유·예상 시간·기다리기 그만두기', 
 });
 
 test('작업: 새 상태와 이유, 그만두기 단추', () => { has(APP, "abandoned: '기다리지 않음'", 'tk.canStopWaiting', 'x.reason', "tk.waiting === 'approval'"); });
+
+test('설정: 메신저 목록이 오기 전에는 연결하지 않았다고 말하지 않고, 목록이 오거나 바뀌면 바로 다시 그린다', () => {
+  has(SET, 'if (asData.keyEntry && botsKnown) { const at = bots.filter(', 'botsKnown = true;', 'renderBots(); paintAssistants();');
+  const from = SET.indexOf('function paintAssistants('); const fn = SET.slice(from, SET.indexOf('async function loadAssistants(', from));
+  const section = { hidden: false, contains: () => false }; const drawn = [];
+  const x = { asData: null, asKey: '', bots: [], botsKnown: false, document: { activeElement: null }, $: () => section }; x.renderAssistants = () => drawn.push([x.botsKnown, x.bots.length]);
+  vm.createContext(x); vm.runInContext(fn, x); const paint = () => x.paintAssistants();
+  paint(); assert.equal(drawn.length, 0); /* 비서 정보가 아직 없음 */
+  x.asData = { assistants: [] }; paint(); paint(); assert.deepEqual(drawn, [[false, 0]]);
+  x.botsKnown = true; paint(); assert.equal(drawn.length, 2); /* 메신저가 하나도 없는 것이 확인된 때 */
+  x.bots = [{ platform: 'telegram', botId: 'dots', assistant: 'dots', status: { state: 'connected', at: 1 } }]; paint(); assert.deepEqual(drawn.at(-1), [true, 1]);
+  x.bots[0].status.at = 2; paint(); assert.equal(drawn.length, 3); /* 시각만 바뀐 것은 다시 그리지 않는다 */
+  x.bots[0].assistant = ''; paint(); assert.equal(drawn.length, 4);
+});
