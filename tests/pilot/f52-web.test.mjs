@@ -41,3 +41,13 @@ test('설정: 메신저 목록이 오기 전에는 연결하지 않았다고 말
   x.bots[0].status.at = 2; paint(); assert.equal(drawn.length, 3); /* 시각만 바뀐 것은 다시 그리지 않는다 */
   x.bots[0].assistant = ''; paint(); assert.equal(drawn.length, 4);
 });
+
+test('설정: 텔레그램 봇은 단체방에 넣기 단추로 늘 관리자로 넣고, 비서가 아닌 봇은 부르지 않은 글에도 답한다고 알린다', () => {
+  const from = SET.indexOf("if (x.platform === 'telegram' && ok && x.status.username) {"); assert.ok(from > 0);
+  const code = SET.slice(from, SET.indexOf('li.append(g);', from));
+  const draw = (platform, ok, assistant = '') => { const made = []; const box = { append() {} };
+    vm.runInNewContext(code, { x: { platform, assistant, status: { username: '@my_bot' } }, ok, g: box, el: () => box, tip: (s) => made.push(s), outLink: (text, url) => made.push(url) }); return made; };
+  const url = 'https://t.me/my_bot?startgroup&admin=manage_chat'; const tip = KO['settings.talk.group_tip'];
+  assert.deepEqual(draw('telegram', true), [url, tip + ' ' + KO['settings.talk.group_all']]); assert.deepEqual(draw('telegram', true, 'dots'), [url, tip]);
+  assert.deepEqual(draw('discord', true), []); assert.deepEqual(draw('telegram', false), []);
+});

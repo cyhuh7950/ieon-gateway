@@ -739,7 +739,7 @@ To unlink, press **Disconnect** in the same table. **Bot owners should not use t
 | A message that the token is not right | Go **Back**, copy the token again, and paste it |
 | "Conflict · the same bot is turned on elsewhere" | Don't turn on the same bot on both a PC and a hub |
 | "The number expired after 10 minutes…" | Press **Get a new number** |
-| No answer in a group | Call the bot with @ or start with its call name. See the [Messenger Setup Manual](MESSENGER_MANUAL.md) |
+| No answer in a group | On Telegram, remove the bot and add it again with **Add to a group** in **Settings → Messengers**. Then call the bot with @ or start with its call name. See the [Messenger Setup Manual](MESSENGER_MANUAL.md) |
 | Slow answers in KakaoTalk | Wait a moment and send `/last` |
 
 **Next:** to use a personal assistant in a messenger, [Chapter 18](#chapter-18-personal-assistants).
@@ -1070,9 +1070,9 @@ Set "Talk with" to "Codex and Claude" to go back to the conversation you used be
 
 #### 18-3. Use it in a group (Telegram, Discord, Slack)
 
-1. Add the assistant's bot to the group.
+1. Add the assistant's bot to the group. On Telegram, go to **Settings → Messengers**, press **Change** on its row, then **Add to a group**, and pick the group. If you added the bot in Telegram yourself and it does not answer, remove it and add it again with this button.
 2. Call the bot: `@botname make a shopping list`. The group is added by itself the first time you call it. It does not answer messages that don't call it. The **default bot** is not added by itself: write one message, then tick that group in "Messenger chats" under **Settings → Assistants**.
-3. If the bot also gets ordinary group messages, the name alone works: `Dots, make a shopping list`
+3. The name alone works too. On Telegram, the bot must have been added with **Add to a group**: `Dots, make a shopping list`
 4. To have two work together, put the names side by side: `Dots Duet, plan a trip`. The result ends with who worked on it.
 
 Everyone in the group can see the answers.
@@ -1125,7 +1125,7 @@ You can get files only while Itmaru keeps them (usually 7 days). For a Slack app
 | "Not registered in Itmaru" | The Itmaru admin must register the assistant and allow it for your key |
 | "Couldn't connect" | Press **Try again** |
 | The "The assistant isn't connected" card | Check the status in **Open assistant settings** and press **Check again** |
-| No answer in a group | Check that the group is ticked and that you called it by name |
+| No answer in a group | On Telegram, check that the bot was added with **Add to a group**. Check that the group is ticked and that you called it by name |
 
 ---
 
@@ -1745,17 +1745,19 @@ Members see only "My password".
 - **Steps:**
   1. Press **Change** on the messenger's row.
   2. Choose "Talk with" and "My account". They apply right away.
-  3. To use another bot, enter the messenger, token, and who to talk with in **Add a messenger**, then press **Add bot**.
+  3. To use the bot in a Telegram group, press **Add to a group** and pick the group in Telegram.
+  4. To use another bot, enter the messenger, token, and who to talk with in **Add a messenger**, then press **Add bot**.
 
 ![My settings › Messengers](../images/manual/en/set-msg.webp)
 
-① Who you talk to · ② Talk with · ③ Add a messenger · ④ Advanced settings · ⑤ Access requests · ⑥ Get linking number (members)
+① Who you talk to · ② Talk with · ③ Add to a group · ④ Add a messenger · ⑤ Advanced settings · ⑥ Access requests · ⑦ Get linking number (members)
 
 | Item | Description |
 | --- | --- |
 | A row such as "Codex and Claude on Telegram" | One row per messenger, with your name and the bot's name below |
 | "Talk with" | Codex and Claude, or a connected assistant |
 | "My account" | Your messenger account that wrote to this bot. If "Is this you?" appears, check the name and press **This is me** |
+| **Add to a group** (Telegram) | Opens Telegram and adds the bot to the group you pick, as an admin. If it is not an admin, Telegram does not pass group messages to the bot, so it does not answer. If a bot you already added does not answer, remove it and add it again with this button. A bot that talks to Codex or Claude also answers your messages that don't call it |
 | **Add a messenger**, **Add bot** | Adds one more bot. Ieon chooses the bot ID |
 | **Advanced settings** | Change the token, status, name, role, call names, extra allowed users, reply language, visible range, on or off, **Delete bot**. All have defaults |
 | **Allow** in "Access requests" | People who aren't allowed and wrote in the last 24 hours. Allowing them lets them use that bot |
