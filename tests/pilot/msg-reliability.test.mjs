@@ -65,7 +65,7 @@ test('② 슬랙: 스레드마다 연결이 따로 — 한 스레드의 /use가 
   await s.bridge.handle(tg('/use 1', undefined, 1), send);
   said.length = 0;
   await s.bridge.handle(tg('주제 질문', 77, 2), send);
-  assert.match(said.at(-1), /연결된 세션이 없음/);
+  assert.match(said.at(-1), /이어진 대화가 없어요/);
 });
 
 test('③ 답 전달이 실패하면 엔진은 다시 돌리지 않고 전달만 다시 — 잠깐 실패는 재시도, 끝내 실패하면 기록하고 /last로 다시 받기', async (t) => {

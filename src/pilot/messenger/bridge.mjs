@@ -574,7 +574,8 @@ export function createBridge(opts) {
       }
     }
     if (m.fileOnly && !current?.assistant) return m.isGroup && !m.called && !call.called ? undefined : send(t('messenger.assistant.send.not_here')); // 파일은 비서에게만 보낼 수 있다
-    if (!current) return send(t('messenger.no_session'));
+    // 비서 이름으로 만든 봇(dots 등)에는 작업 대화를 고르라고 하지 않는다
+    if (!current) return send(t(t.has(`assistants.alias.${botOf(m)}`) ? 'messenger.no_assistant' : 'messenger.no_session'));
     if (/^\/status\b/.test(text)) {
       const la = lastAnswer.get(roomKey(m));
       // RC4: 이 대화를 막고 있는 확인 필요 질문이 있으면 그때 보낸 세션과 지금 세션이 같은지 한 줄

@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { world } from './assistants-world.mjs';
+import { world, until } from './assistants-world.mjs';
 
 const ME = '7253'; const key = (n) => `telegram:dots:${n}`;
 async function setup(t) {
@@ -54,4 +54,13 @@ test('전 판의 자동 연결 기록에서 사람이 뺀 방을 한 번 옮긴�
   });
   assert.equal(await write(1), false); assert.equal(await on(1), false); assert.equal(await on(2), true);
   await w.room('dots', key(1)); await w.restart(); assert.equal(await on(1), true); // 두 번 옮기지 않는다
+});
+
+test('비서를 해제한 뒤 그 봇에 글을 쓰면 세션을 고르라고 하지 않고 비서를 연결하라고 알린다. 다른 봇은 대화를 고르라고 한다', async (t) => {
+  const { w } = await setup(t); const dots = w.bot('telegram', { botId: 'dots' });
+  assert.deepEqual(await dots.say(1, '안녕'), ['Dots#1: 안녕']);
+  const { linkId } = (await w.assistant('dots')).link; assert.equal((await w.web('DELETE', `/v1/assistants/${linkId}`)).status, 202); await until(async () => !(await w.assistant('dots')).link);
+  const sent = w.fake.executed.length; const said = (await dots.say(1, '아직 있어?')).join();
+  assert.match(said, /이 방에 연결된 비서가 없어요\. 이어온 웹의 설정 → 비서에서 연결/); assert.doesNotMatch(said, /\/sessions|\/use|세션/); assert.equal(w.fake.executed.length, sent);
+  assert.match((await w.bot('telegram').say(1, '안녕')).join(), /이어진 대화가 없어요.*\/sessions/);
 });

@@ -1126,6 +1126,7 @@ You can get files only while Itmaru keeps them (usually 7 days). For a Slack app
 | "Couldn't connect" | Press **Try again** |
 | The "The assistant isn't connected" card | Check the status in **Open assistant settings** and press **Check again** |
 | No answer in a group | On Telegram, check that the bot was added with **Add to a group**. Check that the group is ticked and that you called it by name |
+| "No assistant is connected to this chat" | The assistant was disconnected or this chat was removed. Connect it or check the chat under **Settings → Assistants** on the web, then send again |
 
 ---
 

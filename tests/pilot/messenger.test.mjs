@@ -46,7 +46,7 @@ test('허용되지 않은 발신자는 /whoami 외에 아무 응답도·서버 �
 test('/sessions → /use → 질문 → 답, 대화방 연결은 파일에 남는다', async (t) => {
   const s = setup(t, { conversations: [conv()], result: { status: 'completed', answer: '포도' } });
   await s.say('질문');
-  assert.match(s.said.at(-1), /연결된 세션이 없음/);
+  assert.match(s.said.at(-1), /이어진 대화가 없어요/);
   await s.say('/sessions');
   assert.match(s.said.at(-1), /1\. 시험 표식 확인 — Codex\(번갈아 쓰기\) · 보낼 수 있음/);
   await s.say('/use 1');
