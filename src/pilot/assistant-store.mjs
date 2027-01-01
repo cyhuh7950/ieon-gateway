@@ -364,6 +364,11 @@ export function createAssistantStore(db, { tx }) {
     },
     file(fileId) { const r = db.prepare('SELECT * FROM assistant_files WHERE file_id = ?').get(fileId); return r ? { fileId, requestId: r.request_id, linkId: r.link_id, name: r.name, type: r.type, size: r.size, sha256: r.sha256, url: r.url, state: r.state, tries: r.tries } : null; },
     files(requestId) { return db.prepare('SELECT * FROM assistant_files WHERE request_id = ? ORDER BY rowid').all(requestId).map((r) => ({ fileId: r.file_id, name: r.name, size: r.size, type: r.type, ready: canGet(r), from: link(r.link_id)?.name ?? null })); },
+    // 이 비서와 파일이 실제로 오갔는가(보관이 끝난 것도 센다): 파일을 만들었거나, 파일을 붙인 의뢰를 끝냈다
+    filesSeen(linkId) {
+      return Boolean(db.prepare('SELECT 1 FROM assistant_files WHERE link_id = ? AND url IS NOT NULL LIMIT 1').get(linkId)
+        || db.prepare("SELECT 1 FROM assistant_uploads u JOIN assistant_tasks k ON k.request_id = u.request_id JOIN requests r ON r.request_id = u.request_id WHERE k.link_id = ? AND r.status = 'completed' LIMIT 1").get(linkId));
+    },
     // 이 의뢰를 받은 방에 보낼 파일. 방에서 뺐으면 null
     roomFiles(requestId, prefix) {
       const g = fileRoom(requestId, prefix); if (!g) return null;

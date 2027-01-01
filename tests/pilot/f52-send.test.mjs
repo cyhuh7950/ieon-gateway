@@ -35,6 +35,13 @@ test('1:1 방: 글과 파일이 함께 한 번 가고, 비서가 받은 뒤에�
   assert.equal((await s.w.web('DELETE', `/v1/conversations/${s.conv}/messages`)).status, 204); assert.equal(s.sql('SELECT * FROM assistant_uploads').length, 0);
 });
 
+test('기능 표시: 파일을 붙인 의뢰가 끝나면 "확인됨", 거절되면 그대로 "아직 확인 못 함"', async (t) => {
+  const s = await setup(t); const files = async () => (await s.w.assistant('dots')).capabilities.files; assert.equal(await files(), 'unverified');
+  await s.say('글만'); assert.equal(await files(), 'unverified');
+  s.w.fake.fault = (name) => (name === 'SendMessage' ? 413 : null); await s.say('거절', [PDF()]); s.w.fake.fault = null; assert.equal(await files(), 'unverified');
+  await s.say('요약해 줘', [PDF()]); assert.equal(await files(), 'verified');
+});
+
 test('글 없이 음성만 보내도 되고, 비서에게는 파일만 간다', async (t) => {
   const s = await setup(t); await s.say('', [VOICE()]); assert.deepEqual(s.ran(), [['dots', '', [['voice_1.ogg', 'audio/ogg', 'OggS']]]]); assert.equal(s.w.fake.executed.at(-1).parts, 1);
   const m = (await s.w.web('GET', `/v1/conversations/${s.conv}/messages`)).body.messages.at(-1); assert.equal(m.question, '보낸 파일: voice_1.ogg'); assert.equal(m.attached, undefined);

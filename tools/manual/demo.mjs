@@ -78,6 +78,8 @@ const info = { lang: LANG };
   const w = await world(t, { config: (dir) => common(dir, { devices: [{ tokenSha256: sha('dev'), hostId: 'h_pc' }], bindings: bind('h_pc', ['pay', 'blog', 'tax']) }) });
   writeFileSync(join(w.dir, 'mode.json'), JSON.stringify({ mode: 'pc' }));
   pc(w.base, 'dev'); await wait(400); await fill(w); await folders((op, args) => w.web('POST', '/v1/admin/local/run', { op, args })); await w.adopt('ika_demo'); await w.connect('dots').catch((e) => console.error(e.message));
+  const dots = (await w.assistant('dots')).link; // 파일이 한 번 오간 비서로 보이게
+  if (dots) w.app.store.assistants.addFiles({ requestId: 'demo', conversationId: dots.conversationId ?? 'demo' }, dots.linkId, [{ name: 'demo.txt', type: 'text/plain', size: 1, sha256: null, url: 'http://127.0.0.1/demo', reason: null }]);
   const bot = w.bot('telegram', { owners: ['100200300'], info: { name: 'my_ieon_bot' } }); await bot.say('55', '/status', { userId: '100200300', userName: T('김하나', 'Hana Kim'), isGroup: false });
   await fetch(w.base + '/v1/messenger/bots/status', { method: 'POST', headers: { authorization: 'Bearer msg', 'content-type': 'application/json' }, body: JSON.stringify({ bots: [{ platform: 'telegram', botId: 'default', state: 'connected', username: '@my_ieon_bot', canReadAll: true }] }) });
   await fetch(w.base + '/v1/messenger/denied', { method: 'POST', headers: { authorization: 'Bearer msg', 'content-type': 'application/json' }, body: JSON.stringify({ platform: 'telegram', botId: 'default', userId: '400500600', name: T('이두리', 'Duri Lee') }) });
