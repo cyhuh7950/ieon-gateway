@@ -1058,7 +1058,7 @@ Ieon notices when you finish and connects by itself, even if you close the Ieon 
 
 If an assistant in use is cut off on the app's side, "App disconnected" appears. Press **Reconnect** and follow the same steps; the conversation and chat settings stay.
 
-**Check the result:** after Ieon tries one real exchange, the status changes to "Connected". Press **Open chat** to talk right away. It is also in the left list.
+**Check the result:** once Ieon confirms the assistant is available to you in Itmaru, the status changes to "Connected". Connecting with **Connect Itmaru** sends no test message to the assistant, so your first question shows whether answers arrive. Press **Open chat** to talk right away. It is also in the left list.
 
 #### 18-2. Use it in a 1:1 messenger chat
 
