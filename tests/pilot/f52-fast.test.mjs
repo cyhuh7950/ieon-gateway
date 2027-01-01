@@ -11,13 +11,19 @@ async function setup(t, timing) {
   return { w, conv, polls };
 }
 
+// 정해 둔 시간의 횟수가 아니라 묻는 간격을 잰다. 횟수는 PC가 바쁘면 줄어 제품과 상관없이 실패했다(2027-01-02, 50ms 타이머가 164ms까지 밀림)
 test('처음 몇 분은 같은 간격으로 묻고, 지나면 간격을 늘린다', async (t) => {
-  const seen = {};
-  for (const quickMs of [60_000, 0]) {
-    const { w, conv, polls } = await setup(t, { pollMs: 50, pollMaxMs: 5000, quickMs }); const id = await w.send(conv, '느리게 하나'); await w.status(id, 'running');
-    const n = polls(); await still(1500); seen[quickMs] = polls() - n; w.fake.finish('하나', '끝');
-  }
-  assert.ok(seen[60_000] >= 12, `자주 ${seen[60_000]}`); assert.ok(seen[0] <= 8, `드물게 ${seen[0]}`); assert.ok(seen[60_000] > seen[0] * 1.5);
+  const mid = (list) => [...list].sort((a, b) => a - b)[list.length >> 1];
+  const gaps = async (quickMs, n) => {
+    const { w, conv } = await setup(t, { pollMs: 50, pollMaxMs: 5000, quickMs }); const at = []; const { calls } = w.fake;
+    calls.push = (...x) => { if (x[0] === 'GetTask') at.push(performance.now()); return Array.prototype.push.apply(calls, x); };
+    await w.send(conv, '느리게 하나'); const late = []; // 같은 때에 이 PC의 50ms 타이머가 실제로 걸린 시간
+    while (at.length <= n) { const from = performance.now(); await still(50); late.push(performance.now() - from); assert.ok(late.length < 600, `묻지 않음 ${at.length}`); }
+    w.fake.finish('하나', '끝'); const list = at.slice(1, n + 1).map((x, i) => x - at[i]); const k = n >> 1;
+    return { list: list.map(Math.round), least: Math.min(...list), late: mid(late), grew: mid(list.slice(-k)) / mid(list.slice(0, k)) };
+  };
+  const quick = await gaps(60_000, 12); assert.ok(quick.grew < 2, `늘어남 ${quick.list}`); assert.ok(quick.least < quick.late + 100, `드물게 ${quick.list}, 타이머 ${quick.late}`);
+  const slow = await gaps(0, 8); assert.ok(slow.grew > 2.2, `늘지 않음 ${slow.list}`);
 });
 
 test('바쁘다고 하면 기다리라는 시간을 지키고 그 뒤에도 천천히 묻는다. 닿지 않으면 두 배씩 늘린다', async (t) => {
