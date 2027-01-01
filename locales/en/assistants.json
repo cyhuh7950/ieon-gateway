@@ -32,7 +32,7 @@
   "step.unknown": "outcome unknown",
   "ui.tab": "Assistants",
   "ui.title": "Personal assistants",
-  "ui.title_tip": "Pick the assistant you already use and press [Connect]. You allow it in Itmaru or enter an Itmaru key once; Ieon does the rest and only shows Connected after a real exchange.",
+  "ui.title_tip": "Pick the assistant you already use and press [Connect]. You allow it in Itmaru or enter an Itmaru key once; Ieon does the rest. It shows Connected once it confirms the assistant is available to you in Itmaru.",
   "ui.st_none": "Not connected",
   "ui.st_unsupported": "Not supported yet",
   "ui.st_ready": "Connected",
