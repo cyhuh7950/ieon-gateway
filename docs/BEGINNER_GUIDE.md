@@ -92,7 +92,7 @@
 
 | 메신저 | 필요한 계정·권한 | 미리 해 둘 것 | 받는 값 |
 | --- | --- | --- | --- |
-| **텔레그램** | 텔레그램 계정(휴대폰 앱) | 텔레그램에서 `@BotFather` → `/newbot` → 봇 이름 두 번. 그룹에서 쓰려면 `/setprivacy` → Disable | 봇 토큰 1개 |
+| **텔레그램** | 텔레그램 계정(휴대폰 앱) | 텔레그램에서 `@BotFather` → `/newbot` → 봇 이름 두 번. 그룹에서 쓰려면 연결한 뒤 **설정 → 메신저**의 **단체방에 넣기** | 봇 토큰 1개 |
 | **디스코드** | 디스코드 계정 + **봇을 넣을 내 서버**(봇을 초대할 권한이 있어야 함) | [Developer Portal](https://discord.com/developers/applications)에서 New Application → Bot → **Message Content Intent 켜기** → OAuth2 URL로 내 서버에 초대 | 봇 토큰 1개 |
 | **슬랙** | 슬랙 계정 + **앱을 설치할 수 있는 워크스페이스**(회사 워크스페이스는 관리자 승인이 필요할 수 있음) | [api.slack.com/apps](https://api.slack.com/apps)에서 앱 만들기(MESSENGER_MANUAL 4.3의 설정), Socket Mode 켜기, 워크스페이스에 설치, 쓸 채널에 앱 초대 | 토큰 2개(`xapp-…`, `xoxb-…`) |
 | **라인** | LINE 계정 + **라인 공식 계정**(LINE Official Account Manager) + **Messaging API 사용** 켜기(LINE Developers에 채널이 생김) | 7-2의 1~3번 | 채널 액세스 토큰(long-lived)·채널 시크릿 2개 — 대신 **공개 서버 필요**(1-5, 지금은 허브형만). 답은 라인 "보내기"로도 가서 **공식 계정 요금제의 월 무료 건수**에 들어감(넘으면 요금제에 따라 막히거나 과금 — 공식 안내 확인) |

@@ -42,7 +42,7 @@ The Ieon server launches the messengers together (automatic after install). You 
 | No token · missing token name | That bot's token has not been entered yet | Enter it in the messenger window or in **Token** in the edit panel (connects within 1 minute) |
 | Duplicate token | The same token is in two bots (neither is turned on) | Use a different token for each bot |
 | Conflict · the same bot is turned on elsewhere | Two places, such as a PC and a hub, are receiving the same bot (only Telegram and Slack can detect this; Discord does not report it, so it shows "Connected") | Turn off the bot in one place (clears within 1 minute) |
-| Telegram group normal messages off | Cannot receive normal group messages | `/setprivacy` → Disable in 4.1 |
+| Telegram "In groups, the bot must be an admin to receive messages" | Cannot receive messages in groups where it is not an admin (even when called with `@bot`) | **Add to a group** in 4.1 |
 
 - To get real answers, this PC's AI replies (real runs) must be on (the **AI replies** switch at the top of this PC's screen, or **Turn on and send** when sending the first question on the web). Until turned on once on the web, it does not answer messenger questions. If it is off, the bot replies "Real runs are off in the connector".
 - Do not put the same bot token in a PC and a hub at the same time (if two places receive the same bot at the same time, messages get split).
@@ -55,7 +55,7 @@ The Ieon server launches the messengers together (automatic after install). You 
 2. Set a display name and username (must end in `bot`, for example `Test_cyhuh_01_bot`), and a token appears.
 3. Enter it in the token field in Ieon **Messengers → Telegram** and press **Connect** (for additional bots, **Settings → Messenger → that bot → Token**).
 4. Finding the bot: search for `@username` in Telegram search, or open the `open` link in the startup log. Press **Start**. The bot appears in the chat list like a normal chat.
-5. To use it in a group: in BotFather, `/setprivacy` → choose the bot → **Disable** (so the bot can read normal group messages). On success, "Success! The new status is: DISABLED." appears. Invite the bot to the group. You can connect a different session to each **Topic** in the group.
+5. To use it in a group: in Ieon, **Settings → Messengers** → **Change** on its row → **Add to a group**, then pick the group. The bot joins as an admin and receives messages. If you do not want it to be an admin, instead in BotFather, `/setprivacy` → choose the bot → **Disable** (so the bot can read normal group messages). On success, "Success! The new status is: DISABLED." appears. Invite the bot to the group. You can connect a different session to each **Topic** in the group.
    - **A bot that was already in the group must be removed and added again** for the changed setting to apply to that group.
    - Check whether it applied with `"canReadAll":true` in the messenger log (rereads when the messenger restarts).
 
@@ -196,7 +196,7 @@ The bot ID is the tag Ieon uses to tell bots apart. It is 2–32 lowercase lette
 
 Each bot (app) has its own token. Do not use the same token in two bots or two programs.
 
-- Telegram: like 4.1, `@BotFather` → `/newbot` (for an existing bot, `/mybots` → bot → API Token). For groups, `/setprivacy` → Disable.
+- Telegram: like 4.1, `@BotFather` → `/newbot` (for an existing bot, `/mybots` → bot → API Token). For groups, connect it, then **Add to a group** (4.1).
 - Discord: like 4.2, create one more **New Application** (one bot per app). Turn on Message Content Intent and invite it to the server with the OAuth2 URL.
 - Slack: like 4.3, create one more app with **From an app manifest**. Paste **the entire manifest from start to end** and change only `name` and `display_name` (pasting only part causes errors and turns Socket Mode off).
 
@@ -297,7 +297,7 @@ Connect the assistant by following [User Manual, Chapter 18](MANUAL.md#chapter-1
 
 | Messenger | 1:1 | Group | Answers that take long |
 | --- | --- | --- | --- |
-| Telegram | ○ | ○ (if the bot can't read ordinary group messages, write `@bot Dots …`) | Arrive by themselves |
+| Telegram | ○ | ○ (add the bot with **Add to a group**, 4.1) | Arrive by themselves |
 | Discord, Slack | ○ | ○ | Arrive by themselves |
 | LINE | ○ | — | Arrive by themselves |
 | KakaoTalk | ○ | — (channel chatbots are 1:1 only) | Get them with `/last` |
@@ -350,7 +350,7 @@ The bot list (`/sessions`) is the sessions registered on the Ieon server. Everyt
 | Sent the number but got "The number doesn't match" | The number is different or expired | Check the number on screen; if 10 minutes passed or it is locked, **Get a new number** |
 | Two bots answer together in the same channel | No bot in that room is connected to a session yet | `/use` each bot with its call name or a mention |
 | No bot answers in a group | Both bots are connected but neither was called | Call one with its call name or a mention |
-| A Telegram bot does not react to normal messages in a group | Privacy on, or not re-added to the group after changing the setting | `/setprivacy` → Disable, then remove the bot from the group and add it again |
+| A Telegram bot does not react to normal messages in a group | The bot is not an admin and privacy is on | **Settings → Messengers** → **Change** → remove the bot and add it again with **Add to a group**. Or `/setprivacy` → Disable, then remove the bot from the group and add it again |
 | An additional Discord bot is not in the channel (log `guilds`:0) | Not invited to the server | Invite with the OAuth2 URL in 4.2 |
 | `my-app (local)` answers in a Slack channel | An old Slack CLI example (`slack run`) is attached to the same app | Turn off that program and remove that app in the channel's **Agents & apps** |
 | `/new` says "New sessions are turned off" | Feature off | Turn it on in web **Settings → Admin → Register conversations → New session** |

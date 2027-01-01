@@ -154,7 +154,7 @@ Codex 대화에서 **연결 설정 → 고급 → Codex 연결 방식**을 고�
 
 메신저별 준비:
 
-- 텔레그램: BotFather `/newbot`. 그룹에서 쓰려면 BotFather `/setprivacy` → Disable(또는 1:1 대화만 사용).
+- 텔레그램: BotFather `/newbot`. 그룹에서 쓰려면 **설정 → 메신저**의 **단체방에 넣기**(봇을 관리자로 넣음) 또는 BotFather `/setprivacy` → Disable.
 - 디스코드: Developer Portal → Bot → **Message Content Intent** 켜기, OAuth2 URL Generator(bot, Send Messages·Read Message History)로 내 서버에 초대.
 - 슬랙: 앱 생성 시 AI 연결(Claude/OpenAI) 템플릿이 아니라 **From scratch**. Socket Mode 켜기(App-Level Token `connections:write` → xapp), Bot Token Scopes `chat:write`·`channels:history`·`groups:history`·`im:history`, Event Subscriptions의 bot events `message.channels`·`message.groups`·`message.im`, App Home의 Messages 탭 허용, 워크스페이스에 설치(xoxb) 후 채널에 앱 초대.
 

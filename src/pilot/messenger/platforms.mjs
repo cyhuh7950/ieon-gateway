@@ -133,7 +133,7 @@ export function runTelegram({ token, onMessage, log, signal, retryMs = 5000, alb
     if (signal?.aborted) return;
     // 2026-11-23 시험: 토큰을 텔레그램이 거절(401)해도 "시작됨"으로 보고해 마법사가 연결된 줄 알고 숫자를 띄웠음 — 라인·카카오처럼 멈추고 이유를 보고
     if (me && me.ok === false && me.error_code === 401) { log({ platform: 'telegram', event: 'open_error', error: 'unauthorized' }); return; }
-    // canReadAll: 그룹 일반 글 수신(privacy mode 해제) 여부. 꺼져 있으면 부르는 이름으로 부를 수 없다.
+    // canReadAll: 그룹 일반 글 수신(privacy mode 해제) 여부. 꺼져 있으면 봇이 관리자인 단체방의 글만 온다(@봇으로 불러도 마찬가지).
     log({ platform: 'telegram', event: 'started', bot: me?.ok ? `@${me.result.username}` : null, open: me?.ok ? `https://t.me/${me.result.username}` : null,
       canReadAll: me?.ok ? Boolean(me.result.can_read_all_group_messages) : undefined });
     while (!signal?.aborted) {

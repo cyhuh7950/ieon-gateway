@@ -153,7 +153,7 @@ You can have several bots per messenger (**Settings → Messenger**). Connect on
 
 Messenger-specific preparation:
 
-- Telegram: BotFather `/newbot`. To use it in groups, BotFather `/setprivacy` → Disable (or use 1:1 chats only).
+- Telegram: BotFather `/newbot`. To use it in groups, **Add to a group** in **Settings → Messengers** (adds the bot as an admin), or BotFather `/setprivacy` → Disable.
 - Discord: Developer Portal → Bot → turn on **Message Content Intent**, and invite it to your server with the OAuth2 URL Generator (bot, Send Messages, Read Message History).
 - Slack: when creating the app, choose **From scratch**, not an AI connection (Claude/OpenAI) template. Turn on Socket Mode (App-Level Token `connections:write` → xapp), Bot Token Scopes `chat:write`, `channels:history`, `groups:history`, `im:history`, bot events `message.channels`, `message.groups`, `message.im` under Event Subscriptions, allow the Messages tab in App Home, install it to the workspace (xoxb), then invite the app to channels.
 
