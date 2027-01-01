@@ -283,7 +283,7 @@ export function createAssistants({ store, secrets, url: defaultUrl = DEFAULT_ITM
       const known = ASSISTANTS.find((a) => !taken.has(a) && [a, ...words(t(`assistants.alias.${a}`))].some((x) => w.has(x)));
       if (known) taken.add(known);
       return { assistant: known ?? `x_${createHash('sha256').update(c.cardUrl).digest('hex').slice(0, 12)}`, name: c.name, status: 'available', reason: null, path: c.path, cardUrl: c.cardUrl, grade: c.grade, settings: [],
-        capabilities: { originalConversation: 'unverified', multiTurn: 'unverified', taskStatus: 'unverified', cancel: 'unverified', collaboration: 'unverified', approvals: 'unverified', files: 'unsupported' } };
+        capabilities: { originalConversation: 'unverified', multiTurn: 'unverified', taskStatus: 'unverified', cancel: 'unverified', collaboration: 'unverified', approvals: 'unverified', files: 'unverified' } };
     });
   }
   async function pollAccount(acc) {
@@ -1069,8 +1069,10 @@ export function createAssistants({ store, secrets, url: defaultUrl = DEFAULT_ITM
         assistants: ids.map((id) => {
           const item = list?.find((x) => x.assistant === id); const l = links.find((x) => x.assistant === id);
           const grade = l?.grade?.features ? l.grade : item?.grade ?? null; const open = !on && featureOf({ grade }, 'others') === 'confirmed';
+          // 파일은 오간 기록으로 보인다. A2A는 파일이 되는지 알려 주지 않으므로 기록이 없으면 아직 모르는 것이다(예전 연결에 "안 됨"으로 저장된 값도 여기서 바로잡힌다)
+          const files = l && A.filesSeen(l.linkId) ? 'verified' : std(cred(userId)) && (item || l) ? 'unverified' : null;
           return { assistant: id, app: !on && ASSISTANTS.includes(id) ? starts.view(userId, id) : null, picked: !l && item?.status === 'available' && !skipped(userId).includes(id), grade, checkRequests: cred(userId) && !std(cred(userId)) ? 1 : 0, name: l?.name ?? (ASSISTANTS.includes(id) ? t(`assistants.name.${id}`) : item?.name ?? id), status: item?.status ?? (list ? 'unsupported' : 'unknown'), reason: item?.reason ?? (list && !item && std(cred(userId)) ? t('assistants.not_registered') : null),
-            path: item?.path ?? l?.path ?? null, capabilities: { ...item?.capabilities, ...l?.capabilities }, settings: item?.settings ?? [],
+            path: item?.path ?? l?.path ?? null, capabilities: { ...item?.capabilities, ...l?.capabilities, ...(files ? { files } : {}) }, settings: item?.settings ?? [],
             link: l ? { linkId: l.linkId, state: l.state === 'ready' && !available(l) ? 'paused' : l.state, step: l.step, error: l.error, consentUrl: l.consentUrl, verifiedAt: l.verifiedAt, callNames: callNames(l),
               ...l.settings, groupNote: on && !l.settings.groupTold && A.roomsOf(l.linkId).some((g) => g.kind === 'group'), originalConversation: Boolean(l.primaryContext), remoteSettings: l.remoteSettings, conversationId: l.state === 'ready' ? A.primaryConv(l.linkId) : null, rooms: A.roomsOf(l.linkId).map((g) => { const guests = A.guests(g.roomKey, l.linkId); return { roomKey: g.roomKey, kind: g.kind, title: g.title, guests: guests.map(named(g.roomKey)), people: open && guestRoom(A, g) ? people(g.roomKey).filter((x) => !guests.includes(x)).map(named(g.roomKey)) : [] }; }) } : null };
         }),

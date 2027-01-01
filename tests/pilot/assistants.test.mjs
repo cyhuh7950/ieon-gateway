@@ -18,6 +18,7 @@ test('비서를 고르고 연결만 누르면: 짝맺기·등록·열쇠·실제
   assert.equal(a.link.state, 'ready');
   assert.ok(a.link.verifiedAt); assert.equal(a.link.originalConversation, true);
   assert.equal(a.capabilities.approvals, 'unverified'); // 확인 안 된 기능을 된다고 하지 않는다
+  assert.equal(a.capabilities.files, 'unsupported'); // 상대가 안 된다고 알려 준 것은 그대로
   assert.equal(w.fake.executed.length, 0); // 확인 글은 원래 대화에 남지 않음
   const r1 = await w.ask(a.link.conversationId, '안녕'); const r2 = await w.ask(a.link.conversationId, '이어서');
   assert.equal(r1.answer, 'Dots#1: 안녕'); assert.equal(r2.answer, 'Dots#2: 이어서'); // 같은 맥락

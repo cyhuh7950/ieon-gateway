@@ -36,6 +36,15 @@ test('1:1 방: 답 다음에 파일이 첨부로 한 번 온다. 주소와 참�
   assert.equal((await s.w.web('DELETE', `/v1/conversations/${s.conv}/messages`)).status, 204); assert.deepEqual(s.states(), []); // 대화를 지우면 파일 기록도
 });
 
+test('기능 표시: 파일은 오가기 전에는 "아직 확인 못 함", 비서가 만든 파일이 오면 "확인됨". 예전에 "안 됨"으로 저장된 연결도 바로잡힌다', async (t) => {
+  let made = { files: [], missing: [{ name: '영상.mp4', reason: 'too_large' }], answer: '답' }; const s = await setup(t); s.w.fake.makes = () => made;
+  const shown = async () => (await s.w.assistant('dots')).capabilities; assert.equal((await shown()).files, 'unverified');
+  s.sql("UPDATE assistant_links SET capabilities = json_set(capabilities, '$.files', 'unsupported')", 'run'); assert.equal((await shown()).files, 'unverified');
+  await s.say('못 받는 파일'); assert.equal((await shown()).files, 'unverified'); // 오지 않은 파일은 확인이 아니다
+  const before = await shown(); made = { files: [PLAN] }; await s.say('계획'); assert.deepEqual(await shown(), { ...before, files: 'verified' });
+  s.sql("UPDATE assistant_files SET reason = 'gone'", 'run'); assert.equal((await shown()).files, 'verified');
+});
+
 test('글 없이 파일만 만들면 답은 파일 이름이다', async (t) => {
   const s = await setup(t, { made: { answer: '', files: [PLAN] } }); assert.deepEqual(await s.say('파일만'), ['파일: 여행 계획.txt']); assert.equal(s.b.got.length, 1);
 });

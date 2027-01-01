@@ -1857,7 +1857,7 @@ Members see only "My password".
 | "Group conversation" | "Separate from 1:1" (recommended) keeps your 1:1 talk out of groups. "Continue from 1:1" uses one conversation |
 | "Collaboration limit" | How many times assistants pass work between them, 1–20 |
 | Boxes from the assistant, such as approval | Different for each assistant. Only what that assistant lets you change is shown |
-| "Checked and working", "Not checked yet", "Not available" | What that assistant can do, such as approvals, files, and long work |
+| "Checked and working", "Not checked yet", "Not available" | What that assistant can do, such as approvals, files, and long work. Files move to "Checked and working" once you have exchanged one |
 
 #### My settings › Apps and devices
 
