@@ -48,6 +48,14 @@ export function createAssistantRoutes({ assistants, access, store, json, readJso
       }
       json(res, 204); return true;
     }
+    // 텔레그램이 그 방의 번호를 바꿈(작은 그룹 → 큰 그룹). 같은 봇의 단체방끼리만 옮긴다
+    if (path === '/v1/assistant-rooms/moved' && req.method === 'POST') {
+      if (!fromMessenger || !principal.bot || !principal.room) { json(res, 403, { error: 'messenger_only' }); return true; }
+      const prefix = `telegram:${principal.bot.botId}:`; const group = (k) => k.startsWith(prefix) && /^-\d+$/.test(k.slice(prefix.length)); const from = String((await readJson(req)).from ?? '');
+      if (!group(from) || !group(principal.room) || from === principal.room) { json(res, 400, { error: 'bad_request' }); return true; }
+      if (A.roomNow(from) !== principal.room && !A.moveRoom(from, principal.room)) { json(res, 400, { error: 'bad_request' }); return true; } // 이미 옮겼으면 그대로
+      json(res, 200, { ok: true }); return true;
+    }
     if (path === '/v1/assistant-rooms/reserved' && req.method === 'GET') {
       if (!fromMessenger || !principal.bot || !principal.room) { json(res, 403, { error: 'messenger_only' }); return true; }
       let name = null; try { name = decodeURIComponent(String(req.headers['x-ieon-sender-name'] ?? '')).replace(/[\p{C}\s]+/gu, ' ').trim().slice(0, 60) || null; } catch { /* 이름 없이 */ }

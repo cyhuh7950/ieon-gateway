@@ -889,7 +889,7 @@ export function createApp(config) {
         if (!bot || !bot.enabled) return json(res, 403, { error: 'unknown_bot' });
         if (!principal.viaMessenger) Object.assign(principal, botApps(bot)); // M3: 연결된 가입자는 자기 대화(app_web) 기준
         principal.bot = { platform, botId };
-        principal.room = roomOf(req, principal.bot); // PA: 개인비서는 이 방에 더했을 때만 보임
+        { const from = roomOf(req, principal.bot); Object.defineProperty(principal, 'room', { enumerable: true, get: () => store.assistants.roomNow(from) }); } // PA: 개인비서는 이 방에 더했을 때만 보임. 요청을 처리하는 사이에 방 번호가 바뀌어도 그 방이다(F71)
         principal.sender = req.headers['x-ieon-sender'] ? String(req.headers['x-ieon-sender']).slice(0, 128) : null;
         principal.assistantRole = (binding) => assistantAccess.role(principal, binding); // F52: 그것도 주인이 보낸 글일 때만
       }
