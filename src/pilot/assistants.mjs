@@ -6,13 +6,13 @@
 import { accepts as takesType } from './upload-types.mjs';
 import { createHash, randomUUID, randomBytes } from 'node:crypto';
 import { t } from '../i18n/index.mjs';
-import { DEFAULT_BOT, normalizeCallName, validCallName } from './bots.mjs';
+import { DEFAULT_BOT, normalizeCallName, roomWord, validCallName } from './bots.mjs';
 import { createLinks, refOf } from './assistant-link.mjs';
 import { createStarts } from './assistant-start.mjs';
 import { createFilePrivacy } from './assistant-privacy.mjs';
 import { createItmaruClient, ItmaruError, validBaseUrl } from './itmaru-client.mjs';
 import { featureOf, guestRoom } from './assistant-access.mjs';
-import { ASSISTANT_ENGINE, HOST_PREFIX, isAssistantHost } from './assistant-store.mjs';
+import { ASSISTANT_ENGINE, HOST_PREFIX, RECONCILABLE, isAssistantHost } from './assistant-store.mjs';
 
 export const ASSISTANTS = Object.freeze(['dots', 'duet', 'pickle', 'muse', 'bird']);
 export const DEFAULT_ITMARU_URL = 'https://itmaru.sinsan.kr';
@@ -486,7 +486,13 @@ export function createAssistants({ store, secrets, url: defaultUrl = DEFAULT_ITM
     if (r) { setImmediate(tick); notify(store.requestConversation(requestId), { type: 'request', requestId, status: r.status }); log({ event: 'assistant_request', status: r.status, ...(r.errorCode ? { code: r.errorCode } : {}) }); }
   };
   const failed = (l, id, errorCode) => report(l, id, { status: 'failed', errorCode });
-  const unknown = (l, id, errorCode) => report(l, id, { status: 'unknown', errorCode });
+  const unknown = (l, id, errorCode) => {
+    report(l, id, { status: 'unknown', errorCode });
+    // 이은 계정: 비서 쪽도 결과를 모른다고 끝낸 일은 다시 보내지 않고 닫아, 다음 글을 새 대화로 시작하게 한다(여럿을 부른 일은 assistant-calls가 닫는다)
+    if (RECONCILABLE.includes(errorCode) || !joined(l.userId) || A.callTurn(id) || store.scheduled(id) /* 예약은 사람이 확인할 때까지 멈춘다 */ || A.request(id)?.status !== 'unknown') return;
+    const conversationId = store.requestConversation(id); A.clearContext(conversationId); store.closeUnknown(id, { drop: false, code: 'assistant_outcome_unknown' });
+    notify(conversationId, { type: 'request', requestId: id, status: 'abandoned' });
+  };
   const linkByConnection = (userId, cid) => A.links(userId).find((x) => x.connectionId === cid)?.name ?? '?';
   const stateWord = (s) => (t.has(`assistants.step.${s}`) ? t(`assistants.step.${s}`) : s);
   const answerOf = (l, v, task) => {
@@ -551,7 +557,7 @@ export function createAssistants({ store, secrets, url: defaultUrl = DEFAULT_ITM
     const x = joined(A.link(task.linkId)?.userId); // 이은 계정: 사람과 방의 번호. 장소는 쓴 곳이 아니라 대화를 따른다(단체방 대화를 웹에서 이어 써도 그 방)
     if (x) {
       const group = A.conv(task.conversationId)?.kind === 'group' ? task.conversationId.split('_g')[1] : null;
-      Object.assign(who, { room: group ? 'group' : who.room === 'group' ? 'direct' : who.room, authorRef: refOf(x.salt, 'person', by), roomRef: refOf(x.salt, 'room', group ? `g:${group}` : place) });
+      Object.assign(who, { room: group ? 'group' : who.room === 'group' ? 'direct' : who.room, authorRef: refOf(x.salt, 'person', by), roomRef: refOf(x.salt, 'room', group ? `g:${A.conv(task.conversationId).roomRef ?? group}` : place) });
     }
     // 참고 글을 쓴 비서를 알면 그 번호도(이은 계정만). 함께 부른 답이든 방에서 넘긴 답이든 같은 비서는 같은 번호다
     const refs = references.map(({ by: from, ...r }) => (x && from && r.author === 'agent' ? { ...r, authorRef: refOf(x.salt, 'agent', A.conv(from)?.linkId ?? from) } : r));
@@ -562,40 +568,57 @@ export function createAssistants({ store, secrets, url: defaultUrl = DEFAULT_ITM
     if (message.origin && e instanceof ItmaruError && e.code === 'itmaru_rejected' && A.link(l.linkId)?.state === 'ready') A.saveLink(l.linkId, { nextAt: 0 });
     throw e;
   });
-  async function sendStandard(l, requestId, { resend = true } = {}) {
+  async function sendStandard(l, requestId, { resend = true, again = false } = {}) {
     let task = A.task(requestId); const { conversationId } = task;
     if (task.participants.length && !task.sent.text) {
       if (store.markRunning(l.hostId, requestId)) notify(conversationId, { type: 'request', requestId, status: 'running' });
       if (!await gather(l, requestId, resend)) return null;
       task = A.task(requestId);
     }
-    const conv = A.conv(conversationId);
+    const conv = A.conv(conversationId); const turn = A.callTurn(requestId); // turn: 방에서 여럿을 부른 일의 한 차례(F70)
     if (typeof task.sent.text !== 'string') {
       const heard = task.steps.map((s) => ({ author: s.text ? 'agent' : 'automatic', by: s.linkId, text: `[${s.name}] ${s.text ? s.text.slice(0, 1500) + (s.text.length > 1500 ? t('assistants.cut') : '') : t('assistants.collab_none', { state: stateWord(s.state) })}` }));
-      const { question } = task.sent; const m = task.origin && A.link(l.linkId)?.origin ? marked(task, question, heard) : null; // 카드에 밝힌 비서에게만
-      const text = !heard.length ? m?.text ?? question : m ? t('assistants.collab_final_ref', { question: m.text }) : t('assistants.collab_final', { question, answers: heard.map((x) => x.text).join('\n\n') });
+      const { question } = task.sent; const m = task.origin && A.link(l.linkId)?.origin ? marked(task, question, [...heard, ...(turn?.refs ?? [])]) : null; // 카드에 밝힌 비서에게만
+      let text = !heard.length ? m?.text ?? question : m ? t('assistants.collab_final_ref', { question: m.text }) : t('assistants.collab_final', { question, answers: heard.map((x) => x.text).join('\n\n') });
+      if (turn && A.call(turn.callId)?.kind === 'each') text = [text, t('assistants.calls.rules')].filter(Boolean).join('\n\n');
+      if (turn && m) fit(text, m.origin.references ?? []);
       const sent = { ...task.sent, text, ...(m ? { origin: m.origin } : {}), // 다시 보낼 때도 처음과 같은 표시
         at: heard.length ? Date.now() : task.sent.at, contextId: l.capabilities.multiTurn === 'unsupported' ? null : conv.contextId, taskId: pendingOf(conv, task) };
       A.setSent(requestId, sent); task = A.task(requestId);
     }
     const { text, contextId, taskId, origin } = task.sent; const files = filesFor(requestId);
     const once1 = (ctx) => post(l, { messageId: requestId, text, files, contextId: ctx, taskId, origin });
-    // 잇마루는 큰 요청을 동시에 몇 건만 받는다. 429는 받지 않았다는 답이므로, 파일이 있으면 잠시 기다렸다 같은 번호로 이어 보낸다
+    // 잇마루는 큰 요청을 동시에 몇 건만 받는다. 429는 받지 않았다는 답이므로, 이은 계정이거나 파일이 있으면 기다리라는 만큼 기다렸다 같은 번호로 이어 보낸다
+    const linked = Boolean(joined(l.userId));
     const send = async (ctx) => {
-      for (const until = Date.now() + T.fileBusyMs; ;) {
+      for (const until = Date.now() + (linked ? T.askMaxMs + 10_000 : T.fileBusyMs); ;) {
+        if (!['dispatching', 'running', 'unknown'].includes(A.request(requestId)?.status)) return null; // 그사이 그만 기다리기로 했다: 보내지 않는다
+        if (A.task(requestId).sent?.busy) A.setSent(requestId, { ...A.task(requestId).sent, busy: undefined });
         try { return await once1(ctx); } catch (e) {
-          const wait = Math.min(Math.max((e.retryAfter ?? 1) * 1000, T.pollMs), 30_000);
-          if (!files.length || !(e instanceof ItmaruError) || e.code !== 'itmaru_busy' || Date.now() + wait > until || A.request(requestId)?.stopRequested) throw e;
-          await new Promise((r) => setTimeout(r, wait)); alive();
+          const wait = Math.min(Math.max((e.retryAfter ?? 1) * 1000, T.pollMs), linked ? T.askMaxMs : 30_000);
+          if ((!files.length && !linked) || !(e instanceof ItmaruError) || e.code !== 'itmaru_busy' || Date.now() + wait > until) throw e;
+          if (!again) A.setSent(requestId, { ...A.task(requestId).sent, busy: true }); // 아직 받지 않은 일: 취소를 모르는 비서여도 멈출 수 있다
+          if (!A.request(requestId)?.stopRequested) await sleep(requestId, wait);
+          alive(); const cur = A.link(l.linkId); if (!cur || cur.state === 'removing') return null;
+          if (!A.request(requestId)?.stopRequested) continue;
+          if (again) throw turn ? new ItmaruError('assistant_outcome_unknown', { definite: true }) : e; // 앞서 보낸 것이 닿았는지 모른다
+          report(l, requestId, { status: 'cancelled' }); return null; // 받지 않은 일이라 시작하지 않고 멈춘다
         }
       }
     };
     try { return await send(contextId); } catch (e) {
+      // 이은 계정: 잇던 대화가 상대에 없으면(실행하지 않았다는 답) 새 대화로 한 번 보낸다
+      if (linked && e instanceof ItmaruError && e.definite && e.code === 'assistant_task_gone' && contextId && !taskId) { A.clearContext(conversationId); A.setSent(requestId, { ...task.sent, contextId: null }); return send(null); }
       // 이어지는 대화를 받지 않는 비서(실행 전에 분명히 거절): 그렇게 적어 두고 새 대화로 한 번 보낸다
       if (!(e instanceof ItmaruError) || !e.definite || e.code !== 'assistant_unsupported_op' || !contextId || taskId || !std(cred(l.userId))) throw e;
       A.saveLink(l.linkId, { capabilities: { ...A.link(l.linkId).capabilities, multiTurn: 'unsupported' } }); A.setSent(requestId, { ...task.sent, contextId: null });
       return send(null);
     }
+  }
+  // 의뢰 글과 참고를 합쳐 잇마루가 받는 크기까지. 넘으면 다른 비서의 답을 앞부분만 남긴다
+  function fit(text, refs) {
+    let room = 20_000 - text.length - refs.filter((r) => r.author !== 'agent').reduce((n, r) => n + r.text.length, 0);
+    for (const r of refs) if (r.author === 'agent') { const cut = t('assistants.cut'); if (r.text.length > room) r.text = r.text.slice(0, Math.max(room - cut.length, 1)).replace(/[\uD800-\uDBFF]$/, '') + cut; room -= r.text.length; }
   }
   async function gather(l, requestId, resend) {
     const task = A.task(requestId);
@@ -655,12 +678,13 @@ export function createAssistants({ store, secrets, url: defaultUrl = DEFAULT_ITM
         // 오래 지났거나 그 보장이 없는 상대면 뒤늦게 실행될 수 있어 되묻지 않고 사람이 확인하게 둔다.
         // 함께 부른 비서를 기다리던 중이면 맡은 비서에게는 아직 보내지 않았으므로, 얼마나 지났든 이어 간다.
         const resend = dedupes(l, c) && Boolean(task.sent) && Date.now() - task.sent.at <= T.resendMs; const gathering = task.participants.length > 0 && task.sent && !task.sent.text;
+        if (A.request(requestId)?.stopRequested && A.callTurn(requestId)) throw new ItmaruError('assistant_outcome_unknown', { definite: true }); // 방에서 멈추라고 한 차례는 다시 보내지 않는다
         if (!resend && !gathering) throw new ItmaruError('assistant_outcome_unknown', { definite: true });
         if (gathering && A.request(requestId)?.status === 'unknown') { // 오래 기다릴 수 있으므로 결과 모름이 아니라 진행 중으로 보인다
           if (!A.reopen(requestId)) return;
           store.markRunning(l.hostId, requestId); notify(task.conversationId, { type: 'request', requestId, status: 'running' });
         }
-        try { v = await sendStandard(l, requestId, { resend }); } catch (e) {
+        try { v = await sendStandard(l, requestId, { resend, again: true }); } catch (e) {
           if (!(e instanceof ItmaruError) || notYet(e)) throw e;
           throw new ItmaruError('assistant_outcome_unknown', { definite: true });
         }
@@ -709,7 +733,7 @@ export function createAssistants({ store, secrets, url: defaultUrl = DEFAULT_ITM
         await approvals(l, task, v, c);
         alive();
       }
-      if (st.stopRequested && !cancelled && task.remoteId && c) {
+      if (st.stopRequested && !cancelled && task.remoteId && c && featureOf(l, 'cancel') !== 'unsupported') {
         cancelled = true;
         try {
           v = isCollab(task, c) ? await client.cancelCollab(c.base, c.token, task.remoteId) : await forLink(l, (x, token) => via(x).cancelTask(l, token, task.remoteId));
@@ -793,6 +817,15 @@ export function createAssistants({ store, secrets, url: defaultUrl = DEFAULT_ITM
   const refusedCancel = ({ requestId, conversationId }) => { alive(); if (A.setCancelRefused(requestId)) notify(conversationId, { type: 'request', requestId, status: 'running' }); };
   // 만든 파일을 적어 둔다(답이 끝났다고 알리기 전에). 비서의 주소가 아닌 곳의 파일은 받지 않는다
   const keepFiles = (l, task, v) => { if (v.state === 'completed' && v.files?.length) A.addFiles(task, l.linkId, v.files.map((f) => (f.url && new URL(f.url).origin !== new URL(l.a2aUrl).origin ? { ...f, url: null, reason: 'not_allowed' } : f))); };
+  // 서로 주고받는 차례(F70): 답의 마지막 줄 [끝]·[질문]을 떼고 그 뜻을 먼저 적는다
+  const MARK = /(?:^|\n)[ \t*_`>]*\[\s*(끝|질문|end|question)\s*\][ \t*_`.。]*\s*$/i;
+  function turnMark(requestId, v, question) {
+    const turn = A.callTurn(requestId); if (!turn || A.call(turn.callId)?.kind !== 'each') return v;
+    const hit = MARK.exec(v.text ?? ''); const text = hit ? v.text.slice(0, hit.index).trimEnd() : v.text; const asks = question || /질문|question/i.test(hit?.[1] ?? '');
+    if (asks || hit) A.markTurn(requestId, asks ? 'question' : 'end');
+    if (hit && !asks && !text && !v.files?.length) A.tellTurn(turn.callId, turn.n, 'empty'); // 보일 것이 없다
+    return { ...v, text, asks };
+  }
   // 끝난 상태면 결과를 남기고 true
   function settle(l, task, v, st) {
     const { requestId, conversationId } = task;
@@ -800,10 +833,11 @@ export function createAssistants({ store, secrets, url: defaultUrl = DEFAULT_ITM
     if (std(cred(l.userId)) && ['failed', 'rejected', 'canceled'].includes(v.state)) A.setReason(requestId, reasonOf(v.note));
     for (const r of v.approvalResults) { const a = task.approvals[r.approvalId]; if (a) store.reportApprovalResult(l.hostId, a.id, { outcome: r.outcome }); }
     const question = v.state === 'input_required' && !v.approval;
+    if (v.state === 'completed' || question) v = turnMark(requestId, v, question);
     if (v.state === 'completed' || question) {
       A.setPendingTask(conversationId, question && !isCollab(task, cred(l.userId)) ? v.remoteId : null, task.askedBy); // 되물음이면 다음 글을 같은 업무로
       keepFiles(l, task, v);
-      report(l, requestId, { status: 'completed', answer: question && !v.text ? t('assistants.question_lost') : answerOf(l, v, task) });
+      report(l, requestId, { status: 'completed', answer: (question || v.asks) && !v.text ? t('assistants.question_lost') : answerOf(l, v, task) });
     } else if (v.state === 'failed') failed(l, requestId, 'assistant_failed');
     else if (v.state === 'rejected') failed(l, requestId, 'assistant_rejected');
     else if (v.state === 'canceled') { if (st.stopRequested) report(l, requestId, { status: 'cancelled' }); else failed(l, requestId, 'assistant_canceled'); } else if (v.state === 'unknown') unknown(l, requestId, 'assistant_outcome_unknown');
@@ -882,7 +916,7 @@ export function createAssistants({ store, secrets, url: defaultUrl = DEFAULT_ITM
     // 보낼 수 없는 까닭: 열쇠가 끊겼으면 관리자에게 알리라고 한다
     notReady(hostId) { const l = A.link(String(hostId).slice(HOST_PREFIX.length)); const a = l && A.account(l.userId); return a?.state === 'revoked' && ['itmaru_key_revoked', 'itmaru_link_lost'].includes(a.error) ? a.error : 'assistant_not_ready'; },
     expected(hostId) { const l = A.link(String(hostId).slice(HOST_PREFIX.length)); const s = l?.grade?.expectedWaitSeconds; return s ? { expectedWaitSeconds: s, assistantName: l.name } : {}; },
-    tick, poke, pokeAll, available: (hostId) => available(A.link(String(hostId).slice(HOST_PREFIX.length))), isAssistantHost, startAccount, useKey, createKey, activateKey, rotateKey, finishKey, keyState, idle, baseUrl, publicOrigin,
+    joined, callNames, tick, poke, pokeAll, recheck: (requestId) => { nextReconcile.delete(requestId); poke(requestId); setImmediate(tick); }, available: (hostId) => available(A.link(String(hostId).slice(HOST_PREFIX.length))), isAssistantHost, startAccount, useKey, createKey, activateKey, rotateKey, finishKey, keyState, idle, baseUrl, publicOrigin,
     // 이 대화를 이 메신저 방에서 볼 때 붙는 정보(부르는 이름·방 종류)
     roomView(principal, conversationId) {
       const g = principal.room ? A.roomGrant(principal.room, conversationId) : null; const l = g && A.link(g.linkId);
@@ -919,7 +953,7 @@ export function createAssistants({ store, secrets, url: defaultUrl = DEFAULT_ITM
       const item = catalog(userId)?.find((x) => x.assistant === assistant);
       if (item?.status === 'unsupported') return { http: 422, code: 'assistant_unsupported' };
       if (A.links(userId).some((l) => l.assistant === assistant)) return { http: 409, code: 'assistant_exists' };
-      const n = ASSISTANTS.includes(assistant) ? names(assistant) : { name: item.name ?? assistant, callName: [normalizeCallName(item.name ?? assistant)].filter(validCallName).join(',') };
+      const n = ASSISTANTS.includes(assistant) ? names(assistant) : { name: item.name ?? assistant, callName: [normalizeCallName(item.name ?? assistant)].filter((n) => validCallName(n) && !roomWord(n)).join(',') };
       const l = A.addLink({ userId, assistant, ...n }); setSkipped(userId, skipped(userId).filter((id) => id !== assistant));
       if (!paired(userId)) await startAccount(userId);
       setImmediate(tick);
@@ -970,6 +1004,7 @@ export function createAssistants({ store, secrets, url: defaultUrl = DEFAULT_ITM
       if (b.callNames !== undefined) {
         const list = [...new Set((Array.isArray(b.callNames) ? b.callNames : []).map(normalizeCallName))];
         if (!list.length || list.length > 5 || !list.every(validCallName)) return { http: 400, code: 'bad_call_name' };
+        if (list.some((n) => roomWord(n) && !callNames(l).includes(n))) return { http: 400, code: 'call_name_reserved' };
         if (A.links(userId).some((x) => x.linkId !== linkId && callNames(x).some((n) => list.includes(n)))) return { http: 409, code: 'call_name_taken' };
         callName = list.join(',');
       }
@@ -1073,10 +1108,11 @@ export function createAssistants({ store, secrets, url: defaultUrl = DEFAULT_ITM
           const files = l && A.filesSeen(l.linkId) ? 'verified' : std(cred(userId)) && (item || l) ? 'unverified' : null;
           return { assistant: id, app: !on && ASSISTANTS.includes(id) ? starts.view(userId, id) : null, picked: !l && item?.status === 'available' && !skipped(userId).includes(id), grade, checkRequests: cred(userId) && !std(cred(userId)) ? 1 : 0, name: l?.name ?? (ASSISTANTS.includes(id) ? t(`assistants.name.${id}`) : item?.name ?? id), status: item?.status ?? (list ? 'unsupported' : 'unknown'), reason: item?.reason ?? (list && !item && std(cred(userId)) ? t('assistants.not_registered') : null),
             path: item?.path ?? l?.path ?? null, capabilities: { ...item?.capabilities, ...l?.capabilities, ...(files ? { files } : {}) }, settings: item?.settings ?? [],
-            link: l ? { linkId: l.linkId, state: l.state === 'ready' && !available(l) ? 'paused' : l.state, step: l.step, error: l.error, consentUrl: l.consentUrl, verifiedAt: l.verifiedAt, callNames: callNames(l),
+            link: l ? { linkId: l.linkId, state: l.state === 'ready' && !available(l) ? 'paused' : l.state, step: l.step, error: l.error, consentUrl: l.consentUrl, verifiedAt: l.verifiedAt, callNames: callNames(l), ...(on ? { roomWords: callNames(l).filter(roomWord) } : {}), /* 전부터 이름으로 쓰던 "모두"·"서로": 바꾸라고 알린다 */
               ...l.settings, groupNote: on && !l.settings.groupTold && A.roomsOf(l.linkId).some((g) => g.kind === 'group'), originalConversation: Boolean(l.primaryContext), remoteSettings: l.remoteSettings, conversationId: l.state === 'ready' ? A.primaryConv(l.linkId) : null, rooms: A.roomsOf(l.linkId).map((g) => { const guests = A.guests(g.roomKey, l.linkId); return { roomKey: g.roomKey, kind: g.kind, title: g.title, guests: guests.map(named(g.roomKey)), people: open && guestRoom(A, g) ? people(g.roomKey).filter((x) => !guests.includes(x)).map(named(g.roomKey)) : [] }; }) } : null };
         }),
         rooms: A.knownRooms(userId).filter((r) => r.byOwner),
+        talks: on ? A.talkPlaces(userId) : [], // 비서가 둘 이상 있는 방과 주고받는 횟수(F70)
       };
     },
     close() { closed = true; clearInterval(timer); for (const ac of streams) ac.abort(); pokeAll(); },

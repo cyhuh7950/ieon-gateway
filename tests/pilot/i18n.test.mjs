@@ -22,6 +22,10 @@ const NO_HARDCODE_SKIP = [/^src\/pilot\/web\//];
 const NO_HARDCODE_PAGES = ['src/pilot/web/app.html', 'src/pilot/web/settings.html'];
 // 허용 목록: 사람에게 보이는 화면 글이 아닌 것(파일 전체 또는 그 문자열만). 이유를 같이 적는다.
 const ALLOW = [
+  { file: 'src/pilot/bots.mjs', text: '모두', why: '방에서 알아듣는 말(F70). 봇 언어와 관계없이 둘 다 알아듣는다' },
+  { file: 'src/pilot/bots.mjs', text: '서로', why: '위와 같음' },
+  { file: 'src/pilot/assistants.mjs', text: '(끝|질문|end|question)', why: '비서가 답 끝에 적는 표시를 찾는 정규식(F70)' },
+  { file: 'src/pilot/assistants.mjs', text: '질문|question', why: '위와 같음' },
   { file: 'src/i18n/format.mjs', why: '한국어 조사 표(채우기 함수)' },
   { file: 'src/pilot/codex-resume-once.mjs', why: '첫 실증 시험 도구(시험 질문)' },
   { file: 'src/pilot/shared-server-turn-once.mjs', why: '첫 실증 시험 도구(시험 질문)' },

@@ -166,6 +166,8 @@
   "errors.assistant_context_gone": "The assistant no longer has this conversation, so this wasn't sent. Send it again to start a new one.",
   "errors.call_name_taken": "Another assistant uses that name.",
   "errors.bad_call_name": "Up to 5 names, each up to 20 letters or digits.",
+  "errors.call_name_reserved": "\"everyone\" and \"each other\" are used to call several assistants in a room, so they can't be used as a name.",
+  "errors.room_call_busy": "The assistants are still talking to each other. Ask again when they finish, or send \"stop\".",
   "errors.bad_settings": "That setting value isn't valid.",
   "errors.unknown_room": "Can't find this room. Send the bot a message there, then try again.",
   "errors.bad_url": "Only https addresses can be used.",

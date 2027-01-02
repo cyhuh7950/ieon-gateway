@@ -208,9 +208,17 @@ export function createBotRunner(opts) {
   }
   // PA: 기다리는 동안 메신저가 꺼졌던 비서의 답(20초마다)
   async function deliverAssistants() {
-    let n = 0;
-    for (const e of running.values()) n += await e.bridge.deliverAssistants().catch(() => 0);
-    return n;
+    return (await Promise.all([...running.values()].map((e) => e.bridge.deliverAssistants().catch(() => 0)))).reduce((a, b) => a + b, 0);
   }
-  return { sync: syncOnce, watch, deliverScheduled, deliverAssistants, running, stopAll: () => [...running.keys()].forEach(stop), roomStore };
+  // F70: 방에서 여럿을 부른 일의 답이 생기면 서버가 깨운다. 그 길이 없는 예전 서버면 20초마다 보는 길만 쓴다
+  async function watchOuts(signal) {
+    let rev = null;
+    while (!signal?.aborted) {
+      const r = await opts.api({ method: 'GET', path: `/v1/messenger/outs?rev=${rev ?? ''}` }).catch(() => null);
+      if (signal?.aborted || r?.status === 404) return;
+      if (r?.status !== 200) { await new Promise((ok) => setTimeout(ok, opts.watchRetryMs ?? 1000)); continue; }
+      if (r.body.rev !== rev) { rev = r.body.rev; await deliverAssistants(); }
+    }
+  }
+  return { sync: syncOnce, watch, watchOuts, deliverScheduled, deliverAssistants, running, stopAll: () => [...running.keys()].forEach(stop), roomStore };
 }

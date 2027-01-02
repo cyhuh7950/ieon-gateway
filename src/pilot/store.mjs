@@ -5,7 +5,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { STATUS, RELEASING, EngineError, STOP_UNSUPPORTED } from './contracts.mjs';
 import { canAccess, isGuest, sessionKey } from './guard.mjs';
 import { NEW_ENGINES, SESSION_STATES, resolveProfile, validateName, workspacePath, appAllowed } from './new-sessions.mjs';
-import { PLATFORMS, DEFAULT_BOT, validBotId, validCallName, normalizeCallName, botAppId, BOT_SCOPES } from './bots.mjs';
+import { PLATFORMS, DEFAULT_BOT, validBotId, validCallName, roomWord, normalizeCallName, botAppId, BOT_SCOPES } from './bots.mjs';
 import { createAssistantStore, ASSISTANT_ENGINE } from './assistant-store.mjs';
 import { featureOf } from './assistant-access.mjs';
 
@@ -282,7 +282,7 @@ export function openStore(path) {
     if (row.status === STATUS.unknown) return true;
     const task = [STATUS.dispatching, STATUS.running].includes(row.status) && assistants.task(row.request_id);
     if (!task) return false;
-    const gathering = task.participants.length && !task.remoteId && !task.sent?.text; // 맡은 비서에게는 아직 보내지 않음 → 그냥 멈출 수 있다
+    const gathering = !task.remoteId && (task.sent?.busy || (task.participants.length && !task.sent?.text)); // 맡은 비서에게는 아직 보내지 않음 → 그냥 멈출 수 있다
     return task.cancelRefused || (!gathering && featureOf(assistants.link(task.linkId), 'cancel') === 'unsupported');
   }
   const filesOf = (requestId) => { const files = assistants.files(requestId); const sent = assistants.uploads(requestId).filter((x) => !x.alone).map((x) => x.name); return { ...(files.length ? { files } : {}), ...(sent.length ? { attached: sent } : {}) }; }; // 비서가 만든 파일(주소 없이)
@@ -539,6 +539,8 @@ export function openStore(path) {
       abandon(row, 'stopped_waiting', { drop: true });
       return { http: 200, status: STATUS.abandoned };
     },
+    // 방에서 여럿을 부른 일(F70)의 결과를 비서 쪽도 모른다고 끝냄: 대화를 다시 연다(다시 보내지 않는다)
+    closeUnknown(requestId, { drop = true, code } = {}) { const row = request(requestId); if (row?.status === STATUS.unknown) abandon(row, code ?? row.error_code, { drop }); },
     // 보낸 지 너무 오래된 비서 의뢰를 닫는다. 방에는 전달 장부로 한 번 알린다
     expireWaits(before) { const ids = assistants.overdue(before); for (const id of ids) abandon(request(id), 'assistant_wait_expired', { drop: false }); return ids; },
     // RC5: "사람이 직접 할 일" 규칙. kinds: command·file·permissions 중 고른 것(그 종류는 전부 넘김), patterns: 명령에 이 글자가 들어 있으면 넘김.
@@ -876,6 +878,7 @@ export function openStore(path) {
       for (const r of rows) db.prepare('UPDATE schedules SET notified_request_id = ? WHERE schedule_id = ?').run(r.last_request_id, r.schedule_id);
       return rows.map((r) => ({ conversationId: r.conversation_id, kind: r.kind, spec: JSON.parse(r.spec), tz: r.tz, requestId: r.last_request_id, status: r.status, answer: r.answer ?? null, errorCode: r.error_code ?? null }));
     },
+    scheduled: (requestId) => Boolean(db.prepare('SELECT 1 FROM schedules WHERE last_request_id = ?').get(requestId)),
     requestStatus(requestId) { return db.prepare('SELECT status FROM requests WHERE request_id = ?').get(requestId)?.status ?? null; },
     // WS1-a: 붙인 작업 공간 표시(없으면 null)·기록
     workspaceView(conversationId) { const r = db.prepare('SELECT view FROM workspace_views WHERE conversation_id = ?').get(conversationId); try { return r ? JSON.parse(r.view) : null; } catch { return null; } },
@@ -1199,6 +1202,8 @@ export function openStore(path) {
       const calls = Array.isArray(b.callNames) ? b.callNames.map((c) => String(c).trim()).filter(Boolean) : [];
       if (calls.some((c) => !validCallName(c))) return { http: 400, code: 'bad_call_name' };
       const norm = calls.map(normalizeCallName);
+      const had = (this.bot(b.platform, b.botId)?.callNames ?? []).map(normalizeCallName); // 이미 쓰던 이름은 그대로 저장된다
+      if (norm.some((n) => roomWord(n) && !had.includes(n))) return { http: 400, code: 'call_name_reserved' };
       if (new Set(norm).size !== norm.length) return { http: 400, code: 'duplicate_call_name' };
       // 같은 메신저의 다른 봇과 부르는 이름이 겹치면 어느 봇을 부른 것인지 알 수 없다.
       for (const other of db.prepare('SELECT bot_id, call_names FROM bots WHERE platform = ? AND bot_id != ?').all(b.platform, b.botId)) {

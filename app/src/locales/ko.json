@@ -166,6 +166,8 @@
   "errors.assistant_context_gone": "비서 쪽에 이어 가던 대화가 없어 보내지 않았어요. 다시 보내면 새 대화로 시작해요.",
   "errors.call_name_taken": "다른 비서가 쓰는 이름이에요.",
   "errors.bad_call_name": "부르는 이름은 한글·영문·숫자 20자까지, 5개까지예요.",
+  "errors.call_name_reserved": "\"모두\"와 \"서로\"는 방에서 여럿을 부를 때 쓰는 말이라 이름으로 쓸 수 없어요.",
+  "errors.room_call_busy": "비서끼리 아직 주고받고 있어요. 끝난 뒤에 시키거나 \"그만\"이라고 보내 주세요.",
   "errors.bad_settings": "설정 값이 맞지 않아요.",
   "errors.unknown_room": "이 방을 찾을 수 없어요. 그 방에서 봇에게 글을 한 번 보낸 뒤 다시 하세요.",
   "errors.bad_url": "https로 시작하는 주소만 쓸 수 있어요.",
