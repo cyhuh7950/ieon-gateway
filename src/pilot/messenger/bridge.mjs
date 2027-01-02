@@ -52,6 +52,8 @@ export function createBridge(opts) {
   // M3: 한 메시지를 처리하는 동안(그 안의 비동기 호출까지) 서버 요청에 보낸 사람(x-ieon-sender)을 붙인다 — 서버가 연결된 가입자의 대화만 보여 줌
   const rawApi = opts.api;
   opts = { ...opts, api: (req) => { const s = senderCtx.getStore(); return rawApi(s ? { ...req, headers: { ...(req.headers ?? {}), 'x-ieon-sender': s.sender, 'x-ieon-room': encodeURIComponent(s.room) } } : req); } }; // PA: 어느 방에서 온 요청인지도(개인비서는 더한 방에서만 보임)
+  // 방 번호가 바뀐 방(텔레그램의 작은 그룹 → 큰 그룹): 옛 방 → 새 방. 옮기는 사이의 요청이 옛 번호로 가도 서버가 새 방으로 읽는다
+  const movedRooms = new Map(); const roomNow = (k) => movedRooms.get(k) ?? k;
   // 봇 언어(I18N-b에서 봇마다 고름). 없으면 서버 기본 언어
   const t = botT(opts.lang);
   // 서버가 글과 키를 같이 보낸 이름표는 봇 언어로 다시 바꾼다(키가 없으면 글 그대로)
@@ -68,12 +70,13 @@ export function createBridge(opts) {
   if (!roomStore) {
     const loaded = migrateRooms(existsSync(opts.roomsPath) ? JSON.parse(readFileSync(opts.roomsPath, 'utf8')) : {});
     const raw = existsSync(opts.roomsPath) ? JSON.parse(readFileSync(opts.roomsPath, 'utf8')) : {};
-    roomStore = { rooms: loaded.data.rooms, routes: raw?._v === 2 && raw.routes ? raw.routes : {}, save: () => writeFileSync(opts.roomsPath, JSON.stringify({ _v: 2, rooms: roomStore.rooms, ...(Object.keys(roomStore.routes ?? {}).length ? { routes: roomStore.routes } : {}) }, null, 2)) };
+    roomStore = { rooms: loaded.data.rooms, routes: raw?._v === 2 && raw.routes ? raw.routes : {}, moves: raw?._v === 2 && raw.moves ? raw.moves : {}, save: () => writeFileSync(opts.roomsPath, JSON.stringify({ _v: 2, rooms: roomStore.rooms, ...(Object.keys(roomStore.routes ?? {}).length ? { routes: roomStore.routes } : {}), ...(Object.keys(roomStore.moves ?? {}).length ? { moves: roomStore.moves } : {}) }, null, 2)) };
     if (loaded.changed && existsSync(opts.roomsPath)) roomStore.save();
   }
   const rooms = roomStore.rooms;
   if (!roomStore.routes) roomStore.routes = {};
   const routes = roomStore.routes;
+  const moves = roomStore.moves ??= {}; // 새 방 → 옛 방: 아직 서버에 옮기지 못한 것. 파일에 남겨 다시 켠 뒤에도 이어서 옮긴다
   const saveRooms = () => roomStore.save();
   const allowed = opts.isAllowed ?? ((m) => (opts.allowedUsers?.[m.platform] ?? []).map(String).includes(String(m.userId)));
   // W2: 승인(허용·거부)은 주인만 — 봇마다 더한 사람(extraUsers)이 아니라 공통 허용 사용자(사용자 본인)
@@ -82,7 +85,7 @@ export function createBridge(opts) {
   const EXEC = new Set(['completed', 'failed', 'unknown']);
   // 서버가 예전 버전이라 카드에 번호가 없을 때만 쓰는 대비용 번호(대화방 → [{ n, approvalId }], 이 프로그램 메모리)
   const roomApprovals = new Map();
-  const roomKey = (m) => `${m.platform}:${m.botId ?? opts.botId ?? DEFAULT_BOT}:${m.chatId}${m.threadKey ? `:${m.threadKey}` : ''}`;
+  const roomKey = (m) => `${roomNow(`${m.platform}:${m.botId ?? opts.botId ?? DEFAULT_BOT}:${m.chatId}`)}${m.threadKey ? `:${m.threadKey}` : ''}`;
   const channelKey = (m) => roomKey({ ...m, threadKey: undefined });
   // 슬랙 스레드는 자기 연결이 있으면 그것, 없으면 채널 연결을 따른다(전에는 스레드를 나누지 않아 모두 채널 연결이었음 — 그 동작 보존).
   // 텔레그램 주제(topic)는 전부터 따로였고 채널 연결을 따르지 않는다.
@@ -254,7 +257,7 @@ export function createBridge(opts) {
   }
   const lastSend = new Map(); // 대화방 → 마지막으로 쓴 send(예약 답·늦은 답을 그 방에 보내기 위해)
   // 이번에 받은 메시지의 send가 없으면(메신저를 다시 켬) 저장한 보낼 곳으로 먼저 보낸다 — 메신저가 지원할 때만(카카오는 받은 메시지에만 답할 수 있음)
-  const pushTo = (k) => { const file = opts.pushFile?.(); return Object.assign((x) => opts.push(routes[k], x), file ? { file: Object.assign((f) => file(routes[k], f), { max: file.max }) } : {}); };
+  const pushTo = (k) => { const file = opts.pushFile?.(); const to = () => routes[roomNow(k)]; /* 보내는 사이에 방 번호가 바뀔 수 있다 */ return Object.assign((x) => opts.push(to(), x), file ? { file: Object.assign((f) => file(to(), f), { max: file.max }) } : {}); };
   const senderFor = (k) => lastSend.get(k) ?? (routes[k] && opts.push && (opts.canPush?.() ?? true) && !k.startsWith('kakao:') ? pushTo(k) : null);
   const byName = (all, name) => all.find((c) => c.newSession?.name === name);
   const nsFail = (r) => errText(t, r.body?.error, { ns: true, fallback: 'messenger.fail.ns' });
@@ -383,11 +386,35 @@ export function createBridge(opts) {
   };
   const info = () => opts.botInfo?.() ?? {};
 
+  // 방 번호가 바뀌면 그 방의 연결·비서·허락·보낼 곳을 그대로 옮긴다. 서버에 닿지 않으면 적어 두고 그 방의 다음 글이나 늦은 답을 볼 때 다시 한다
+  const running = new Map();
+  function moveRoom({ platform, from, to }) {
+    const a = channelKey({ platform, chatId: from }); const b = channelKey({ platform, chatId: to });
+    if (a === b) return Promise.resolve(true);
+    if (moves[b] !== a) { moves[b] = a; saveRooms(); }
+    return runMove(b);
+  }
+  function runMove(to) { if (!running.has(to)) running.set(to, tryMove(to, moves[to]).finally(() => running.delete(to))); return running.get(to); }
+  async function tryMove(to, from) {
+    const platform = to.split(':')[0]; const chatId = to.split(':').slice(2).join(':');
+    const r = await rawApi({ method: 'POST', path: '/v1/assistant-rooms/moved', body: { from }, headers: { 'x-ieon-room': encodeURIComponent(to) } }).catch(() => null);
+    const refused = [400, 403, 404].includes(r?.status);
+    if (r?.status !== 200 && !refused) { log({ platform, event: 'room_move_failed', status: r?.status ?? 0 }); return false; }
+    delete moves[to];
+    if (refused) { saveRooms(); log({ platform, event: 'room_move_refused' }); return true; } // 옮길 수 없는 방. 다시 해도 같으므로 그만둔다
+    const next = (k) => (k === from || k.startsWith(`${from}:`) ? to + k.slice(from.length) : null);
+    for (const o of [rooms, routes]) for (const k of Object.keys(o)) { const n = next(k); if (!n) continue; o[n] ??= o === routes ? { ...o[k], chatId } : o[k]; delete o[k]; }
+    for (const o of [lastAnswer, lastSend, roomApprovals]) for (const k of [...o.keys()]) { const n = next(k); if (!n) continue; if (!o.has(n)) o.set(n, o.get(k)); o.delete(k); }
+    movedRooms.set(from, to); roomSeen.clear(); saveRooms();
+    log({ platform, event: 'room_moved' }); return true;
+  }
+
   // m: { platform, botId?, userId, chatId, threadKey?, text, isGroup?, called?, forOther? }, send(text) → Promise
   function handle(m, send) { return m?.userId !== undefined && m?.userId !== null ? senderCtx.run({ sender: String(m.userId), room: channelKey(m) }, () => handleIn(m, send)) : handleIn(m, send); }
   async function handleIn(m, send) {
     if (m.forOther) return; // /명령@다른 봇
     if (seenBefore(m)) return log({ platform: m.platform, event: 'duplicate' }); // 같은 원본 메시지가 다시 옴
+    if (moves[channelKey(m)] && !await runMove(channelKey(m))) return; // 옮기기 전에는 새 방으로 다루지 않는다: 비서가 새 대화로 저절로 더해지거나 사람이 뺀 기록을 놓치지 않게
     const bot = info();
     // 부르는 이름이 없으면 봇 ID로 부를 수 있다.
     const call = stripCallName(m.text, bot.callNames?.length ? bot.callNames : [m.botId ?? opts.botId ?? DEFAULT_BOT], t('messenger.call_suffixes'));
@@ -416,7 +443,7 @@ export function createBridge(opts) {
     const hidden = await hiddenAssistants(m, await visible());
     if (hidden ? notForSender(m, text, m.called || call.called, await load(), hidden) : m.isGroup) return;
     lastSend.set(roomKey(m), send);
-    { const k = roomKey(m); const addr = { chatId: String(m.chatId), ...(m.threadKey ? { threadKey: String(m.threadKey) } : {}), ...(routes[k]?.grants ? { grants: routes[k].grants } : {}), ...(routes[k]?.prev ? { prev: routes[k].prev } : {}) };
+    { const k = roomKey(m); const addr = { chatId: channelKey(m).split(':').slice(2).join(':'), ...(m.threadKey ? { threadKey: String(m.threadKey) } : {}), ...(routes[k]?.grants ? { grants: routes[k].grants } : {}), ...(routes[k]?.prev ? { prev: routes[k].prev } : {}) };
       if (JSON.stringify(routes[k]) !== JSON.stringify(addr)) { routes[k] = addr; saveRooms(); } }
     const bound = m.isGroup && (Boolean(roomConv(m)) || text.startsWith('/')); // 이미 다른 대화와 쓰는 단체방의 글과 명령으로는 비서를 저절로 더하지 않는다
     const room = await reportRoom(m, bound ? '' : text, !bound && m.isGroup && Boolean(m.called || call.called));
@@ -612,10 +639,12 @@ export function createBridge(opts) {
       const text = n.status === 'completed' ? t('messenger.sched.completed', { head, answer: n.answer ?? t('messenger.no_answer_kept') })
         : ['unknown', 'cancelled', 'abandoned', 'approval_required'].includes(n.status) ? t(`messenger.sched.${n.status}`, { head })
         : t('messenger.sched.failed', { head, err: ERR(n.errorCode, 'messenger.fail.run') });
+      const done = new Set(); // 보내다 번호가 바뀐 방이 목록에 새 번호로 또 있어도 한 번만
       for (const [k, v] of Object.entries(rooms)) {
-        const send = v === n.conversationId && senderFor(k);
+        const send = v === n.conversationId && !done.has(roomNow(k)) && senderFor(roomNow(k));
         if (!send) continue;
         for (const part of splitText(text, MAX_CHUNK[k.split(':')[0]] ?? 1900)) await send(part).catch(() => {});
+        done.add(roomNow(k));
         sent += 1;
       }
     }
@@ -624,11 +653,12 @@ export function createBridge(opts) {
 
   // PA: 기다리던 메신저가 없는 동안(다시 켬·오래 걸림·잇마루 끊김) 끝난 비서의 답을 그 방에 보낸다. 받은 글에만 답할 수 있는 메신저(카카오)는 /last로.
   async function deliverAssistants() {
+    const mine = `${opts.platform ?? 'telegram'}:${opts.botId ?? DEFAULT_BOT}:`; for (const to of Object.keys(moves)) if (to.startsWith(mine)) await runMove(to);
     if (!opts.push || !(opts.canPush?.() ?? true)) return 0;
     const r = await opts.api({ method: 'GET', path: `/v1/assistant-deliveries?lease=${opts.leaseMs ?? 60_000}` }).catch(() => null);
     if (r?.status !== 200) return 0;
     let n = 0;
-    const routeOf = (d) => (routes[d.roomKey] ? d.roomKey : Object.keys(routes).find((x) => x.startsWith(`${d.roomKey}:`)));
+    const routeOf = (d) => { const at = roomNow(d.roomKey); return routes[at] ? at : Object.keys(routes).find((x) => x.startsWith(`${at}:`)); };
     for (const d of r.body.notices ?? []) { const k = routeOf(d); const send = k && senderFor(k); if (send) await noticeOnce(d.requestId, d.names, send); }
     for (const d of r.body.deliveries) {
       const k = routeOf(d);
@@ -643,7 +673,7 @@ export function createBridge(opts) {
     return n;
   }
 
-  return { handle, forgetSeen: () => roomSeen.clear(), roomKey, deliverScheduled, deliverAssistants, allowed };
+  return { handle, moveRoom, forgetSeen: () => roomSeen.clear(), roomKey, deliverScheduled, deliverAssistants, allowed };
 }
 
 // 이어온 서버 API 호출기. 토큰은 파일에서 읽고 출력하지 않는다.

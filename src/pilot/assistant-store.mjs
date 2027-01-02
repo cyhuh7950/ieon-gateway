@@ -99,7 +99,15 @@ export function createAssistantStore(db, { tx }) {
     return d?.room_key.startsWith(prefix) ? S.roomGrant(d.room_key, d.conversation_id) : null;
   };
   const primaryConv = (linkId) => `a_${linkId}`;
-  const groupConv = (l, roomKey) => `a_${l.linkId}_g${createHash('sha256').update(roomKey).digest('hex').slice(0, 8)}`;
+  // 메신저가 번호를 바꾼 방(옛 방 → 새 방). 옛 번호로 온 요청도 새 방으로 읽고, 새 번호로 시작한 대화가 없으면 옛 방의 대화를 쓴다(비서를 뺐다 다시 더해도 같은 대화)
+  const MOVED = 'messenger.moved'; const movedRooms = new Map();
+  try { for (const [a, b] of Object.entries(JSON.parse(db.prepare('SELECT value FROM settings WHERE key = ?').get(MOVED)?.value ?? '{}'))) movedRooms.set(a, b); } catch { /* 옮긴 방이 없다 */ }
+  const saveMoved = (all) => db.prepare('INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at').run(MOVED, JSON.stringify(Object.fromEntries(all)), now());
+  const groupId = (l, roomKey) => `a_${l.linkId}_g${createHash('sha256').update(roomKey).digest('hex').slice(0, 8)}`;
+  const groupConv = (l, roomKey) => {
+    const own = groupId(l, roomKey); const from = [...movedRooms].find(([, to]) => to === roomKey)?.[0];
+    return !from || db.prepare('SELECT 1 FROM assistant_convs WHERE conversation_id = ?').get(own) ? own : groupId(l, from);
+  };
   const ofLink = 'conversation_id IN (SELECT conversation_id FROM assistant_convs WHERE link_id = ?)';
 
   const seenView = (r) => ({ roomKey: r.room_key, platform: r.platform, botId: r.bot_id, kind: r.kind, title: r.title, byOwner: r.by_owner === 1, lastAt: r.last_at });
@@ -237,6 +245,23 @@ export function createAssistantStore(db, { tx }) {
           ON CONFLICT (room_key, link_id) DO UPDATE SET conversation_id = excluded.conversation_id`).run(room.roomKey, l.linkId, id, room.kind, room.title ?? null, randomUUID().slice(0, 8), now());
         return S.roomsOf(l.linkId).find((r) => r.roomKey === room.roomKey);
       });
+    },
+    roomNow: (roomKey) => movedRooms.get(roomKey) ?? roomKey,
+    // 메신저가 방 번호를 바꿈: 비서·더 허용한 사람·뺀 기록·보낼 답을 새 번호로 옮긴다. 새 방에서 이미 쓰고 있거나 뺀 비서는 그것을 따르고, 옛 방의 허락을 얹지 않는다
+    moveRoom(from, to) {
+      if (movedRooms.has(from) || movedRooms.has(to) || from === to) return false;
+      for (const l of S.roomLinks(from)) if (S.roomOff(l.userId, to, l.assistant)) S.removeRoom(l.linkId, from);
+      tx(() => {
+        for (const l of S.roomLinks(to)) db.prepare('DELETE FROM assistant_guests WHERE room_key = ? AND link_id = ?').run(from, l.linkId);
+        db.prepare('UPDATE messenger_rooms SET by_owner = 1 WHERE room_key = ? AND user_id IN (SELECT user_id FROM messenger_rooms WHERE room_key = ? AND by_owner = 1)').run(to, from);
+        for (const x of ['assistant_rooms', 'messenger_rooms', 'assistant_guests', 'assistant_room_people', 'assistant_room_offs', 'assistant_deliveries']) {
+          db.prepare(`UPDATE OR IGNORE ${x} SET room_key = ? WHERE room_key = ?`).run(to, from); db.prepare(`DELETE FROM ${x} WHERE room_key = ?`).run(from);
+        }
+        db.prepare("UPDATE assistant_uploads SET sender = replace(sender, '|' || ? || '|', '|' || ? || '|') WHERE request_id IS NULL AND instr(sender, '|' || ? || '|')").run(from, to, from); // 올려 두고 아직 맡기지 않은 파일
+        saveMoved([...movedRooms, [from, to]]);
+      });
+      movedRooms.set(from, to); // 저장이 끝난 뒤에만 옮긴 것으로 친다
+      return true;
     },
     // 나만 있는 방인가. 1:1이라고 분명히 아는 방만 그렇다(모르거나 한 번이라도 단체방으로 본 방은 아니다)
     privateRoom(roomKey) {

@@ -43,10 +43,10 @@ export async function world(t, { fake: fakeOpts, timing, members = [], config: m
     status: (requestId, want) => until(async () => { const r = (await w.web('GET', `/v1/requests/${requestId}`)).body; return r.status === want && r; }),
     ask: async (conv, question) => { const id = await w.send(conv, question); return until(async () => { const r = (await w.web('GET', `/v1/requests/${id}`)).body; return ['completed', 'failed', 'cancelled', 'unknown'].includes(r.status) && r; }); },
     // 메신저 봇 하나: 실제 브리지를 실제 서버 API에 붙인다. 보낸 글은 out[방]에 쌓인다.
-    bot(platform = 'telegram', { owners = ['1'], allowed = owners, botId = 'default', canPush = true, waitMs = 5000, pollMs = 15, roomStore = { rooms: {}, routes: {}, save() {} }, info = {}, intercept = null, files = false, fileMax = 50 * 1024 * 1024 } = {}) {
+    bot(platform = 'telegram', { owners = ['1'], allowed = owners, botId = 'default', canPush = true, waitMs = 5000, pollMs = 15, roomStore = { rooms: {}, routes: {}, save() {} }, info = {}, intercept = null, onPush = null, files = false, fileMax = 50 * 1024 * 1024 } = {}) {
       const out = []; const got = []; const fileFails = []; let n = 0; const fails = [];
       if (owners.length) app.store.setSetting('messenger_owners', { ...(app.store.getSetting('messenger_owners')?.value ?? {}), [platform]: owners }); // 숫자로 주인 등록한 사람
-      const push = async (chat, text) => { if (fails.length) { const e = fails.shift(); if (e) throw e; } out.push({ chat: String(chat), text }); };
+      const push = async (to, text) => { const chat = await onPush?.(String(to)) ?? to; if (fails.length) { const e = fails.shift(); if (e) throw e; } out.push({ chat: String(chat), text }); };
       const fileTo = async (chat, x) => { const e = fileFails.shift(); if (e && !e.after) throw e; got.push({ chat: String(chat), name: x.name, type: x.type, text: Buffer.from(x.bytes).toString(), bytes: Buffer.from(x.bytes) }); if (e) throw e; };
       const tokenFile = join(dir, 'msg-token'); writeFileSync(tokenFile, 'msg');
       const bridge = createBridge({ api: async ({ method, path, body, bytes, headers = {}, raw }) => intercept?.(path, body) ?? (raw || bytes ? serverApi(base, tokenFile, `${platform}:${botId}`)({ method, path, bytes, headers, raw }) : null) ?? call('msg', method, path, body, { 'x-ieon-bot': `${platform}:${botId}`, ...headers }), botId, roomStore, pollMs, slowPollMs: 15, waitMs, deliverRetryMs: 5, seenMs: 0, leaseMs: 100,
