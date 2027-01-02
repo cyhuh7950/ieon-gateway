@@ -9,6 +9,10 @@ export function validBotId(id) {
   return typeof id === 'string' && /^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])$/.test(id);
 }
 
+// 방에서 쓰는 말(F70): 글 맨 앞의 "모두, …"와 부른 이름 뒤의 "서로". 봇 언어와 관계없이 둘 다 알아듣는다. 새 이름으로는 쓸 수 없다
+export const ROOM_WORDS = Object.freeze({ all: ['모두', 'everyone'], each: ['서로', 'each other'] });
+export const roomWord = (name) => [...ROOM_WORDS.all, ...ROOM_WORDS.each].map(normalizeCallName).includes(normalizeCallName(name));
+
 // 부르는 이름: 한글·영문·숫자 1~20자, 명령어와 같은 말은 불가. 비교는 대소문자·공백 무시.
 export const normalizeCallName = (s) => String(s ?? '').replace(/\s+/g, '').toLowerCase();
 export function validCallName(name) {

@@ -10,13 +10,14 @@ import { createHash, timingSafeEqual, randomBytes, randomInt } from 'node:crypto
 import { fileURLToPath } from 'node:url';
 import { openStore } from './store.mjs';
 import { loadNewSessionsConfig, removeWorkspace } from './new-sessions.mjs';
-import { botAppId, botApps, tokenEnvNames } from './bots.mjs';
+import { botAppId, botApps, roomWord, tokenEnvNames } from './bots.mjs';
 import { createAssistants, isAssistant } from './assistants.mjs';
 import { createHandover } from './assistant-handover.mjs';
 import { createAssistantAccess } from './assistant-access.mjs';
 import { fileName } from './itmaru-client.mjs';
 import { UPLOAD, typeOf } from './upload-types.mjs';
 import { createAssistantRoutes, roomOf } from './assistants-http.mjs';
+import { createRoomCalls } from './assistant-calls.mjs';
 import { INTRO_PATH, LINK_PAGE, introduction } from './assistant-link.mjs';
 import { createAssistantSecrets } from './assistant-secrets.mjs';
 import { isAssistantHost } from './assistant-store.mjs';
@@ -219,7 +220,7 @@ export function createApp(config) {
     return { get rev() { return rev; }, get closed() { return closed; }, changed() { rev += 1; wake(); }, close() { closed = true; wake(); },
       // 지금 번호와 같으면 바뀔 때까지 붙든다(중간 장비가 끊지 않게 25초마다 같은 번호로 답하고 다시 건다)
       wait: (seen, res) => (closed || String(rev) !== seen ? null : new Promise((ok) => { const done = () => { clearTimeout(timer); waiting.delete(done); ok(); }; const timer = setTimeout(done, 25_000); waiting.add(done); res.once('close', done); })) }; };
-  const botsSignal = signalOf(); const statusSignal = signalOf(); // 웹에서 바꿈 → 메신저 / 메신저의 연결 상태 → 화면
+  const botsSignal = signalOf(); const statusSignal = signalOf(); const outsSignal = signalOf(); // 웹에서 바꿈 → 메신저 / 메신저의 연결 상태 → 화면 / 방에 보낼 비서의 답이 생김 → 메신저
   const BOT_CHANGE = /^\/v1\/(?:admin\/(?:bots|roles|secrets|denied|settings|messenger)(?:\/|$)|assistants\/(?:owner|bot)$)/;
   const claims = new Map(); // "<메신저>:<봇ID>" → { code, expMs, tries, state: waiting|claimed|locked, name }
   // M3: 가입자의 메신저 연결 숫자(6자리·10분·한 번). 숫자 → { userId, expMs }. 틀린 시도는 메신저 계정마다 5번이면 15분 잠김
@@ -610,7 +611,36 @@ export function createApp(config) {
   };
   const scheduleTimer = config.schedulesOff ? null : setInterval(() => { try { runSchedules(); } catch (e) { process.stderr.write(JSON.stringify({ ch: 'server', event: 'schedule_error', error: String(e?.message ?? e).slice(0, 80) }) + '\n'); } }, config.scheduleTickMs ?? 30_000);
   scheduleTimer?.unref?.();
-  const assistantRoutes = createAssistantRoutes({ assistants, access: assistantAccess, store, json, readJson });
+  // 비서에게 보낼 파일 하나 받기. 여럿을 부른 글의 파일은 아직 어느 비서의 것도 아니다('room', 비서마다 나눌 때 그 비서가 받는지 본다)
+  const ROOM_FILES = {};
+  const takeFile = async (req, res, principal, conversationId, conv = ROOM_FILES) => {
+    // 거절할 때도 남은 본문을 흘려보낸 뒤 답한다(올리는 도중에 끊으면 까닭이 전해지지 않는다). 너무 길면 끊는다
+    let read = 0; const no = async (status, error) => { try { for await (const c of req.iterator({ destroyOnReturn: false })) { read += c.length; if (read > UPLOAD.bytes * 4) break; } } catch { return undefined; } res.setHeader('connection', 'close'); return json(res, status, { error }); };
+    if (!conv || hubModeOn()) return no(conv ? 409 : 404, conv ? 'hub_mode' : 'not_found');
+    let name; try { name = fileName(decodeURIComponent(String(req.headers['x-ieon-file'] ?? ''))); } catch { return no(400, 'bad_request'); }
+    if (!req.headers['x-ieon-file']) return no(400, 'bad_request');
+    const type = typeOf(name, req.headers['content-type']);
+    const why = conv === ROOM_FILES ? null : isAssistant(conv) ? assistants.refusesFiles(conv.hostId, [type]) : 'files_not_here'; if (why) return no(415, why);
+    if (Number(req.headers['content-length']) > UPLOAD.bytes) return no(413, 'assistant_files_big');
+    const chunks = []; let size = 0; for await (const c of req.iterator({ destroyOnReturn: false })) { size += c.length; if (size > UPLOAD.bytes) break; chunks.push(c); }
+    if (size > UPLOAD.bytes) return no(413, 'assistant_files_big');
+    if (!size) return no(400, 'file_empty');
+    return json(res, 201, store.assistants.addUpload({ conversationId, sender: uploaderOf(principal), name, type, bytes: Buffer.concat(chunks), max: UPLOAD }));
+  };
+  // F70 방에서 여럿 부르기와 서로 주고받기. 서버가 만드는 차례도 그 봇에 시킨 사람이 쓴 글과 같은 길로 접수한다
+  const roomPrincipal = (userId, roomKey, sender) => {
+    const [platform, botId] = roomKey.split(':'); const bot = store.bot(platform, botId); if (!bot?.enabled) return null;
+    const linked = store.linkedUser(platform, sender); if (linked && store.user(linked)?.status !== 'approved') return null;
+    const p = { userId: linked ?? (config.users ?? []).find((u) => u.appId === 'app_messenger')?.userId ?? adminUserId, ...(linked ? { appId: 'app_web', viaMessenger: true } : botApps(bot)), bot: { platform, botId }, room: roomKey, sender };
+    p.assistantRole = (binding) => assistantAccess.role(p, binding);
+    return p.userId === userId && assistantAccess.stillOwner(p) ? p : null;
+  };
+  const roomCalls = createRoomCalls({ store, joined: assistants.joined, callNames: assistants.callNames, seen: assistants.forRoom, principalOf: roomPrincipal, ask: askConversation, uploaderOf, botOn: (roomKey) => { const [platform, botId] = roomKey.split(':'); return store.bot(platform, botId)?.enabled === true; }, timing: config.roomCallTiming,
+    conversationOf: (p, id) => store.conversations(p).find((c) => c.conversationId === id) ?? null, wake: () => outsSignal.changed(), log: adminLog,
+    recheck: (requestId) => assistants.recheck(requestId), stopped: (conversationId, requestId, status) => { assistants.poke(requestId); notify(conversationId, { type: 'request', requestId, status }); } });
+  events.on('e', (e) => { if (e.type === 'request') try { roomCalls.changed(e.requestId); } catch (x) { adminLog({ event: 'assistant_error', error: String(x?.message ?? x).slice(0, 80) }); } });
+  setImmediate(() => { try { roomCalls.sweep(); } catch (x) { adminLog({ event: 'assistant_error', error: String(x?.message ?? x).slice(0, 80) }); } }); // 다시 켠 뒤 이어 가기
+  const assistantRoutes = createAssistantRoutes({ assistants, calls: roomCalls, takeFile, access: assistantAccess, store, json, readJson });
   const server = createServer(async (req, res) => {
     try {
       const url = new URL(req.url, 'http://127.0.0.1');
@@ -1001,7 +1031,7 @@ export function createApp(config) {
           if (url.searchParams.has('after')) { await statusSignal.wait(url.searchParams.get('after'), res); if (res.destroyed) return; if (statusSignal.closed) res.setHeader('connection', 'close'); }
           return json(res, 200, { statusRev: statusSignal.rev, bots: store.listBots().map((b) => ({ ...b, appId: botAppId(b.platform, b.botId),
             sessions: store.botSessions(b.platform, b.botId), envNames: tokenEnvNames(b.platform, b.botId),
-            status: botStatus.get(`${b.platform}:${b.botId}`) ?? null, me: assistantAccess.botAccounts(b.platform, b.botId), assistant: assistants.botAssistant(principal.userId, b) })),
+            status: botStatus.get(`${b.platform}:${b.botId}`) ?? null, me: assistantAccess.botAccounts(b.platform, b.botId), assistant: assistants.botAssistant(principal.userId, b), ...(assistants.joined(principal.userId) ? { roomWords: b.callNames.filter(roomWord) } : {}) })),
             assistants: assistants.names(principal.userId) });
         }
         // 봇 관리 화면에서 고를 기존 세션 목록(웹 사용자가 볼 수 있는 것 = 모든 등록 세션 중 소유자 것)
@@ -1580,10 +1610,11 @@ export function createApp(config) {
       if (path.startsWith('/v1/messenger/')) {
         if (user.appId !== 'app_messenger' || principal.bot) return json(res, 403, { error: 'messenger_only' });
         // P1: 웹에서 바꾼 메신저 설정. 값이 null이면 메신저는 자기 config.json 값을 쓴다.
-        if (req.method === 'GET' && path === '/v1/messenger/changes') {
-          await botsSignal.wait(url.searchParams.get('rev'), res); if (res.destroyed) return;
-          if (botsSignal.closed) { res.setHeader('connection', 'close'); return json(res, 503, { error: 'closing' }); }
-          return json(res, 200, { rev: botsSignal.rev });
+        if (req.method === 'GET' && (path === '/v1/messenger/changes' || path === '/v1/messenger/outs')) {
+          const signal = path.endsWith('/outs') ? outsSignal : botsSignal;
+          await signal.wait(url.searchParams.get('rev'), res); if (res.destroyed) return;
+          if (signal.closed) { res.setHeader('connection', 'close'); return json(res, 503, { error: 'closing' }); }
+          return json(res, 200, { rev: signal.rev });
         }
         if (req.method === 'GET' && path === '/v1/messenger/config') {
           return json(res, 200, { allowedUsers: store.getSetting('messenger.allowedUsers')?.value ?? null,
@@ -1674,7 +1705,7 @@ export function createApp(config) {
         const hostNames = access ? new Map(store.listDevices().map((d) => [d.hostId, d.name])) : null;
         if (access) refreshHubCodex();
         // hubMode: 이 PC가 허브에 연결돼 있어 여기서는 질문을 받지 않음(목록·상단 상태가 카드와 같은 말을 하도록).
-        return json(res, 200, { ...(hubModeOn() ? { hubMode: true } : {}), ...(modePath ? { mode: mode() } : {}), conversations: [...store.conversations(principal), ...store.guestConversations(principal)].map((c) => ({
+        return json(res, 200, { ...(hubModeOn() ? { hubMode: true } : {}), ...(modePath ? { mode: mode() } : {}), ...(principal.bot && principal.room && assistantAccess.stillOwner(principal) ? { calls: roomCalls.view(principal) } : {}), conversations: [...store.conversations(principal), ...store.guestConversations(principal)].map((c) => ({
           conversationId: c.conversationId, label: labelOf(c), engine: c.engine,
           deviceOnline: online(c.hostId), busy: c.busy, ...(c.connectMode ? { connectMode: c.connectMode } : {}),
           ...(c.heldBy ? { heldBy: c.heldBy } : {}),
@@ -1890,19 +1921,8 @@ export function createApp(config) {
       // F52-k: 비서에게 보낼 파일 하나를 올린다(본문 그대로, 이름은 x-ieon-file). 받은 번호를 질문의 files에 넣는다
       let m = path.match(/^\/v1\/conversations\/([\w-]+)\/files$/);
       if (req.method === 'POST' && m) {
-        // 거절할 때도 남은 본문을 흘려보낸 뒤 답한다(올리는 도중에 끊으면 까닭이 전해지지 않는다). 너무 길면 끊는다
-        let read = 0; const no = async (status, error) => { try { for await (const c of req.iterator({ destroyOnReturn: false })) { read += c.length; if (read > UPLOAD.bytes * 4) break; } } catch { return undefined; } res.setHeader('connection', 'close'); return json(res, status, { error }); };
         const conv = [...store.conversations(principal), ...store.guestConversations(principal)].find((c) => c.conversationId === m[1]);
-        if (!conv || hubModeOn()) return no(conv ? 409 : 404, conv ? 'hub_mode' : 'not_found');
-        let name; try { name = fileName(decodeURIComponent(String(req.headers['x-ieon-file'] ?? ''))); } catch { return no(400, 'bad_request'); }
-        if (!req.headers['x-ieon-file']) return no(400, 'bad_request');
-        const type = typeOf(name, req.headers['content-type']);
-        const why = isAssistant(conv) ? assistants.refusesFiles(conv.hostId, [type]) : 'files_not_here'; if (why) return no(415, why);
-        if (Number(req.headers['content-length']) > UPLOAD.bytes) return no(413, 'assistant_files_big');
-        const chunks = []; let size = 0; for await (const c of req.iterator({ destroyOnReturn: false })) { size += c.length; if (size > UPLOAD.bytes) break; chunks.push(c); }
-        if (size > UPLOAD.bytes) return no(413, 'assistant_files_big');
-        if (!size) return no(400, 'file_empty');
-        return json(res, 201, store.assistants.addUpload({ conversationId: conv.conversationId, sender: uploaderOf(principal), name, type, bytes: Buffer.concat(chunks), max: UPLOAD }));
+        return takeFile(req, res, principal, m[1], conv ?? null);
       }
       m = path.match(/^\/v1\/conversations\/([\w-]+)\/requests$/);
       if (req.method === 'POST' && m) {
@@ -2073,7 +2093,7 @@ export function createApp(config) {
     listen: (port) => new Promise((r) => server.listen(port, '127.0.0.1', () => r(server.address().port))),
     hubLink, localConnector, mode,
     runSchedules, // 시험용(시계를 넘겨 바로 실행)
-    close: () => new Promise((r) => { closing = true; for (const go of [...holds]) go(); botsSignal.close(); statusSignal.close(); clearInterval(cleanupTimer); if (scheduleTimer) clearInterval(scheduleTimer); handover?.close(); assistants.close(); relay?.close(); hubLink?.close(); localConnector?.stop(); extra.forEach((s2) => s2.close()); server.close(() => { store.close(); r(); }); }),
+    close: () => new Promise((r) => { closing = true; for (const go of [...holds]) go(); botsSignal.close(); statusSignal.close(); outsSignal.close(); roomCalls.close(); clearInterval(cleanupTimer); if (scheduleTimer) clearInterval(scheduleTimer); handover?.close(); assistants.close(); relay?.close(); hubLink?.close(); localConnector?.stop(); extra.forEach((s2) => s2.close()); server.close(() => { store.close(); r(); }); }),
   };
 }
 

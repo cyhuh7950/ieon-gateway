@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import { validBaseUrl } from './itmaru-client.mjs';
 import { DEFAULT_BOT } from './bots.mjs';
+import { UPLOAD } from './upload-types.mjs';
 
 const ROOM = /^[a-z]+:[\w-]+:[\w.@=+/-]{1,120}$/;
 // 메신저 요청이 어느 방에서 왔는지(x-ieon-room). 그 요청의 봇 것이 아니면 받지 않는다.
@@ -29,7 +30,7 @@ async function pass(res, body, f, ac) {
   } catch { res.destroy(); }
 }
 
-export function createAssistantRoutes({ assistants, access, store, json, readJson }) {
+export function createAssistantRoutes({ assistants, calls, takeFile, access, store, json, readJson }) {
   const A = store.assistants;
   const reply = (res, r, body) => json(res, r.http, r.http < 300 ? body ?? { ok: true } : { error: r.code });
 
@@ -61,6 +62,24 @@ export function createAssistantRoutes({ assistants, access, store, json, readJso
       let name = null; try { name = decodeURIComponent(String(req.headers['x-ieon-sender-name'] ?? '')).replace(/[\p{C}\s]+/gu, ' ').trim().slice(0, 60) || null; } catch { /* 이름 없이 */ }
       access.sawPerson(principal, name); json(res, 200, { assistants: assistants.reserved(principal.room) }); return true;
     }
+    // F70 방에서 여럿 부르기와 서로 주고받기: 주인이 그 방에서 쓴 글만
+    if (path === '/v1/assistant-calls' || path.startsWith('/v1/assistant-calls/')) {
+      const note = path.match(/^\/v1\/assistant-calls\/notes\/(\d{1,15})$/);
+      if (!fromMessenger || !principal.bot || (!note && (!principal.room || !access.stillOwner(principal)))) { json(res, 403, { error: 'messenger_only' }); return true; }
+      if (req.method !== 'POST') { json(res, 404, { error: 'not_found' }); return true; }
+      if (path === '/v1/assistant-calls/files') { await takeFile(req, res, principal, 'room'); return true; }
+      const b = await readJson(req);
+      if (note) { const ok = A.markCallNote(Number(note[1]), `${principal.bot.platform}:${principal.bot.botId}:`, String(b.state ?? '')); json(res, ok ? 200 : 409, ok ? { ok: true } : { error: 'not_deliverable' }); return true; }
+      const question = typeof b.question === 'string' ? b.question.trim() : ''; const files = b.files ?? [];
+      const good = question.length <= 8000 && Array.isArray(files) && files.length <= UPLOAD.count && new Set(files).size === files.length && files.every((x) => typeof x === 'string');
+      const act = path.slice('/v1/assistant-calls'.length); const raw = typeof b.raw === 'string' && /^[0-9a-f]{32}$/.test(b.raw) ? b.raw : null; let r = { http: 404, code: 'not_found' };
+      if (act === '') {
+        const ids = b.members ?? null; const msg = String(b.msg ?? ''); const thread = b.thread == null ? null : String(b.thread).slice(0, 128);
+        if (!good || (!question && !files.length) || !['all', 'each'].includes(b.kind) || !msg || msg.length > 200 || (ids !== null && !(Array.isArray(ids) && ids.length > 0 && ids.length <= 50 && ids.every((x) => typeof x === 'string')))) { json(res, 400, { error: 'bad_request' }); return true; }
+        r = calls.start(principal, { kind: b.kind, members: ids, question, forwarded: b.forwarded === true, files, msg, raw, thread });
+      } else if (act === '/more') r = calls.more(principal, { raw }); else if (act === '/answer') r = good ? calls.answer(principal, { question, forwarded: b.forwarded === true, files, raw }) : { http: 400, code: 'bad_request' }; else if (act === '/stop') r = calls.stop(principal, { raw }); else if (act === '/done') r = calls.done(principal);
+      json(res, r.http, r.http < 300 ? { ...(r.same ? { same: true } : {}), ...(r.stopped === undefined ? {} : { stopped: r.stopped, requests: r.requests ?? [] }) } : { error: r.code }); return true;
+    }
     // 비서가 만든 파일(F52-h): 웹·앱은 볼 수 있는 의뢰의 것, 메신저는 지금 보내는 중인 것만
     const file = path.match(/^\/v1\/assistant-files\/([\w-]+)$/);
     if (file) {
@@ -84,9 +103,9 @@ export function createAssistantRoutes({ assistants, access, store, json, readJso
       const m = path.match(/^\/v1\/assistant-deliveries\/([\w-]+)$/);
       if (req.method === 'GET' && !m) {
         const lease = Number(new URL(req.url, 'http://x').searchParams.get('lease'));
-        const list = A.dueDeliveries(prefix, Number.isFinite(lease) && lease >= 0 ? lease : 60_000).map((d) => ({ ...d, name: A.linkOf(d.conversationId)?.name ?? null, reason: d.status === 'failed' ? A.task(d.requestId)?.reason ?? null : null })).map((d) => assistants.forRoom(d.roomKey, d));
-        const notices = A.dueNotices(prefix, Number.isFinite(lease) && lease >= 0 ? lease : 60_000).map((d) => ({ ...d, names: A.waitingNames(d.requestId) }));
-        json(res, 200, { deliveries: list, notices, files: A.dueFiles(prefix, Number.isFinite(lease) && lease >= 0 ? lease : 60_000) }); return true;
+        const list = A.dueDeliveries(prefix, Number.isFinite(lease) && lease >= 0 ? lease : 60_000).map((d) => ({ ...d, name: A.linkOf(d.conversationId)?.name ?? null, reason: d.status === 'failed' ? A.task(d.requestId)?.reason ?? null : null })).map((d) => assistants.forRoom(d.roomKey, d)).map((d) => ({ ...d, ...calls.threadOf(d.requestId), ...(d.status === 'completed' && calls.asking(d.requestId) ? { asking: calls.asking(d.requestId) } : {}) }));
+        const notices = A.dueNotices(prefix, Number.isFinite(lease) && lease >= 0 ? lease : 60_000).map((d) => ({ ...d, names: A.waitingNames(d.requestId), ...calls.threadOf(d.requestId) }));
+        json(res, 200, { deliveries: list, notices, notes: A.dueCallNotes(prefix, Number.isFinite(lease) && lease >= 0 ? lease : 60_000), files: A.dueFiles(prefix, Number.isFinite(lease) && lease >= 0 ? lease : 60_000) }); return true;
       }
       if (req.method === 'GET' && m[1] === 'last') { const last = principal.room && A.lastDelivery(principal.room); const d = last && store.getRequest(principal, last.requestId) ? last : null; json(res, d ? 200 : 404, d ? { requestId: d.requestId, name: A.linkOf(d.conversationId)?.name ?? null } : { error: 'not_found' }); return true; }
       if (req.method === 'POST' && m) { const r = A.markDelivery(m[1], prefix, String((await readJson(req)).state ?? '')); json(res, r.http, r.http === 200 ? { state: r.state } : { error: r.code, ...(r.state ? { state: r.state } : {}) }); return true; }
@@ -124,6 +143,8 @@ export function createAssistantRoutes({ assistants, access, store, json, readJso
       if (b.senderId !== undefined) { const r = access.chooseBotOwner(bot.platform, bot.botId, String(b.senderId)); if (r.http !== 200) { reply(res, r); return true; } }
       reply(res, who === '*' ? { http: 200 } : assistants.setBotAssistant(u, bot, who, before !== access.ownerSender(bot.platform, bot.botId))); return true;
     }
+    // F70: 이 방에서 비서끼리 주고받는 횟수
+    if (path === '/v1/assistants/talk' && req.method === 'PUT') { const b = await readJson(req); reply(res, calls.setLimit(u, String(b.place ?? ''), b.max)); return true; }
     if (path === '/v1/assistants/server' && req.method === 'PUT') {
       if (!isAdmin) { json(res, 403, { error: 'admin_only' }); return true; }
       const v = String((await readJson(req)).url ?? '').trim();

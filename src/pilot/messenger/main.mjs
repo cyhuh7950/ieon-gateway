@@ -51,5 +51,6 @@ const runner = createBotRunner({
 const report = (st) => st && log({ event: 'bots', bots: st.map((b) => ({ bot: `${b.platform}:${b.botId}`, state: b.state, ...(b.missing?.length ? { missing: b.missing } : {}) })) });
 report(await runner.sync());
 runner.watch(undefined, report); // 웹에서 봇·토큰·허용을 바꾸면 그 순간 반영한다
+runner.watchOuts(); // 방에서 여럿을 부른 일의 답을 생기는 대로 보낸다
 setInterval(() => runner.deliverScheduled().catch(() => {}), 60 * 1000).unref(); // W3 예약 질문의 답
 { let busy = false; setInterval(() => { if (busy) return; busy = true; runner.deliverAssistants().catch(() => {}).finally(() => { busy = false; }); }, 20 * 1000).unref(); } // PA 비서의 늦은 답

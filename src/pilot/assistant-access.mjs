@@ -37,6 +37,8 @@ export function createAssistantAccess({ store, adminUserId, ownerCandidates, str
   const isOwner = (principal) => Boolean(principal.bot && principal.sender) && (principal.viaMessenger === true || (principal.userId === adminUserId && ownerSender(principal.bot.platform, principal.bot.botId) === principal.sender));
   return {
     ownerSender, ownerAllowed, isOwner,
+    // 서버가 이어 가는 차례(F70): 시킨 사람이 지금도 그 봇을 쓸 수 있는 주인인가
+    stillOwner: (principal) => isOwner(principal) && allowed(principal.bot.platform, principal.bot.botId).includes(principal.sender),
     role: (principal, binding) => (binding.ownerUserId === principal.userId && isOwner(principal) ? 'owner' : isGuest(principal, binding) ? 'guest' : null),
     // 그 방에서 더 허용할 수 있는 사람: 봇이 받는 사람 가운데 주인이 아닌 사람. 목록으로는 그 방에서 본 사람만 보인다(봇의 다른 사용자를 알리지 않음)
     canInvite: (userId, roomKey, senderId) => { const [platform, botId] = splitRoom(roomKey); return allowed(platform, botId).includes(senderId) && !isSelf(userId, platform, botId, senderId); },
